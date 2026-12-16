@@ -377,30 +377,103 @@ function searchesSourceTree(rawPath, cwd, root) {
 }
 
 const QUESTION = /^(?:how|what|why|when|where|which|who|does|is|can)\b/i;
-const REM_GRAPH_VALUE_FLAGS = new Set(["-p", "--path", "--max-files"]);
+const REM_GRAPH_VALUE_FLAGS = new Set(["-p", "--path", "--max-files", "--max-chars"]);
+const LINE_SELECTOR = /(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$/i;
+const NODE_ID_PREFIX = /^[a-z_]+:/i;
+const EXTRA_SINGLE_FILE_EXT = /\.(?:svelte|astro|sh|bash|zsh|graphql|gql|proto|xml|env|lock)$/i;
 
-export function exploreReason(query) {
+function normAbsolutePrefix(p) {
+  const s = p.replaceAll("\\", "/").replace(/\/+$/, "");
+  return /^[A-Za-z]:/.test(s) ? `${s[0].toLowerCase()}${s.slice(1)}` : s;
+}
+
+function isExploreDirToken(token, root) {
+  let raw = token;
+  while (
+    raw.length >= 2 &&
+    ((raw.startsWith('"') && raw.endsWith('"')) ||
+      (raw.startsWith("'") && raw.endsWith("'")) ||
+      (raw.startsWith("`") && raw.endsWith("`")))
+  ) {
+    raw = raw.slice(1, -1);
+  }
+  if (
+    !raw ||
+    raw.includes("\0") ||
+    raw.startsWith("~") ||
+    !/[/\\]/.test(raw) ||
+    LINE_SELECTOR.test(raw)
+  ) {
+    return false;
+  }
+  const isWinDrive = /^[A-Za-z]:/.test(raw);
+  if (!isWinDrive && NODE_ID_PREFIX.test(raw)) return false;
+
+  let rel;
+  if (isWinDrive || raw.startsWith("/") || raw.startsWith("\\")) {
+    if (!root || raw.split(/[/\\]/).some((seg) => seg === "." || seg === "..")) return false;
+    const roots = [normAbsolutePrefix(root), normAbsolutePrefix(canonicalPath(root))];
+    const candidates = [normAbsolutePrefix(raw), normAbsolutePrefix(canonicalPath(raw))];
+    let matched = null;
+    for (const r of roots) {
+      for (const c of candidates) {
+        if (c.startsWith(`${r}/`)) {
+          matched = c.slice(r.length + 1);
+          break;
+        }
+      }
+      if (matched !== null) break;
+    }
+    if (matched === null) return false;
+    rel = matched;
+  } else {
+    rel = raw.replaceAll("\\", "/");
+    while (rel.startsWith("./")) rel = rel.slice(2);
+    if (rel.startsWith("/")) return false;
+  }
+
+  const segs = [];
+  for (const seg of rel.split("/")) {
+    if (!seg) continue;
+    if (seg === "." || seg === "..") return false;
+    segs.push(seg);
+  }
+  if (segs.length === 0) return false;
+
+  const clean = segs.join("/");
+  const extMatch = /\.([A-Za-z0-9]+)$/.exec(segs[segs.length - 1]);
+  if (
+    SOURCE.test(clean) ||
+    EXTRA_SINGLE_FILE_EXT.test(clean) ||
+    (extMatch && UNINDEXED_EXT.has(extMatch[1].toLowerCase()))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function exploreReason(query, root) {
   const words = String(query ?? "")
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  if (words.length === 1) {
+  if (words.length === 1 && !isExploreDirToken(words[0], root)) {
     return "explore with one name is a lookup. Source and trail: rem_graph_node. Who calls it: rem_graph_callers. What a change breaks: rem_graph_impact.";
   }
   if (words.length > 4 && !QUESTION.test(words[0])) {
-    return 'explore answers a flow across files, not a list of symbols. Known names: rem_graph_node (pass `symbols: [...]` for up to 10 in one call), rem_graph_callers, rem_graph_impact. Unknown names: rem_graph_semantic with maxSnippetLines: 0. A flow: one question ("how does A reach B") or 2-4 related names.';
+    return 'explore answers a flow across files, not a list of symbols. Known names: rem_graph_node (pass `symbols: [...]` for up to 10 in one call), rem_graph_callers, rem_graph_impact. Unknown names: rem_graph_semantic (locations-only by default) then batch rem_graph_node(symbols: [...]). A flow: one question ("how does A reach B") or 2-4 related names.';
   }
   return null;
 }
 
 export const semanticReason = (maxSnippetLines) =>
-  String(maxSnippetLines) === "0"
+  maxSnippetLines === undefined || String(maxSnippetLines) === "0"
     ? null
-    : "semantic locates: ask for locations only with maxSnippetLines: 0 (CLI: --max-snippet-lines 0), then read what you need with rem_graph_node.";
+    : "semantic locates: omit maxSnippetLines (defaults to 0) or pass maxSnippetLines: 0 (CLI: omit --max-snippet-lines or pass 0), then batch-read bodies with rem_graph_node(symbols: [...]).";
 
-export function checkTool(tool, toolInput) {
+export function checkTool(tool, toolInput, root) {
   if (tool === "mcp__rem-graph__rem_graph_explore" || tool.endsWith("rem_graph_explore")) {
-    return exploreReason(toolInput?.query);
+    return exploreReason(toolInput?.query, root);
   }
   if (tool === "mcp__rem-graph__rem_graph_semantic" || tool.endsWith("rem_graph_semantic")) {
     return semanticReason(toolInput?.maxSnippetLines);
@@ -420,21 +493,21 @@ export function checkGrepTool(toolInput, cwd, root) {
   if (!searchesSourceTree(searchPath, cwd ? canonicalPath(cwd) : resolvedRoot, resolvedRoot)) {
     return null;
   }
-  return `Searching an indexed directory for "${pattern}" is structural search. Known name: rem_graph_search / rem_graph_node / rem_graph_callers. Unknown name: rem_graph_semantic with maxSnippetLines: 0. To search literal text in one located file, name that file.`;
+  return `Searching an indexed directory for "${pattern}" is structural search. Turn 1: rem_graph_search (name, Type::method, or terms.json phrase), rem_graph_semantic (unknown name, default locations-only), or rem_graph_explore (flow); Turn 2: batch rem_graph_node(symbols: [...]) (or rem_graph_callers). To search literal text in one located file, name that file.`;
 }
 
-function remGraphReason([command, ...args]) {
+function remGraphReason([command, ...args], root) {
   if (args.includes("--help") || args.includes("-h")) return null;
   if (command === "semantic") {
-    const at = args.findIndex(
+    const at = args.findLastIndex(
       (a) => a === "--max-snippet-lines" || a.startsWith("--max-snippet-lines="),
     );
-    return semanticReason(at < 0 ? undefined : (args[at].split("=")[1] ?? args[at + 1]));
+    return semanticReason(at < 0 ? undefined : (args[at].split("=")[1] ?? args[at + 1] ?? ""));
   }
   if (command !== "explore") return null;
   for (let i = 0; i < args.length; i += 1) {
     if (REM_GRAPH_VALUE_FLAGS.has(args[i])) i += 1;
-    else if (!/^-|^\$/.test(args[i])) return exploreReason(args[i]);
+    else if (!/^-|^\$/.test(args[i])) return exploreReason(args[i], root);
   }
   return null;
 }
@@ -461,14 +534,14 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
       continue;
     }
     if (name === "rem-graph") {
-      const reason = remGraphReason(args);
+      const reason = remGraphReason(args, resolvedRoot);
       if (reason) return reason;
       continue;
     }
     if (name === "git") {
       const { sub, subArgs, gitDir } = parseGitCommand(args, dir, resolvedRoot);
       if (sub === "grep") {
-        return "git grep is forbidden in indexed projects. Known name: rem-graph search|node|callers|impact. Unknown name: rem_graph_semantic with maxSnippetLines: 0. Literal text in a file already located by rem-graph: rg.";
+        return "git grep is forbidden in indexed projects. Turn 1: rem-graph search|callers|impact or rem_graph_semantic (locations-only by default); Turn 2: batch rem_graph_node(symbols: [...]). Literal text in a file already located by rem-graph: rg.";
       }
       if (sub === "diff") {
         const next = all[index + 1];
@@ -491,7 +564,7 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
     }
     if (["grep", "egrep", "fgrep"].includes(name)) {
       if (grepAllowedOnPipe(args, tokens.piped, inputFiles)) continue;
-      return "grep is forbidden in indexed projects. Known name: rem-graph search|node|callers|impact. Unknown name: rem_graph_semantic with maxSnippetLines: 0. Literal text in a file already located by rem-graph: rg. (Piped grep on stdin with no file operand or -r is allowed.)";
+      return "grep is forbidden in indexed projects. Turn 1: rem-graph search|callers|impact or rem_graph_semantic (locations-only by default); Turn 2: batch rem_graph_node(symbols: [...]). Literal text in a file already located by rem-graph: rg. (Piped grep on stdin with no file operand or -r is allowed.)";
     }
     if (name === "find") {
       return "find is forbidden in indexed projects. List indexed files with `rem-graph files -p .`; locate code with rem-graph.";
@@ -499,7 +572,7 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
     if (name === "rg") {
       const { targets, text } = rgTargets(args, tokens.piped, inputFiles);
       if (!text && targets.some((p) => searchesSourceTree(p, dir, resolvedRoot))) {
-        return "rg over an indexed directory, glob, or the whole repo is structural search. Symbols: rem-graph search|callers|impact. Unknown names: rem_graph_semantic. File lists: `rem-graph files -p . --filter <dir>`. rg may sweep source only with -F and a literal phrase or upper-case code like MAP-REG-01; otherwise name each file.";
+        return "rg over an indexed directory, glob, or the whole repo is structural search. Turn 1: rem-graph search|callers|impact or rem_graph_semantic (locations-only by default); Turn 2: batch rem-graph node <sym1> <sym2> -p . / rem_graph_node(symbols: [...]). File lists: `rem-graph files -p . --filter <dir>`. rg may sweep source only with -F and a literal phrase or upper-case code like MAP-REG-01; otherwise name each file.";
       }
       continue;
     }
@@ -558,7 +631,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (toolInput.command) {
     reason = check(String(toolInput.command), cwd, root);
   } else {
-    reason = checkTool(toolName, toolInput);
+    reason = checkTool(toolName, toolInput, root);
   }
 
   if (reason) {

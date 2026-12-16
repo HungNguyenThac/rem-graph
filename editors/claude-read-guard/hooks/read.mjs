@@ -10,6 +10,7 @@ import { CODE_FILE, expandHome } from "./shell-parse.mjs";
 
 export const LARGE_READ_LINES = 250;
 export const MAX_READ_SLICE_LINES = 200;
+export const HEAD_PROBE_MARKDOWN_LIMIT = 80;
 // Lines alone do not bound the cost: tables and minified files carry thousands of characters each.
 export const MAX_READ_CHARS = 25_000;
 export const MARKDOWN_FILE = /\.(?:md|mdx|markdown)$/i;
@@ -21,7 +22,7 @@ function splitLines(content) {
 }
 
 function parsePositiveInt(value) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1) return null;
   return Math.floor(value);
 }
 
@@ -114,12 +115,18 @@ export function rangeReason(
     total > 0 &&
     limit === null &&
     (offset === 1 || requestedLines > MAX_READ_SLICE_LINES);
+  const largeMarkdownHeadProbe =
+    isMarkdown &&
+    total > LARGE_READ_LINES &&
+    offset === 1 &&
+    limit !== null &&
+    limit >= HEAD_PROBE_MARKDOWN_LIMIT;
   const tooManyLines = total > LARGE_READ_LINES && requestedLines > MAX_READ_SLICE_LINES;
   let chars = 0;
   const end = limit === null ? total : Math.min(total, offset - 1 + limit);
   for (let i = offset - 1; i < end; i += 1) chars += lines[i].length + 1;
   const oversized = tooManyLines || chars > MAX_READ_CHARS;
-  if (!unboundedMarkdown && !oversized) return null;
+  if (!unboundedMarkdown && !largeMarkdownHeadProbe && !oversized) return null;
 
   const probe = isMarkdown ? markdownOutline(relPath, root, deadline) : null;
   const markdownBypass = probe && (probe.kind === "headingless" || probe.kind === "refused");
@@ -133,10 +140,16 @@ export function rangeReason(
         : `has ${total} lines and requested limit ${limit} exceeds ${MAX_READ_SLICE_LINES}`;
   } else if (unboundedMarkdown && chars <= MAX_READ_CHARS) {
     cause = `is a Markdown file (${total} lines) — direct unbounded \`Read\` is disabled`;
+  } else if (largeMarkdownHeadProbe && chars <= MAX_READ_CHARS) {
+    cause = `is a large Markdown file (${total} lines) — reading ${limit} lines from line 1 looks like exploratory browsing; inspect headings first`;
   }
 
   const start = Math.min(offset, total);
-  const size = fittingLimit(lines, start);
+  const maxSuggestedLimit =
+    isMarkdown && !markdownBypass && total > LARGE_READ_LINES && start === 1
+      ? HEAD_PROBE_MARKDOWN_LIMIT - 1
+      : MAX_READ_SLICE_LINES;
+  const size = Math.min(fittingLimit(lines, start), maxSuggestedLimit);
   const next =
     size > 0
       ? `\`Read({ file_path: ${JSON.stringify(target)}, offset: ${start}, limit: ${size} })\``
@@ -174,22 +187,88 @@ export function checkRead(toolInput, cwd, root) {
   );
 }
 
+// Number of lines from `offset` (1-based) touched by reading `byteCount` bytes.
+function linesForBytes(lines, offset, byteCount) {
+  let bytes = 0;
+  let count = 0;
+  for (let i = offset - 1; i < lines.length; i += 1) {
+    count += 1;
+    bytes += Buffer.byteLength(lines[i], "utf8") + 1;
+    if (bytes >= byteCount) break;
+  }
+  return count;
+}
+
 // The [offset, limit] a display command prints from a file of `total` lines, or null when it
 // cannot be proven too large.
-function shownRange(name, args, total) {
+function shownRange(name, args, lines) {
+  const total = lines.length;
   if (name === "head" || name === "tail") {
+    let mode = "lines";
     let count = "10";
     for (let i = 0; i < args.length; i += 1) {
-      const match = /^(?:-n|--lines=|-)([+-]?\d+)$/.exec(args[i]);
-      if (match) count = match[1];
-      else if (args[i] === "-n" || args[i] === "--lines") count = args[++i] ?? count;
-      else if (args[i].startsWith("-c")) {
-        return Number(args[i].slice(2) || args[i + 1]) <= MAX_READ_CHARS ? null : [1, null];
+      const arg = args[i];
+      if (arg === "--") break;
+      if (name === "tail" && /^\+\d+$/.test(arg)) {
+        mode = "lines";
+        count = arg;
+        continue;
+      }
+      const longLine = /^--lines=(.+)$/.exec(arg);
+      if (longLine) {
+        mode = "lines";
+        count = longLine[1];
+        continue;
+      }
+      if (arg === "--lines") {
+        mode = "lines";
+        count = args[++i] ?? "";
+        continue;
+      }
+      const longByte = /^--bytes=(.+)$/.exec(arg);
+      if (longByte) {
+        mode = "bytes";
+        count = longByte[1];
+        continue;
+      }
+      if (arg === "--bytes") {
+        mode = "bytes";
+        count = args[++i] ?? "";
+        continue;
+      }
+      const shortFlag = /^-[A-Za-z]*([nc])(.*)$/.exec(arg);
+      if (shortFlag) {
+        mode = shortFlag[1] === "c" ? "bytes" : "lines";
+        count = shortFlag[2] || (args[++i] ?? "");
+        continue;
+      }
+      const obsoleteNum = /^-([+-]?\d+)$/.exec(arg);
+      if (obsoleteNum) {
+        mode = "lines";
+        count = obsoleteNum[1];
       }
     }
-    const n = Math.abs(Number(count));
-    if (name === "head") return [1, count.startsWith("-") ? Math.max(0, total - n) : n];
-    if (count.startsWith("+")) return [Math.max(1, n), null];
+    const trimmedCount = String(count).trim();
+    const numeric = /^[+-]?\d+$/.test(trimmedCount);
+    const n = numeric ? Math.abs(Number(trimmedCount)) : NaN;
+    if (!Number.isFinite(n)) return [1, null];
+    if (mode === "bytes") {
+      if (name === "head") {
+        if (trimmedCount.startsWith("-") || n > MAX_READ_CHARS) return [1, null];
+        return [1, linesForBytes(lines, 1, n)];
+      }
+      if (trimmedCount.startsWith("+") || n > MAX_READ_CHARS) return [1, null];
+      let bytes = 0;
+      let start = total;
+      for (let i = total - 1; i >= 0; i -= 1) {
+        start = i + 1;
+        bytes += Buffer.byteLength(lines[i], "utf8") + 1;
+        if (bytes >= n) break;
+      }
+      return [Math.max(1, start), Math.max(1, total - start + 1)];
+    }
+    if (name === "head") return [1, trimmedCount.startsWith("-") ? Math.max(0, total - n) : n];
+    if (trimmedCount.startsWith("+")) return [Math.max(1, n), null];
     return [Math.max(1, total - n + 1), n];
   }
   if (
@@ -217,7 +296,7 @@ export function checkDisplay(name, args, inputFiles, cwd, root, deadline) {
     if (!MARKDOWN_FILE.test(operand)) continue;
     const file = loadGuarded(operand, cwd, root);
     if (!file) continue;
-    const range = shownRange(name, args, file.lines.length);
+    const range = shownRange(name, args, file.lines);
     const reason = range && rangeReason(file, ...range, deadline);
     if (reason) return reason;
   }

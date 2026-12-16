@@ -111,7 +111,7 @@ fn check_goldens(root: &str, semantic: Semantic<'_>, label: &str) {
     let golden_dir = workspace().join("crates/rem-graph-cli/tests/golden/semantic_off");
     let bless = std::env::var_os("REM_GRAPH_BLESS").is_some();
     for (name, query) in QUERIES {
-        let actual = cli(&["explore", query, "-p", root], semantic);
+        let actual = cli(&["explore", "--full", query, "-p", root], semantic);
         let path = golden_dir.join(format!("{name}.txt"));
         if bless {
             fs::create_dir_all(&golden_dir).unwrap();
@@ -169,4 +169,27 @@ fn the_switch_turns_off_semantic_search_over_a_chunked_index() {
         !project.0.join("p/.rem-graph/routing.jsonl").exists(),
         "with the switch off nothing is classified or logged"
     );
+}
+
+/// Under `--skeleton`, `Semantic::Off` and `Semantic::Model` (with no chunks)
+/// must still produce byte-identical output for every query.
+#[test]
+fn explore_skeleton_with_semantic_off_matches_model_without_chunks() {
+    let project = project();
+    let root = project.0.join("p");
+    let root = root.to_str().unwrap();
+    let model = project.0.join("model");
+    synthetic_model::write_model(&model);
+    cli(&["init", root], Semantic::Off);
+    for (name, query) in QUERIES {
+        let off = cli(&["explore", "--skeleton", query, "-p", root], Semantic::Off);
+        let model_no_chunks = cli(
+            &["explore", "--skeleton", query, "-p", root],
+            Semantic::Model(&model),
+        );
+        assert_eq!(
+            off, model_no_chunks,
+            "skeleton parity failed for {name} ({query:?})"
+        );
+    }
 }

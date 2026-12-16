@@ -514,6 +514,29 @@ pub(crate) fn not_indexed_message(
     message
 }
 
+/// Whether `paths` refers to a published, usable index (#1895): requires both
+/// the database file and a non-`Missing` state-slot classification (reads only
+/// the two fixed state slots; never opens SQLite or acquires an `IndexLease`).
+pub(crate) fn is_published_index(paths: &rem_graph_core::IndexPaths) -> bool {
+    paths.current_db().is_file()
+        && rem_graph_store::Store::extraction_status(paths)
+            != rem_graph_store::ExtractionStatus::Missing
+}
+
+/// Resolve `project_path` to its [`rem_graph_core::IndexPaths`] when it is a
+/// published index (#1895), or `None` when absent or misconfigured. Never opens
+/// SQLite or acquires an `IndexLease`.
+pub(crate) fn indexed_paths_for(project_path: &Path) -> Option<rem_graph_core::IndexPaths> {
+    let paths = rem_graph_core::IndexPaths::resolve(
+        project_path,
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
+    )
+    .ok()?;
+    is_published_index(&paths).then_some(paths)
+}
+
 /// Pure classifier for an [`rem_graph_core::IndexPaths::resolve`] outcome, split
 /// out so the invalid/absent decision is unit-tested WITHOUT mutating the
 /// process-global `REM_GRAPH_DIR`.
@@ -528,10 +551,7 @@ fn classify_resolve(
         // it (upstream #1895). The CLI's ancestor walk uses the same authority,
         // which reads only the state slots and never opens SQLite.
         Ok(paths) => {
-            if paths.current_db().is_file()
-                && rem_graph_store::Store::extraction_status(&paths)
-                    != rem_graph_store::ExtractionStatus::Missing
-            {
+            if is_published_index(&paths) {
                 RootStatus::Indexed
             } else {
                 RootStatus::Absent

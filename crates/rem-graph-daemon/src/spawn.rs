@@ -92,6 +92,10 @@ fn spawn_detached_daemon_inner(
         .arg("--path")
         .arg(root)
         .env(REM_GRAPH_DAEMON_INTERNAL, "1")
+        // Never inherit a transient caller's explore-mode override into the
+        // project-wide shared daemon; each client propagates its own
+        // `REM_GRAPH_EXPLORE_MODE` per request via `tool_client`.
+        .env_remove(rem_graph_core::config::EXPLORE_MODE_ENV)
         .stdin(Stdio::null())
         .stdout(log_target(&log_path))
         .stderr(log_target(&log_path));
@@ -369,5 +373,69 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn spawn_detached_daemon_strips_explore_mode_env_from_child() {
+        use std::os::unix::fs::PermissionsExt;
+
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        struct EnvGuard {
+            _lock: std::sync::MutexGuard<'static, ()>,
+            prev: Option<std::ffi::OsString>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by ENV_LOCK across this test.
+                unsafe {
+                    match &self.prev {
+                        Some(val) => {
+                            std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, val);
+                        }
+                        None => std::env::remove_var(rem_graph_core::config::EXPLORE_MODE_ENV),
+                    }
+                }
+            }
+        }
+
+        let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let prev = std::env::var_os(rem_graph_core::config::EXPLORE_MODE_ENV);
+        // SAFETY: serialized by ENV_LOCK.
+        unsafe {
+            std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, "full");
+        }
+        let _guard = EnvGuard { _lock: lock, prev };
+
+        let project = temp_root("strip-explore-mode");
+        let log = crate::paths::daemon_log_path(&project).expect("resolve daemon log");
+        let index_root = log
+            .parent()
+            .and_then(Path::parent)
+            .expect("daemon log lives inside index root");
+        fs::create_dir_all(index_root).expect("create index root");
+
+        let probe_exe = project.join("print-env.sh");
+        fs::write(
+            &probe_exe,
+            "#!/bin/sh\nprintf 'EXPLORE_MODE=[%s]\\n' \"${REM_GRAPH_EXPLORE_MODE:-}\"\n",
+        )
+        .expect("write probe script");
+        fs::set_permissions(&probe_exe, fs::Permissions::from_mode(0o755))
+            .expect("chmod probe script");
+
+        let exited = spawn_detached_daemon_observed(&probe_exe, &project, false)
+            .expect("spawn probe daemon");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !exited.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(exited.load(Ordering::Acquire), "probe child must exit");
+
+        let logged = fs::read_to_string(&log).expect("read daemon log");
+        assert!(
+            logged.contains("EXPLORE_MODE=[]"),
+            "detached daemon must NOT inherit REM_GRAPH_EXPLORE_MODE from spawner; log: {logged:?}"
+        );
+        let _ = fs::remove_dir_all(project);
     }
 }

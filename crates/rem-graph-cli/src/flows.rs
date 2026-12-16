@@ -11,7 +11,7 @@ use rem_graph_core::flows::{Base, Flow, Flows, ROLES, directory};
 use rem_graph_core::types::Node;
 use rem_graph_mcp::flows::{
     Resolution, Status, View, index_path, mention_json, mentions, render, report, resolve_flow,
-    section, step_name, summary,
+    resolve_flows_batch, resolve_flows_status_batch, section, step_name, summary, summary_statuses,
 };
 use rem_graph_store::Store;
 use serde_json::{Value, json};
@@ -23,7 +23,13 @@ use super::{index_paths, open_store, print_json_pretty, resolve_required_project
 #[derive(Debug, Subcommand)]
 pub(crate) enum FlowsAction {
     /// List the declared flows and what state their steps are in.
-    List(FlowsAt),
+    List {
+        /// Filter declared flows by id, title, phrases, or description.
+        #[arg(short, long)]
+        query: Option<String>,
+        #[command(flatten)]
+        at: FlowsAt,
+    },
     /// Print one flow's skeleton: role, place and signature of every step.
     Show {
         id: String,
@@ -90,6 +96,7 @@ struct Project {
     root: PathBuf,
     store: Store,
     flows: Flows,
+    ignore_diacritics: bool,
 }
 
 impl Project {
@@ -97,6 +104,7 @@ impl Project {
         let root = resolve_required_project(at.path.clone())?;
         let paths = index_paths(&root)?;
         let config = Config::load_for_paths(None, &paths)?;
+        let ignore_diacritics = rem_graph_core::terms::ignore_diacritics(config.terms.as_ref());
         let flows = Flows::load(
             config.flows.as_ref(),
             &root,
@@ -104,11 +112,24 @@ impl Project {
             at.dir.as_deref(),
         )?;
         let store = open_store(&root)?;
-        Ok(Self { root, store, flows })
+        Ok(Self {
+            root,
+            store,
+            flows,
+            ignore_diacritics,
+        })
     }
 
     fn resolve(&self, flow: &Flow) -> Result<Vec<Resolution>> {
         resolve_flow(&self.store, &self.root, flow)
+    }
+
+    fn resolve_all(&self, flows: &[&Flow]) -> Result<Vec<Vec<Resolution>>> {
+        resolve_flows_batch(&self.store, &self.root, flows)
+    }
+
+    fn resolve_all_statuses(&self, flows: &[&Flow]) -> Result<Vec<Vec<Status>>> {
+        resolve_flows_status_batch(&self.store, &self.root, flows)
     }
 
     /// For commands that answer all the same: what was left out, on stderr.
@@ -124,7 +145,7 @@ impl Project {
 
 pub(crate) fn run(action: FlowsAction) -> Result<()> {
     match action {
-        FlowsAction::List(at) => list(&at),
+        FlowsAction::List { query, at } => list(query.as_deref(), &at),
         FlowsAction::Show { id, outline, at } => show(&id, outline, &at),
         FlowsAction::Touched { base, at } => touched(base.as_deref(), &at),
         FlowsAction::Draft {
@@ -168,26 +189,62 @@ pub(crate) fn held_by(
     })
 }
 
-fn list(at: &FlowsAt) -> Result<()> {
+fn list(query: Option<&str>, at: &FlowsAt) -> Result<()> {
+    use rem_graph_core::flows::active_filter_query;
+    use rem_graph_mcp::flows::{normalize_ws_truncated, normalize_ws_truncated_bounded};
+
+    const CLI_QUERY_DISPLAY_MAX_CHARS: usize = 80;
+    const CLI_QUERY_DISPLAY_MAX_BYTES: usize = 256;
+    const CLI_TITLE_MAX_CHARS: usize = 200;
+
     let project = Project::open(at)?;
     project.warn();
-    let mut reports = Vec::new();
-    let mut lines = Vec::new();
-    for flow in &project.flows.flows {
-        let resolutions = project.resolve(flow)?;
-        lines.push(format!(
-            "{}  {}  ({})",
-            flow.id,
-            flow.title,
-            summary(&resolutions)
-        ));
-        reports.push(report(flow, &resolutions));
-    }
-    if at.json {
-        print_json_pretty(&json!({ "flows": reports }))?;
-    } else if lines.is_empty() {
-        println!("No flows declared in {}", project.flows.dir.display());
+    let active_query = query.and_then(active_filter_query);
+    let selected: Vec<&Flow> = if project.flows.flows.is_empty() {
+        Vec::new()
     } else {
+        match active_query {
+            Some(q) => project.flows.filter(q, project.ignore_diacritics),
+            None => project.flows.flows.iter().collect(),
+        }
+    };
+    if at.json {
+        let all_resolutions = project.resolve_all(&selected)?;
+        let reports: Vec<Value> = selected
+            .iter()
+            .zip(&all_resolutions)
+            .map(|(flow, resolutions)| report(flow, resolutions))
+            .collect();
+        print_json_pretty(&json!({ "flows": reports }))?;
+    } else if project.flows.flows.is_empty() {
+        println!("No flows declared in {}", project.flows.dir.display());
+    } else if let Some(q) = active_query
+        && selected.is_empty()
+    {
+        println!(
+            "No flows match \"{}\" ({} declared in {})",
+            normalize_ws_truncated_bounded(
+                q,
+                CLI_QUERY_DISPLAY_MAX_CHARS,
+                CLI_QUERY_DISPLAY_MAX_BYTES
+            ),
+            project.flows.flows.len(),
+            project.flows.dir.display()
+        );
+    } else {
+        let all_statuses = project.resolve_all_statuses(&selected)?;
+        let lines: Vec<String> = selected
+            .iter()
+            .zip(&all_statuses)
+            .map(|(flow, statuses)| {
+                format!(
+                    "{}  {}  ({})",
+                    flow.id,
+                    normalize_ws_truncated(&flow.title, CLI_TITLE_MAX_CHARS),
+                    summary_statuses(statuses)
+                )
+            })
+            .collect();
         println!("{}", lines.join("\n"));
     }
     Ok(())
@@ -284,11 +341,13 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
     let mut lines = Vec::new();
     let mut unresolved = Vec::new();
     let mut possible = Vec::new();
-    for flow in &project.flows.flows {
-        if changed.is_empty() {
-            break;
-        }
-        let resolutions = project.resolve(flow)?;
+    let all_resolutions = if changed.is_empty() {
+        Vec::new()
+    } else {
+        let all_flows: Vec<&Flow> = project.flows.flows.iter().collect();
+        project.resolve_all(&all_flows)?
+    };
+    for (flow, resolutions) in project.flows.flows.iter().zip(all_resolutions) {
         let mut steps = Vec::new();
         let mut text = Vec::new();
         for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(&resolutions)) {
@@ -441,32 +500,41 @@ fn import(source: &Path, force: bool, at: &FlowsAt) -> Result<()> {
 fn check(at: &FlowsAt) -> Result<()> {
     let project = Project::open(at)?;
     let flows = &project.flows;
-    let mut reports = Vec::new();
-    let mut lines = Vec::new();
+    let all_flows: Vec<&Flow> = flows.flows.iter().collect();
     let mut broken = 0;
-    for flow in &flows.flows {
-        let resolutions = project.resolve(flow)?;
-        lines.push(format!("{}: {}", flow.id, summary(&resolutions)));
-        for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(&resolutions)) {
-            if resolution.status != Status::Ok {
-                lines.push(format!(
-                    "  step {number} [{}] {}: {}",
-                    step.role,
-                    step_name(step),
-                    resolution.status.as_str()
-                ));
-            }
-        }
-        broken += resolutions.iter().filter(|r| r.status.is_broken()).count();
-        reports.push(report(flow, &resolutions));
-    }
     if at.json {
+        let all_resolutions = project.resolve_all(&all_flows)?;
+        let reports: Vec<Value> = flows
+            .flows
+            .iter()
+            .zip(&all_resolutions)
+            .map(|(flow, resolutions)| {
+                broken += resolutions.iter().filter(|r| r.status.is_broken()).count();
+                report(flow, resolutions)
+            })
+            .collect();
         print_json_pretty(&json!({
             "flows": reports,
             "problems": flows.problems,
             "warnings": flows.warnings,
         }))?;
     } else {
+        let all_statuses = project.resolve_all_statuses(&all_flows)?;
+        let mut lines = Vec::new();
+        for (flow, statuses) in flows.flows.iter().zip(&all_statuses) {
+            lines.push(format!("{}: {}", flow.id, summary_statuses(statuses)));
+            for (number, (step, &status)) in (1..).zip(flow.steps.iter().zip(statuses)) {
+                if status != Status::Ok {
+                    lines.push(format!(
+                        "  step {number} [{}] {}: {}",
+                        step.role,
+                        step_name(step),
+                        status.as_str()
+                    ));
+                }
+            }
+            broken += statuses.iter().filter(|s| s.is_broken()).count();
+        }
         for problem in &flows.problems {
             lines.push(format!("{}: {}", problem.file, problem.message));
         }

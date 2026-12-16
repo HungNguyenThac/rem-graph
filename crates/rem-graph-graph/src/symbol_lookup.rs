@@ -13,6 +13,7 @@
 //! viewer's flow search uses this one, and explore's Flow section (family F10)
 //! is where the two meet.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use rem_graph_core::file_class::is_generated_file;
@@ -24,9 +25,55 @@ use crate::query::{SearchOptions, search_nodes};
 /// Rust path prefixes that name no directory (`crate::x`, `super::y`).
 pub const RUST_PATH_PREFIXES: &[&str] = &["crate", "super", "self"];
 
+/// Normalize Ruby/JSDoc/TypeDoc `Class#method` and `Class##priv` syntax into
+/// the graph's `Class::method` / `Class::#priv` convention without allocating
+/// on the common `#`-free path.
+///
+/// Must run AFTER any `file#Symbol` inline-file-pin parser (and never before
+/// exact opaque `node.id` lookup). Preserves bare JS private fields
+/// (`#privateField`), file-like left-hand sides containing `/`, `\`, or `.`,
+/// leading/trailing `:` on `lhs`, whitespace, malformed multi-`#` tails, and
+/// non-Erlang separator characters in `rhs`.
+pub fn normalize_member_hash_syntax(raw: &str) -> Cow<'_, str> {
+    let Some((lhs, rhs)) = split_member_hash_syntax(raw) else {
+        return Cow::Borrowed(raw);
+    };
+    Cow::Owned(format!("{lhs}::{rhs}"))
+}
+
+fn split_member_hash_syntax(raw: &str) -> Option<(&str, &str)> {
+    if raw.starts_with('#') {
+        return None;
+    }
+    let (lhs, rhs) = raw.split_once('#')?;
+    if lhs.is_empty()
+        || rhs.is_empty()
+        || lhs.starts_with(':')
+        || lhs.ends_with(':')
+        || lhs.contains(['/', '\\', '.'])
+        || lhs.chars().any(char::is_whitespace)
+        || rhs.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let member_tail = rhs.strip_prefix('#').unwrap_or(rhs);
+    if member_tail.is_empty() || member_tail.contains('#') {
+        return None;
+    }
+    // Allow optional Erlang `/arity` suffix (`Mod#fn/2`), rejecting other
+    // path/qualifier separators inside the member identifier.
+    let member_ident = split_arity(member_tail).map_or(member_tail, |(base, _)| base);
+    if member_ident.is_empty() || member_ident.contains(['/', '\\', '.', ':']) {
+        return None;
+    }
+    Some((lhs, rhs))
+}
+
 /// Does this query carry any scope qualifier at all?
 pub fn is_qualified_symbol(symbol: &str) -> bool {
-    symbol.contains(['.', '/']) || symbol.contains("::")
+    symbol.contains(['.', '/'])
+        || symbol.contains("::")
+        || split_member_hash_syntax(symbol).is_some()
 }
 
 /// `fn/3` → `("fn", "3")`: Erlang's written arity, one to three digits.
@@ -51,6 +98,9 @@ fn scope_parts(symbol: &str) -> Vec<&str> {
 
 /// The bare identifier at the end of a qualified query (arity spelling stripped).
 pub fn last_qualifier_part(symbol: &str) -> &str {
+    if let Some((_, rhs)) = split_member_hash_syntax(symbol) {
+        return split_arity(rhs).map_or(rhs, |(base, _)| base);
+    }
     let base = split_arity(symbol).map(|(base, _)| base).unwrap_or(symbol);
     scope_parts(base).last().copied().unwrap_or(symbol)
 }
@@ -71,7 +121,8 @@ fn strip_extension(name: &str) -> &str {
 
 /// Does `node` satisfy the user's symbol query?
 pub fn matches_symbol(node: &Node, symbol: &str) -> bool {
-    let mut symbol = symbol;
+    let normalized = normalize_member_hash_syntax(symbol);
+    let mut symbol = normalized.as_ref();
     // Erlang arity spelling: when the node's qualified name carries an arity
     // (#1610) the written arity must match, and the rest runs arity-less.
     if let Some((base, arity)) = split_arity(symbol)
@@ -159,10 +210,53 @@ fn by_position(nodes: &mut [Node]) {
     });
 }
 
+/// Fast B-Tree index seek (`idx_nodes_name` + SQLite `instr` pre-filter) for a
+/// qualified symbol (`Class::method`, `Class.method`, `Class#method`, `Mod#fn/2`).
+/// Returns deterministic position-ordered matches with hand-written files ranked
+/// before generated scaffolds, or an empty `Vec` on miss (0 FTS/fuzzy scans).
+pub fn find_exact_qualified_symbol_nodes(
+    store: &Store,
+    symbol: &str,
+) -> rusqlite::Result<Vec<Node>> {
+    let normalized = normalize_member_hash_syntax(symbol);
+    let symbol = normalized.as_ref();
+    if !is_qualified_symbol(symbol) {
+        return Ok(Vec::new());
+    }
+    let base = split_arity(symbol).map_or(symbol, |(b, _)| b);
+    let mut rev = base.rsplit(['.', '/', ':']).filter(|p| !p.is_empty());
+    let (Some(last_seg), Some(ctx_seg)) = (rev.next(), rev.next()) else {
+        return Ok(Vec::new());
+    };
+    if RUST_PATH_PREFIXES.contains(&ctx_seg) {
+        return Ok(Vec::new());
+    }
+    let mut exact: Vec<Node> = store
+        .nodes_by_name_with_context(last_seg, ctx_seg, true, &[], &[])?
+        .into_iter()
+        .filter(|n| matches_symbol(n, symbol))
+        .collect();
+    by_position(&mut exact);
+    rank_generated_last(store, exact)
+}
+
+fn rank_generated_last(store: &Store, mut nodes: Vec<Node>) -> rusqlite::Result<Vec<Node>> {
+    if nodes.len() <= 1 {
+        return Ok(nodes);
+    }
+    let paths: Vec<String> = nodes.iter().map(|n| n.file_path.clone()).collect();
+    let flagged = store.generated_paths_among(&paths)?;
+    nodes.sort_by_key(|n| flagged.contains(&n.file_path) || is_generated_file(&n.file_path));
+    Ok(nodes)
+}
+
 /// Every node a symbol name names (`findAllSymbols`' node list): exact names
-/// for a bare name, matcher-filtered search hits for a qualified one, and with
-/// several matches the hand-written ones before generated scaffolds.
+/// for a bare name, B-Tree index seek then matcher-filtered search hits for a
+/// qualified one, and with several matches the hand-written ones before
+/// generated scaffolds.
 pub fn find_all_symbol_nodes(store: &Store, symbol: &str) -> rusqlite::Result<Vec<Node>> {
+    let normalized = normalize_member_hash_syntax(symbol);
+    let symbol = normalized.as_ref();
     // Nix option paths: the declaration is `options.<path>` and config writes
     // carry longer tails, so resolve the convention directly.
     if is_nix_option_path(symbol) {
@@ -189,6 +283,10 @@ pub fn find_all_symbol_nodes(store: &Store, symbol: &str) -> rusqlite::Result<Ve
         by_position(&mut nodes);
         nodes
     } else {
+        let fast = find_exact_qualified_symbol_nodes(store, symbol)?;
+        if !fast.is_empty() {
+            return Ok(fast);
+        }
         let options = SearchOptions {
             limit: Some(50),
             ..SearchOptions::default()
@@ -206,16 +304,7 @@ pub fn find_all_symbol_nodes(store: &Store, symbol: &str) -> rusqlite::Result<Ve
             .filter(|n| matches_symbol(n, symbol))
             .collect()
     };
-    if exact.len() <= 1 {
-        return Ok(exact);
-    }
-    // Same generated-file down-rank as the single-symbol lookup: the
-    // hand-written implementations before the protobuf scaffold.
-    let paths: Vec<String> = exact.iter().map(|n| n.file_path.clone()).collect();
-    let flagged = store.generated_paths_among(&paths)?;
-    let mut ranked = exact;
-    ranked.sort_by_key(|n| flagged.contains(&n.file_path) || is_generated_file(&n.file_path));
-    Ok(ranked)
+    rank_generated_last(store, exact)
 }
 
 #[cfg(test)]
@@ -295,5 +384,111 @@ mod tests {
         assert!(!is_nix_option_path("Foo.bar"));
         assert!(!is_nix_option_path("plain"));
         assert!(!is_nix_option_path("a..b"));
+    }
+
+    #[test]
+    fn normalize_member_hash_syntax_handles_class_hash_private_and_preserves_edges() {
+        // Zero-alloc borrowed cases.
+        for borrowed in [
+            "getAssessmentFunnel",
+            "AnalyticsApiService::getAssessmentFunnel",
+            "#privateField",
+            "file.ts#foo",
+            "file.ts##privateField",
+            "src/a.ts#foo",
+            r"src\a.ts#foo",
+            "Foo#",
+            "Foo##",
+            "Foo###x",
+            "Foo#a#b",
+            "Foo# bar",
+            " Foo#bar",
+            "::#bar",
+            "Foo:#bar",
+            "Foo#a.b",
+            "Foo#a/b",
+            "Foo#:b",
+        ] {
+            let out = normalize_member_hash_syntax(borrowed);
+            assert!(
+                matches!(out, Cow::Borrowed(s) if s == borrowed),
+                "expected Borrowed({borrowed:?}), got {out:?}"
+            );
+        }
+
+        // Valid rewrites (including private members, nested namespaces, `L<digits>`, Erlang arity).
+        for (input, expected, tail) in [
+            (
+                "AnalyticsApiService#getAssessmentFunnel",
+                "AnalyticsApiService::getAssessmentFunnel",
+                "getAssessmentFunnel",
+            ),
+            ("Foo##secret", "Foo::#secret", "#secret"),
+            ("Ns::Class#run", "Ns::Class::run", "run"),
+            ("Cache#L1", "Cache::L1", "L1"),
+            ("Mod#handle/2", "Mod::handle/2", "handle"),
+        ] {
+            assert_eq!(normalize_member_hash_syntax(input).as_ref(), expected);
+            assert!(is_qualified_symbol(input), "expected qualified: {input}");
+            assert_eq!(last_qualifier_part(input), tail);
+        }
+
+        let method = node(
+            "getAssessmentFunnel",
+            "AnalyticsApiService::getAssessmentFunnel",
+            "apps/api/src/modules/analytics/services/analytics-api.service.ts",
+            NodeKind::Method,
+        );
+        assert!(matches_symbol(
+            &method,
+            "AnalyticsApiService#getAssessmentFunnel"
+        ));
+        let priv_field = node("#secret", "Foo::#secret", "src/foo.ts", NodeKind::Field);
+        assert!(matches_symbol(&priv_field, "Foo##secret"));
+        assert!(matches_symbol(&priv_field, "#secret"));
+    }
+
+    #[test]
+    fn find_exact_qualified_symbol_nodes_handles_class_hash_and_erlang_arity() {
+        let dir = std::env::temp_dir().join(format!(
+            "cg-sym-lookup-btree-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::open(&dir.join("db.sqlite")).unwrap();
+        let mut erl = node(
+            "handle",
+            "my_mod::handle/2",
+            "src/my_mod.erl",
+            NodeKind::Function,
+        );
+        erl.language = Language::Erlang;
+        let ts_method = node(
+            "getAssessmentFunnel",
+            "AnalyticsApiService::getAssessmentFunnel",
+            "src/analytics.ts",
+            NodeKind::Method,
+        );
+        store.upsert_nodes(&[erl, ts_method]).unwrap();
+
+        let erl_hits = find_exact_qualified_symbol_nodes(&store, "my_mod#handle/2").unwrap();
+        assert_eq!(erl_hits.len(), 1);
+        assert_eq!(erl_hits[0].qualified_name, "my_mod::handle/2");
+        assert!(
+            find_exact_qualified_symbol_nodes(&store, "my_mod#handle/3")
+                .unwrap()
+                .is_empty()
+        );
+
+        let ts_hits =
+            find_exact_qualified_symbol_nodes(&store, "AnalyticsApiService#getAssessmentFunnel")
+                .unwrap();
+        assert_eq!(ts_hits.len(), 1);
+        assert_eq!(ts_hits[0].name, "getAssessmentFunnel");
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

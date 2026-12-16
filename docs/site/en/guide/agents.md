@@ -187,8 +187,9 @@ server never guesses between several indexed projects. [MCP reference](../../../
 | Are there import cycles?     | `rem_graph_check`    | `rem-graph check`                     |
 | Give me the whole graph      | `rem_graph_export`   | `rem-graph export`                    |
 
-An agent sees six tools in its tool list (`explore`, `node`, `search`, `callers`, `semantic` and `flow`); the others
-can still be called. Set `REM_GRAPH_MCP_TOOLS` to choose the list yourself, for example
+An agent sees five core tools in its tool list by default (`explore`, `node`, `search`, `callers`, and `semantic`),
+plus `flow` automatically when the default project declares at least one flow; the others can still be called. Set
+`REM_GRAPH_MCP_TOOLS` to choose the list yourself, for example
 `REM_GRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`. Every tool is read-only and marked as
 such, so agents that honour MCP's hints do not ask for confirmation.
 

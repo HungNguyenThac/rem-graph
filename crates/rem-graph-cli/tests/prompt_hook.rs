@@ -78,6 +78,7 @@ fn cli(args: &[&str]) -> (String, String, bool) {
     let output = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
         .args(args)
         .env("REM_GRAPH_NO_DAEMON", "1")
+        .env_remove("REM_GRAPH_EXPLORE_MODE")
         .output()
         .expect("run rem-graph binary");
     (
@@ -93,6 +94,7 @@ fn cli_stdin(args: &[&str], stdin_text: &str) -> (String, String, bool) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
         .args(args)
         .env("REM_GRAPH_NO_DAEMON", "1")
+        .env_remove("REM_GRAPH_EXPLORE_MODE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -611,5 +613,80 @@ fn subagent_hand_back_is_silent_only_when_it_is_the_whole_prompt() {
     assert!(
         out.contains("<rem_graph_context") && out.contains("Counter"),
         "a user question mentioning the tag must not be suppressed: {out}"
+    );
+}
+
+#[test]
+fn prompt_hook_note_adapts_to_skeleton_and_full_modes() {
+    let (_dir, project) = index_mini("mode-note");
+    let run_mode = |mode: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+            .args([
+                "prompt-hook",
+                "--path",
+                project.to_str().unwrap(),
+                "--query",
+                "Counter()",
+            ])
+            .env("REM_GRAPH_NO_DAEMON", "1")
+            .env("REM_GRAPH_EXPLORE_MODE", mode)
+            .output()
+            .expect("run rem-graph binary");
+        assert!(output.status.success(), "{mode} failed: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    let skel = run_mode("skeleton");
+    assert!(
+        skel.contains("Structural skeleton from RemGraph")
+            && skel.contains("rem_graph_node(symbols: [...])")
+            && !skel.contains("### Source Code"),
+        "skeleton prompt-hook wrapper must point to batch rem_graph_node:\n{skel}"
+    );
+
+    let full = run_mode("full");
+    assert!(
+        full.contains("treat any source shown here as already read")
+            && full.contains("### Source Code"),
+        "full prompt-hook wrapper must keep the already-read note:\n{full}"
+    );
+}
+
+#[test]
+fn prompt_hook_full_mode_does_not_mislabel_source_containing_skeleton_literal() {
+    let dir = TestDir::new("mode-note-literal");
+    let project = dir.path().join("proj");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(
+        project.join("src/skeleton_renderer.ts"),
+        "export function renderSkeletonHint(): string {\n  return `\n> Skeleton view (source omitted). Call rem_graph_node`;\n}\n",
+    )
+    .unwrap();
+    let (out, err, ok) = cli(&["init", project.to_str().unwrap()]);
+    assert!(ok, "init failed: stdout={out} stderr={err}");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args([
+            "prompt-hook",
+            "--path",
+            project.to_str().unwrap(),
+            "--query",
+            "renderSkeletonHint()",
+        ])
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_EXPLORE_MODE", "full")
+        .output()
+        .expect("run rem-graph binary");
+    assert!(output.status.success(), "full mode failed: {output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("> Skeleton view (source omitted)."),
+        "fixture must emit the skeleton literal inside ### Source Code:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("treat any source shown here as already read")
+            && stdout.contains("### Source Code")
+            && !stdout.contains("Structural skeleton from RemGraph"),
+        "full-mode source containing the skeleton literal must keep the full-mode note:\n{stdout}"
     );
 }

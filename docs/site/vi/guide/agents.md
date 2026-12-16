@@ -150,7 +150,7 @@ Nếu cả ba cách đều không xác định được dự án, mọi tool v�
 | Có vòng lặp import nào không?             | `rem_graph_check`    | `rem-graph check`                      |
 | Xuất toàn bộ đồ thị mã nguồn              | `rem_graph_export`   | `rem-graph export`                     |
 
-Mặc định agent nhìn thấy sáu tool trong danh sách tool (`explore`, `node`, `search`, `callers`, `semantic` và `flow`); các tool còn lại vẫn có thể gọi bình thường. Đặt `REM_GRAPH_MCP_TOOLS` để tự chọn danh sách, ví dụ `REM_GRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`. Mọi tool đều là chỉ đọc (read-only) và được gắn cờ tương ứng, nên các agent tuân thủ gợi ý MCP sẽ không hỏi xác nhận lại.
+Mặc định agent nhìn thấy năm tool cốt lõi trong danh sách tool (`explore`, `node`, `search`, `callers` và `semantic`), và tự động có thêm `flow` khi dự án mặc định khai báo ít nhất một flow; các tool còn lại vẫn có thể gọi bình thường. Đặt `REM_GRAPH_MCP_TOOLS` để tự chọn danh sách, ví dụ `REM_GRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`. Mọi tool đều là chỉ đọc (read-only) và được gắn cờ tương ứng, nên các agent tuân thủ gợi ý MCP sẽ không hỏi xác nhận lại.
 
 ## Qua HTTP
 

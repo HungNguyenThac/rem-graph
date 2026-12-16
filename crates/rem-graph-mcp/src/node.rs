@@ -1,9 +1,9 @@
 //! Pure rendering, truncation, and formatting helpers for `rem_graph_node`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rem_graph_core::config::NodeConfig;
-use rem_graph_core::types::{Node, NodeKind};
+use rem_graph_core::types::{Language, Node, NodeKind};
 use rem_graph_graph::graph::NodeEdge;
 
 use crate::engine::FILE_MODE_MAX_LINES;
@@ -25,17 +25,70 @@ const MAP_ROWS_MAX_BYTES: usize = MAX_OUTPUT_LENGTH - 5_000;
 /// Maximum symbols accepted in one `rem_graph_node` `symbols: [...]` batch.
 pub(crate) const MAX_NODE_SYMBOLS: usize = 10;
 
+/// Maximum files resolved by a `file` pin before `rem_graph_node` bypasses
+/// pin-first file loading and falls back to B-Tree name lookup + retain
+/// (prevents common basenames like `index.ts` from hydrating hundreds of files).
+pub(crate) const PIN_FIRST_FILE_CAP: usize = 4;
+
+/// Maximum definitions per target before a batch `rem_graph_node` entry
+/// downgrades to a compact locator list without disk reads or trail queries.
+pub(crate) const BATCH_OVERLOAD_CAP: usize = 3;
+
+/// Maximum definitions for a single-symbol `rem_graph_node` call before
+/// downgrading to a compact locator list (blocks DoS on hot names like `new`).
+pub(crate) const SINGLE_OVERLOAD_CAP: usize = 10;
+
+/// Maximum locator entries printed when a symbol exceeds an overload cap.
+pub(crate) const OVERLOAD_LIST_CAP: usize = 12;
+
+/// Streaming byte budget for batched `rem_graph_node(symbols: [...])` output,
+/// matching `explore_budget.rs`'s large-repo ceiling while cutting target-cleanly.
+pub(crate) const BATCH_MAX_CHARS: usize = 24_000;
+
 /// Maximum member names suggested in a container outline or large-file hint.
 pub(crate) const HINT_SYMBOL_CAP: usize = 3;
 
 /// `MAX_OUTPUT_LENGTH` (`tools.ts` constant) shared by single and batch truncation.
 pub(crate) const MAX_OUTPUT_LENGTH: usize = 50_000;
 
+/// Why a file-mode view rendered a structural outline instead of source lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutlineTrigger {
+    LargeFileAuto,
+    SymbolsOnly,
+    IncludeCodeFalse,
+    SymbolsOnlyAndIncludeCodeFalse,
+}
+
+/// Strictly parse an optional boolean MCP argument (`null` or omitted → `None`,
+/// boolean → `Some(v)`, any other JSON type → fail-closed error).
+pub(crate) fn parse_optional_bool(
+    args: &serde_json::Value,
+    key: &str,
+) -> Result<Option<bool>, String> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Bool(v)) => Ok(Some(*v)),
+        Some(_) => Err(format!("{key} must be a boolean")),
+    }
+}
+
+/// Whether `node` is a single-line `TypeAlias` without a stored DB signature,
+/// eligible for render-time 1-line RHS extraction from a `ProvenFresh` source.
+pub(crate) fn is_one_line_type_alias_without_sig(node: &Node) -> bool {
+    node.kind == NodeKind::TypeAlias
+        && node.signature.is_none()
+        && node.start_line >= 1
+        && node.start_line == node.end_line
+}
+
 pub(crate) struct NodeRenderOpts<'a> {
     pub(crate) include_code: bool,
     pub(crate) show_trail: bool,
     pub(crate) compact_trail_header: bool,
     pub(crate) exclude_trail_ids: &'a HashSet<String>,
+    pub(crate) prefetched_callers: Option<&'a HashMap<String, Vec<NodeEdge>>>,
+    pub(crate) prefetched_callees: Option<&'a HashMap<String, Vec<NodeEdge>>>,
 }
 
 pub(crate) fn plural(n: usize) -> &'static str {
@@ -353,6 +406,53 @@ pub(crate) fn format_trail_entries(edges: &[NodeEdge]) -> String {
     format!("{}{}", grouped.join("; "), more)
 }
 
+/// Compact locator list emitted when a symbol exceeds [`BATCH_OVERLOAD_CAP`] or
+/// [`SINGLE_OVERLOAD_CAP`], avoiding unbounded disk reads and trail queries.
+pub(crate) fn format_overload_locator(symbol: &str, matches: &[Node], cap: usize) -> String {
+    let shown = matches.len().min(cap);
+    let mut out = vec![
+        format!(
+            "**{} definitions named \"{symbol}\"** (overloaded — showing first {shown}; pin with `file#Symbol`, `file`, `line`, or exact `node.id`):",
+            matches.len()
+        ),
+        String::new(),
+    ];
+    for n in matches.iter().take(shown) {
+        out.push(format!(
+            "- `{}` ({}) — {}:{}",
+            n.name,
+            n.kind.as_str(),
+            n.file_path,
+            n.start_line
+        ));
+    }
+    if matches.len() > shown {
+        out.push(format!(
+            "- … +{} more; pin with `file#Symbol` or narrow with `rem_graph_search`",
+            matches.len() - shown
+        ));
+    }
+    out.join("\n")
+}
+
+/// Cut `text` safely at a UTF-8 char/newline boundary so the returned string
+/// (including `suffix`) fits strictly within `max_bytes`.
+pub(crate) fn cut_to_byte_budget(text: &str, max_bytes: usize, suffix: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    if max_bytes <= suffix.len() {
+        return suffix[..suffix.floor_char_boundary(max_bytes)].to_string();
+    }
+    let body_budget = max_bytes - suffix.len();
+    let prefix = &text[..text.floor_char_boundary(body_budget)];
+    let cut = match prefix.rfind('\n') {
+        Some(nl) if (nl as f64) > (body_budget as f64) * 0.75 => nl,
+        _ => prefix.len(),
+    };
+    format!("{}{suffix}", &text[..cut])
+}
+
 /// A type whose `rem_graph_node` answer is a member outline instead of a body.
 pub(crate) fn is_container(kind: NodeKind) -> bool {
     matches!(
@@ -445,11 +545,10 @@ fn fold_members(defs: &mut Vec<&Node>) -> usize {
     before - defs.len()
 }
 
-pub(crate) fn file_symbol_map_section(
-    nodes: &[Node],
-    limit: usize,
-    full_signatures: bool,
-) -> Vec<String> {
+/// Partition `nodes` into `(defs, imports, folded_member_count)` using the exact
+/// rules of [`file_symbol_map_section`] so disk-probe pre-checks never
+/// over-approximate which `TypeAlias` rows will actually render.
+fn prepare_symbol_map_defs(nodes: &[Node]) -> (Vec<&Node>, Vec<&Node>, usize) {
     let (mut imports, mut defs): (Vec<&Node>, Vec<&Node>) =
         nodes.iter().partition(|n| n.kind == NodeKind::Import);
     // A file of nothing but imports lists them: there is no other row to show.
@@ -461,7 +560,71 @@ pub(crate) fn file_symbol_map_section(
     } else {
         0
     };
-    let mut lines = symbol_map("### Symbols", &defs, limit, full_signatures);
+    (defs, imports, folded)
+}
+
+/// Highest 1-based line number among 1-line `TypeAlias` nodes without a stored
+/// signature that will appear within the first `limit` rendered symbol-map rows.
+/// Returns `None` when no such alias can render, allowing callers to skip disk I/O.
+pub(crate) fn renderable_one_line_type_alias_max_line(
+    nodes: &[Node],
+    limit: usize,
+) -> Option<usize> {
+    let (defs, _, _) = prepare_symbol_map_defs(nodes);
+    defs.iter()
+        .take(limit)
+        .filter(|n| is_one_line_type_alias_without_sig(n))
+        .filter_map(|n| usize::try_from(n.start_line).ok())
+        .max()
+}
+
+/// Lines that contain a candidate 1-line `TypeAlias` AND are overlapped by at
+/// least one other indexed node in the file (including `Import`, folded members,
+/// or multi-line constructs ending on that line).
+fn crowded_alias_lines<'a>(all_nodes: impl IntoIterator<Item = &'a Node>) -> HashSet<i64> {
+    let all: Vec<&Node> = all_nodes.into_iter().collect();
+    let alias_lines: BTreeSet<i64> = all
+        .iter()
+        .filter(|n| is_one_line_type_alias_without_sig(n))
+        .map(|n| n.start_line)
+        .collect();
+    if alias_lines.is_empty() {
+        return HashSet::new();
+    }
+    let mut counts: HashMap<i64, usize> = HashMap::with_capacity(alias_lines.len());
+    for n in &all {
+        let start = n.start_line;
+        let end = n.end_line.max(start);
+        for &line in alias_lines.range(start..=end) {
+            *counts.entry(line).or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter_map(|(line, count)| (count > 1).then_some(line))
+        .collect()
+}
+
+pub(crate) fn file_symbol_map_section(
+    nodes: &[Node],
+    limit: usize,
+    full_signatures: bool,
+    fresh_lines: Option<&[&str]>,
+) -> Vec<String> {
+    let (defs, imports, folded) = prepare_symbol_map_defs(nodes);
+    let crowded = if fresh_lines.is_some() {
+        crowded_alias_lines(nodes.iter())
+    } else {
+        HashSet::new()
+    };
+    let mut lines = symbol_map_with_crowded(
+        "### Symbols",
+        &defs,
+        limit,
+        full_signatures,
+        fresh_lines,
+        &crowded,
+    );
     if folded > 0 {
         // A type name alone can match many files; `file` pins this one.
         lines.push(format!(
@@ -574,27 +737,228 @@ pub(crate) fn format_node_details(
     lines.join("\n")
 }
 
+fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
+    let n = needle_lower.as_bytes();
+    if n.is_empty() || haystack.len() < n.len() {
+        return false;
+    }
+    haystack
+        .as_bytes()
+        .windows(n.len())
+        .any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Find the first identifier-boundary-aligned occurrence of `ident` in `haystack`.
+fn find_ident_occurrence(haystack: &str, ident: &str) -> Option<usize> {
+    if ident.is_empty() {
+        return None;
+    }
+    let mut offset = 0;
+    while let Some(rel) = haystack[offset..].find(ident) {
+        let start = offset + rel;
+        let end = start + ident.len();
+        let left_ok = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_ident_char(c));
+        let right_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !is_ident_char(c));
+        if left_ok && right_ok {
+            return Some(start);
+        }
+        let step = haystack[start..].chars().next().map_or(1, char::len_utf8);
+        offset = start + step;
+    }
+    None
+}
+
+/// Collapse whitespace in a single pass bounded to [`MAP_SIGNATURE_MAX_CHARS`]
+/// characters (O(min(|raw|, 120)) time and space), stripping trailing `;` and
+/// whitespace BEFORE truncating so a 120-char alias + `;` is never truncated.
+fn format_map_signature(raw: &str, strip_trailing_semicolon: bool) -> Option<String> {
+    let input = if strip_trailing_semicolon {
+        raw.trim_end_matches(|c: char| c == ';' || c.is_whitespace())
+    } else {
+        raw.trim()
+    };
+    if input.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(input.len().min(MAP_SIGNATURE_MAX_CHARS * 2));
+    let mut chars_used = 0usize;
+    let mut truncated = false;
+    for word in input.split_whitespace() {
+        if chars_used > 0 {
+            if chars_used == MAP_SIGNATURE_MAX_CHARS {
+                truncated = true;
+                break;
+            }
+            out.push(' ');
+            chars_used += 1;
+        }
+        for ch in word.chars() {
+            if chars_used == MAP_SIGNATURE_MAX_CHARS {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            chars_used += 1;
+        }
+        if truncated {
+            break;
+        }
+    }
+    if truncated {
+        // Replace the 120th character with `…` so total length stays == MAP_SIGNATURE_MAX_CHARS.
+        out.pop();
+        out.push('…');
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn is_rust_char_literal_start(after_quote: &str) -> bool {
+    let mut chars = after_quote.chars();
+    match chars.next() {
+        Some('\\') => true,
+        Some(_) => chars.next() == Some('\''),
+        None => false,
+    }
+}
+
+/// Fail-closed extraction of a single-statement 1-line `TypeAlias` declaration
+/// from a `ProvenFresh` source line. Returns `None` on SFC `<script>` tags,
+/// multi-statement / minified lines, unclosed quotes, or lines where `ident`
+/// does not appear on an identifier boundary.
+fn top_level_alias_segment<'a>(raw_line: &'a str, ident: &str, is_rust: bool) -> Option<&'a str> {
+    let trimmed = raw_line.strip_prefix('\u{FEFF}').unwrap_or(raw_line).trim();
+    if trimmed.is_empty() || ident.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with('<')
+        || (trimmed.contains('<')
+            && (contains_ascii_case_insensitive(trimmed, "<script")
+                || contains_ascii_case_insensitive(trimmed, "</script")))
+    {
+        return None;
+    }
+    let name_pos = find_ident_occurrence(trimmed, ident)?;
+    let mut depth: usize = 0;
+    let mut quote: Option<char> = None;
+    let mut escape = false;
+    for (idx, ch) in trimmed.char_indices() {
+        if let Some(q) = quote {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '`' => quote = Some(ch),
+            '\'' => {
+                if !is_rust || is_rust_char_literal_start(&trimmed[idx + 1..]) {
+                    quote = Some('\'');
+                }
+            }
+            '/' if depth == 0 && trimmed[idx..].starts_with("//") => {
+                if idx < name_pos {
+                    return None;
+                }
+                return Some(&trimmed[..idx]);
+            }
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => {
+                if idx < name_pos {
+                    return None;
+                }
+                let rest =
+                    trimmed[idx + 1..].trim_start_matches(|c: char| c == ';' || c.is_whitespace());
+                if rest.is_empty() || rest.starts_with("//") || rest.starts_with("/*") {
+                    return Some(&trimmed[..idx]);
+                }
+                return None;
+            }
+            _ => {}
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    Some(trimmed)
+}
+
+fn one_line_type_alias_signature(
+    node: &Node,
+    fresh_lines: &[&str],
+    crowded_lines: &HashSet<i64>,
+) -> Option<String> {
+    if crowded_lines.contains(&node.start_line) {
+        return None;
+    }
+    let idx = usize::try_from(node.start_line.checked_sub(1)?).ok()?;
+    let raw_line = fresh_lines.get(idx)?;
+    let segment = top_level_alias_segment(raw_line, &node.name, node.language == Language::Rust)?;
+    format_map_signature(segment, true)
+}
+
 /// `symbolMap` (`tools.ts:2716-2724`), carrying inclusive line ranges (`:start-end`).
 /// Stops at `limit` rows or [`MAP_ROWS_MAX_BYTES`], whichever comes first, and
 /// says where the unlisted rows start; `nodes` are in line order.
+#[cfg(test)]
 pub(crate) fn symbol_map(
     heading: &str,
     nodes: &[&Node],
     limit: usize,
     full_signatures: bool,
+    fresh_lines: Option<&[&str]>,
+) -> Vec<String> {
+    let crowded = if fresh_lines.is_some() {
+        crowded_alias_lines(nodes.iter().copied())
+    } else {
+        HashSet::new()
+    };
+    symbol_map_with_crowded(
+        heading,
+        nodes,
+        limit,
+        full_signatures,
+        fresh_lines,
+        &crowded,
+    )
+}
+
+fn symbol_map_with_crowded(
+    heading: &str,
+    nodes: &[&Node],
+    limit: usize,
+    full_signatures: bool,
+    fresh_lines: Option<&[&str]>,
+    crowded_lines: &HashSet<i64>,
 ) -> Vec<String> {
     let mut lines = vec![heading.to_string()];
     let mut bytes = 0;
     for n in nodes.iter().take(limit) {
-        let sig = n
-            .signature
-            .as_deref()
-            .filter(|_| full_signatures || !matches!(n.kind, NodeKind::Function | NodeKind::Method))
-            .map(|s| {
-                let shown = truncate_chars_ellipsis(&normalize_ws(s), MAP_SIGNATURE_MAX_CHARS);
-                format!(" {shown}")
-            })
-            .unwrap_or_default();
+        let sig = if let Some(s) = n.signature.as_deref() {
+            (full_signatures || !matches!(n.kind, NodeKind::Function | NodeKind::Method))
+                .then(|| format_map_signature(s, false))
+                .flatten()
+        } else if is_one_line_type_alias_without_sig(n) {
+            fresh_lines.and_then(|src| one_line_type_alias_signature(n, src, crowded_lines))
+        } else {
+            None
+        }
+        .map(|shown| format!(" {shown}"))
+        .unwrap_or_default();
         let loc = if n.end_line > n.start_line {
             format!(":{}-{}", n.start_line, n.end_line)
         } else {
@@ -701,9 +1065,184 @@ mod tests {
     fn symbol_map_caps_multibyte_signatures_at_120_chars() {
         let long = "ế".repeat(400);
         let node = sym(NodeKind::Function, "f", (1, 1), Some(&long));
-        let line = symbol_map("### Symbols", &[&node], 10, true).remove(1);
+        let line = symbol_map("### Symbols", &[&node], 10, true, None).remove(1);
         let shown = format!(" {}… — :1", "ế".repeat(119));
         assert_eq!(line, format!("- `f` (function){shown}"));
+    }
+
+    #[test]
+    fn symbol_map_renders_one_line_type_alias_rhs_fail_closed() {
+        let alias = sym(
+            NodeKind::TypeAlias,
+            "AssessmentFunnelResponse",
+            (1, 1),
+            None,
+        );
+        let multi = sym(NodeKind::TypeAlias, "BigUnion", (2, 4), None);
+        let stored = sym(
+            NodeKind::TypeAlias,
+            "CSig",
+            (5, 5),
+            Some("typedef int CSig"),
+        );
+        let mut go_alias = sym(NodeKind::TypeAlias, "Event", (6, 6), None);
+        go_alias.language = Language::Go;
+        let mut rust_alias = sym(NodeKind::TypeAlias, "Ref", (7, 7), None);
+        rust_alias.language = Language::Rust;
+        let inline_obj = sym(NodeKind::TypeAlias, "Pair", (8, 8), None);
+        let exact_120_body = format!("export type Exact120 = {}", "A".repeat(97));
+        assert_eq!(exact_120_body.chars().count(), 120);
+        let exact_120_line = format!("{exact_120_body};");
+        let exact_120 = sym(NodeKind::TypeAlias, "Exact120", (9, 9), None);
+        let utf8_long_line = format!("export type Utf8Alias = {}", "ế".repeat(200));
+        let utf8_long = sym(NodeKind::TypeAlias, "Utf8Alias", (10, 10), None);
+        let sfc_open = sym(NodeKind::TypeAlias, "Props", (11, 11), None);
+        let sfc_close = sym(NodeKind::TypeAlias, "Closed", (12, 12), None);
+        let trailing_stmt = sym(NodeKind::TypeAlias, "Leaked", (13, 13), None);
+        let preceding_stmt = sym(NodeKind::TypeAlias, "e", (14, 14), None);
+        let crowded_a = sym(NodeKind::TypeAlias, "A", (15, 15), None);
+        let crowded_b = sym(NodeKind::TypeAlias, "B", (15, 15), None);
+        let same_line_imp = sym(NodeKind::Import, "x", (16, 16), None);
+        let alias_with_imp = sym(NodeKind::TypeAlias, "WithImp", (16, 16), None);
+        let multi_fn = sym(NodeKind::Function, "f", (17, 18), None);
+        let alias_after_fn = sym(NodeKind::TypeAlias, "AfterFn", (18, 18), None);
+        let ts_kebab_generic = sym(NodeKind::TypeAlias, "Headers", (19, 19), None);
+        let ts_quoted_semi = sym(NodeKind::TypeAlias, "QuotedSemi", (20, 20), None);
+        let ts_amp_leak = sym(NodeKind::TypeAlias, "BrandedLeak", (21, 21), None);
+        let ts_no_semi_comment = sym(NodeKind::TypeAlias, "NoSemi", (22, 22), None);
+        let mut rust_char_const = sym(NodeKind::TypeAlias, "SemiConst", (23, 23), None);
+        rust_char_const.language = Language::Rust;
+
+        let src_lines = [
+            "\u{FEFF}export type AssessmentFunnelResponse = AssessmentFunnelBlockedResponse; // note",
+            "export type BigUnion =",
+            "  | 'a'",
+            "  | 'b';",
+            "typedef int CSig;",
+            "type Event = mvccpb.Event",
+            "pub(in crate::foo) type Ref<'a> = &'a str;",
+            "export type Pair = { a: number; b: string };",
+            exact_120_line.as_str(),
+            utf8_long_line.as_str(),
+            "<script lang=\"ts\">type Props = string;</script>",
+            "export type Closed = string;</script><template></template>",
+            "export type Leaked = string; export { Leaked };",
+            "reset(); export type e = string;",
+            "export type A = number; export type B = string;",
+            "export type WithImp = string; import { x } from './x';",
+            "function f() {",
+            "} export type AfterFn = string;",
+            "export type Headers = Record<'content-type', string>; // note",
+            "export type QuotedSemi = Foo<'a;b'>;",
+            "export type BrandedLeak = Base & 'v1'; export const leak = 1;",
+            "export type NoSemi = Bar // don't use; legacy",
+            "pub type SemiConst = Marker<';'>;",
+        ];
+        let all = vec![
+            alias,
+            multi,
+            stored,
+            go_alias,
+            rust_alias,
+            inline_obj,
+            exact_120,
+            utf8_long,
+            sfc_open,
+            sfc_close,
+            trailing_stmt,
+            preceding_stmt,
+            crowded_a,
+            crowded_b,
+            same_line_imp,
+            alias_with_imp,
+            multi_fn,
+            alias_after_fn,
+            ts_kebab_generic,
+            ts_quoted_semi,
+            ts_amp_leak,
+            ts_no_semi_comment,
+            rust_char_const,
+        ];
+        let map = file_symbol_map_section(&all, 200, false, Some(&src_lines)).join("\n");
+        assert!(
+            map.contains("- `AssessmentFunnelResponse` (type_alias) export type AssessmentFunnelResponse = AssessmentFunnelBlockedResponse — :1"),
+            "{map}"
+        );
+        assert!(map.contains("- `BigUnion` (type_alias) — :2-4"), "{map}");
+        assert!(
+            map.contains("- `CSig` (type_alias) typedef int CSig — :5"),
+            "{map}"
+        );
+        assert!(
+            map.contains("- `Event` (type_alias) type Event = mvccpb.Event — :6"),
+            "{map}"
+        );
+        assert!(
+            map.contains("- `Ref` (type_alias) pub(in crate::foo) type Ref<'a> = &'a str — :7"),
+            "{map}"
+        );
+        assert!(
+            map.contains("- `Pair` (type_alias) export type Pair = { a: number; b: string } — :8"),
+            "{map}"
+        );
+        assert!(
+            map.contains(&format!("- `Exact120` (type_alias) {exact_120_body} — :9")),
+            "120-char alias + semicolon must not truncate:\n{map}"
+        );
+        assert!(
+            map.contains(&format!(
+                "- `Utf8Alias` (type_alias) export type Utf8Alias = {}… — :10",
+                "ế".repeat(95)
+            )),
+            "{map}"
+        );
+        assert!(
+            map.contains(
+                "- `Headers` (type_alias) export type Headers = Record<'content-type', string> — :19"
+            ),
+            "TS hyphenated single-quoted generic must not misclassify as Rust lifetime:\n{map}"
+        );
+        assert!(
+            map.contains("- `QuotedSemi` (type_alias) export type QuotedSemi = Foo<'a;b'> — :20"),
+            "{map}"
+        );
+        assert!(
+            map.contains("- `NoSemi` (type_alias) export type NoSemi = Bar — :22"),
+            "semicolon-less alias with trailing // comment must strip comment:\n{map}"
+        );
+        assert!(
+            map.contains("- `SemiConst` (type_alias) pub type SemiConst = Marker<';'> — :23"),
+            "Rust char literal containing semicolon must not truncate:\n{map}"
+        );
+        // Fail-closed rows must omit RHS completely.
+        for (name, line) in [
+            ("Props", 11),
+            ("Closed", 12),
+            ("Leaked", 13),
+            ("e", 14),
+            ("A", 15),
+            ("B", 15),
+            ("WithImp", 16),
+            ("AfterFn", 18),
+            ("BrandedLeak", 21),
+        ] {
+            let expected = format!("- `{name}` (type_alias) — :{line}");
+            assert!(
+                map.contains(&expected),
+                "expected fail-closed `{expected}`:\n{map}"
+            );
+        }
+
+        // Drifted / None fresh_lines omits all synthesized RHS while preserving stored signatures.
+        let drifted = file_symbol_map_section(&all, 200, false, None).join("\n");
+        assert!(
+            drifted.contains("- `AssessmentFunnelResponse` (type_alias) — :1"),
+            "{drifted}"
+        );
+        assert!(
+            drifted.contains("- `CSig` (type_alias) typedef int CSig — :5"),
+            "{drifted}"
+        );
     }
 
     #[test]
@@ -727,7 +1266,7 @@ mod tests {
             sym(NodeKind::Field, "afterInner", (70, 70), None),
         ];
         nodes.extend(functions(11));
-        let map = file_symbol_map_section(&nodes, 2000, false).join("\n");
+        let map = file_symbol_map_section(&nodes, 2000, false, None).join("\n");
         for hidden in ["oneLiner", "title", "count", "Red", "area", "afterInner"] {
             assert!(!map.contains(&format!("`{hidden}`")), "{hidden}: {map}");
         }
@@ -750,13 +1289,13 @@ mod tests {
         ];
         small.extend(functions(18));
         assert_eq!(small.len(), 20);
-        let map = file_symbol_map_section(&small, 2000, false).join("\n");
+        let map = file_symbol_map_section(&small, 2000, false, None).join("\n");
         assert!(map.contains("`title`") && !map.contains("omitted"), "{map}");
 
         let member_only: Vec<Node> = (1..=25)
             .map(|i| sym(NodeKind::Property, &format!("p{i}"), (i, i), None))
             .collect();
-        let map = file_symbol_map_section(&member_only, 2000, false).join("\n");
+        let map = file_symbol_map_section(&member_only, 2000, false, None).join("\n");
         assert!(map.contains("`p25`") && !map.contains("omitted"), "{map}");
     }
 
@@ -770,12 +1309,12 @@ mod tests {
         nodes.push(sym(NodeKind::Interface, "Props", (30, 40), None));
         nodes.push(sym(NodeKind::Property, "title", (31, 31), None));
         nodes.extend(functions(18));
-        let map = file_symbol_map_section(&nodes, 2000, false).join("\n");
+        let map = file_symbol_map_section(&nodes, 2000, false, None).join("\n");
         assert!(map.contains("`title`"), "{map}");
 
         // One more definition crosses the threshold.
         nodes.push(sym(NodeKind::Function, "last", (200, 200), None));
-        let map = file_symbol_map_section(&nodes, 2000, false).join("\n");
+        let map = file_symbol_map_section(&nodes, 2000, false, None).join("\n");
         assert!(!map.contains("`title`"), "{map}");
         assert!(map.contains("_1 type member omitted"), "{map}");
     }
@@ -783,7 +1322,7 @@ mod tests {
     #[test]
     fn import_only_map_lists_its_imports() {
         let nodes: Vec<Node> = imports(25).collect();
-        let map = file_symbol_map_section(&nodes, 2000, false).join("\n");
+        let map = file_symbol_map_section(&nodes, 2000, false, None).join("\n");
         assert!(map.contains("`i25`") && !map.contains("omitted"), "{map}");
     }
 
@@ -794,7 +1333,7 @@ mod tests {
             .map(|i| sym(NodeKind::Function, &format!("f{i}"), (i, i), Some(&long)))
             .collect();
         let refs: Vec<&Node> = nodes.iter().collect();
-        let mut lines = symbol_map("### Symbols", &refs, 2000, true);
+        let mut lines = symbol_map("### Symbols", &refs, 2000, true, None);
         let tail = lines.pop().unwrap();
         let rows = &lines[1..];
         let bytes: usize = rows.iter().map(|row| row.len() + 1).sum();

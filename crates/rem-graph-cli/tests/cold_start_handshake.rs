@@ -418,3 +418,88 @@ fn no_daemon_opt_out_serves_every_call_in_process() {
     );
     assert_eq!(daemon_tool_calls(&project), 0);
 }
+
+fn explore(serve: &mut ServeProcess, id: u64, query: &str) -> String {
+    serve.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"rem_graph_explore","arguments":{{"query":"{query}"}}}}}}"#
+    ));
+    let reply = serve
+        .read_response(id, Instant::now() + Duration::from_secs(20))
+        .expect("explore tools/call must be answered");
+    assert_ne!(
+        reply["result"]["isError"],
+        serde_json::json!(true),
+        "{reply}"
+    );
+    reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("explore result has no text: {reply}"))
+        .to_owned()
+}
+
+/// Regression: a shared daemon spawned by a session with
+/// `REM_GRAPH_EXPLORE_MODE=full` must NEVER inherit that env var or leak `full`
+/// mode to subsequent sessions with `REM_GRAPH_EXPLORE_MODE` unset.
+#[test]
+fn daemon_spawned_under_explore_mode_full_does_not_leak_to_other_sessions() {
+    let dir = TestDir::new("explore-mode-isolation");
+    let project = indexed_project(&dir);
+
+    // Session A runs with `REM_GRAPH_EXPLORE_MODE=full` and cold-spawns the
+    // shared project daemon.
+    let mut session_a = ServeProcess::spawn_with_env(
+        &project,
+        &[("REM_GRAPH_EXPLORE_MODE", "full"), ("REM_GRAPH_DEBUG", "1")],
+    );
+    handshake(&mut session_a);
+    assert!(
+        search_until_daemon_answers(&mut session_a, &project, 100, Duration::from_secs(15)),
+        "shared daemon must come up and answer forwarded calls"
+    );
+    // Session A's own explore call forwards `mode: "full"` per-request.
+    let from_a = explore(&mut session_a, 200, "add");
+    assert!(
+        from_a.contains("### Source Code"),
+        "session A with REM_GRAPH_EXPLORE_MODE=full must still receive full mode:\n{from_a}"
+    );
+
+    // Session B connects to the SAME shared daemon WITHOUT `REM_GRAPH_EXPLORE_MODE`.
+    let mut cmd_b = Command::new(bin());
+    cmd_b
+        .env_remove(rem_graph_core::config::EXPLORE_MODE_ENV)
+        .env("REM_GRAPH_DEBUG", "1")
+        .arg("serve")
+        .arg("--mcp")
+        .arg("--path")
+        .arg(&project)
+        .arg("--no-watch")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child_b = cmd_b.spawn().expect("spawn session B");
+    let stdin_b = child_b.stdin.take().expect("session B stdin");
+    let stdout_b = child_b.stdout.take().expect("session B stdout");
+    let mut session_b = ServeProcess {
+        child: child_b,
+        stdin: stdin_b,
+        reader: BufReader::new(stdout_b),
+    };
+    handshake(&mut session_b);
+
+    let calls_before = daemon_tool_calls(&project);
+    let from_b = explore(&mut session_b, 300, "add");
+    assert!(
+        daemon_tool_calls(&project) > calls_before,
+        "session B's explore call must be served by the shared daemon"
+    );
+    assert!(
+        !from_b.contains("### Source Code") && from_b.contains("> Skeleton view (source omitted)."),
+        "session B without REM_GRAPH_EXPLORE_MODE must receive default skeleton, never session A's leaked full mode:\n{from_b}"
+    );
+
+    drop(session_b);
+    drop(session_a);
+    if let Some(pid) = recorded_daemon_pid(&project) {
+        kill_pid(pid);
+    }
+}

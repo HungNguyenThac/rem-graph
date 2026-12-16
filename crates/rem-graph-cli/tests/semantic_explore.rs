@@ -216,6 +216,7 @@ fn semantic_locates_the_question_as_semble_json() {
         args.extend_from_slice(extra);
         serde_json::from_str(cli(&dir, &args, true).trim()).expect("Semble JSON")
     };
+    // Default `maxSnippetLines` is 0 (locations + symbols + matched only, no snippet body).
     let out = run(&[]);
     assert_eq!(out["query"], QUESTION, "{out}");
     let first = &out["results"][0];
@@ -223,17 +224,45 @@ fn semantic_locates_the_question_as_semble_json() {
     assert_eq!(first["start_line"], 1, "{out}");
     assert!(first["score"].as_f64().unwrap() > 0.0, "{out}");
     assert!(
-        first["content"].as_str().unwrap().contains("pruneLru"),
-        "{out}"
+        first.get("content").is_none(),
+        "default semantic omits snippet content: {out}"
+    );
+    assert_eq!(first["symbols"], serde_json::json!(["pruneLru"]), "{out}");
+    // Explicit `--max-snippet-lines 10` returns source snippets.
+    let with_snippet = run(&["--max-snippet-lines", "10"]);
+    assert!(
+        with_snippet["results"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("pruneLru"),
+        "{with_snippet}"
     );
     let located = run(&["--max-snippet-lines", "0", "--top-k", "1"]);
     assert_eq!(located["results"].as_array().unwrap().len(), 1, "{located}");
     assert!(located["results"][0].get("content").is_none(), "{located}");
+    assert!(
+        located.get("batchRead").is_none(),
+        "single-symbol semantic answer must omit batchRead: {located}"
+    );
     // Locations only still name the symbol to pass on to explore.
     assert_eq!(
         located["results"][0]["symbols"],
         serde_json::json!(["pruneLru"]),
         "{located}"
+    );
+    // When >= 2 valid symbols are located across results, additive `batchRead` is attached.
+    let batch_read = out["batchRead"]
+        .as_array()
+        .expect("multi-symbol semantic answer must attach additive batchRead");
+    assert!(
+        batch_read.len() >= 2,
+        "expected >= 2 batchRead hints, got {batch_read:?}"
+    );
+    assert!(
+        batch_read
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.ends_with("pruneLru"))),
+        "expected pruneLru in batchRead, got {batch_read:?}"
     );
 
     // No model anywhere: BM25 and Semble's ranking still locate it.
@@ -302,7 +331,10 @@ fn drifted_text_cannot_move_semantic_hits_or_explore_seeds() {
     let ask = || {
         let engine = rem_graph_mcp::RemGraphEngine::open(&root).unwrap();
         let query = "how does pruneCache discard entries";
-        let result = engine.execute("rem_graph_semantic", &json!({"query": query}));
+        let result = engine.execute(
+            "rem_graph_semantic",
+            &json!({"query": query, "maxSnippetLines": 10}),
+        );
         let answer: Value = serde_json::from_str(&result.content[0].text).unwrap();
         let probe = engine.probe(query, 2).unwrap();
         assert_eq!(probe["route"], "nl");

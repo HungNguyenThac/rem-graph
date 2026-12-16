@@ -181,7 +181,7 @@ fn incomplete_bodies(text: &str, source: &str) -> Vec<&'static str> {
 fn a_named_file_far_from_its_budget_returns_every_named_body() {
     let source = response_source();
     let (_dir, project) = indexed("far", &[(RESPONSE, source.clone())]);
-    let text = run_in(&project, &["explore", &NAMED.join(" ")]);
+    let text = run_in(&project, &["explore", "--full", &NAMED.join(" ")]);
     // Fixture shape: the bodies overrun the 5,700-char per-file ceiling.
     let bodies: usize = body_spans(&source)
         .iter()
@@ -217,7 +217,11 @@ fn a_named_file_takes_only_what_the_other_files_left() {
     );
     let text = run_in(
         &project,
-        &["explore", &format!("{} handleUpload", NAMED.join(" "))],
+        &[
+            "explore",
+            "--full",
+            &format!("{} handleUpload", NAMED.join(" ")),
+        ],
     );
     let lower = rendered_lines(&text, "routes/upload.ts");
     let want: BTreeSet<usize> = (1..=handler.lines().count()).collect();

@@ -5,6 +5,9 @@
 //! an edit needs no sync. A step is kept by name, kind and file, never by line
 //! or node ID, and is looked up when it is read.
 
+mod filter;
+pub use filter::{FLOW_QUERY_MAX_BYTES, MULTI_WORD_PHRASE_MIN_WORDS, active_filter_query};
+
 use crate::config::FlowsConfig;
 use crate::terms::{SaveError, contained, read_regular, revision, words, write_atomic};
 use crate::types::NodeKind;
@@ -13,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The directory's name in the index directory, unless `[flows] dir` or
 /// `--dir` says otherwise.
@@ -24,21 +28,170 @@ pub const ROLES: [&str; 9] = [
     "entry", "guard", "logic", "storage", "event", "job", "ui", "config", "test",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+/// Pre-tokenized word sequences for [`Flow::phrases`]: `exact` is populated
+/// once during parse/construction (reusing the mandatory phrase validation
+/// pass), while `folded` is computed lazily on first diacritic-insensitive
+/// [`Flows::asked_about`] call and shares `exact` with zero extra allocations
+/// whenever every phrase is ASCII. Excluded from serde and equality so [`Flow`]
+/// serialization and equality reflect only the declared JSON fields.
+#[derive(Debug, Clone, Default)]
+struct PreTokenizedPhrases {
+    exact: Vec<Vec<String>>,
+    /// `None` inside [`OnceLock`] means every phrase is ASCII so `exact` is
+    /// already identically folded (`0` extra allocations).
+    folded: OnceLock<Option<Vec<Vec<String>>>>,
+}
+
+impl PartialEq for PreTokenizedPhrases {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PreTokenizedPhrases {}
+
+impl PreTokenizedPhrases {
+    fn from_phrases(phrases: &[String]) -> Self {
+        let exact = phrases.iter().map(|p| words(p, false)).collect();
+        Self {
+            exact,
+            folded: OnceLock::new(),
+        }
+    }
+
+    fn from_exact(exact: Vec<Vec<String>>) -> Self {
+        Self {
+            exact,
+            folded: OnceLock::new(),
+        }
+    }
+
+    fn get(&self, phrases: &[String], ignore_diacritics: bool) -> &[Vec<String>] {
+        if !ignore_diacritics {
+            debug_assert_eq!(self.exact.len(), phrases.len());
+            return self.exact.as_slice();
+        }
+        let folded = self.folded.get_or_init(|| {
+            if phrases.iter().all(|p| p.is_ascii()) {
+                None
+            } else {
+                Some(
+                    phrases
+                        .iter()
+                        .zip(&self.exact)
+                        .map(|(phrase, exact_words)| {
+                            if phrase.is_ascii() {
+                                exact_words.clone()
+                            } else {
+                                words(phrase, true)
+                            }
+                        })
+                        .collect(),
+                )
+            }
+        });
+        let cached = folded.as_deref().unwrap_or(self.exact.as_slice());
+        debug_assert_eq!(cached.len(), phrases.len());
+        cached
+    }
+}
+
+/// Maximum directory entries inspected by [`Flows::has_declared`] before
+/// failing closed to `false`. Bounds handshake latency on polluted directories.
+const HAS_DECLARED_MAX_DIR_ENTRIES: usize = 1_024;
+
+/// Maximum candidate `*.json` files opened and parsed by [`Flows::has_declared`]
+/// before failing closed to `false`. Bounds synchronous I/O and CPU on
+/// directories containing many invalid JSON files.
+const HAS_DECLARED_MAX_PROBES: usize = 64;
+
+/// Wire representation for deserializing [`Flow`] with strict unknown-field
+/// rejection before constructing the synchronized pre-tokenized cache.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct FlowWire {
+    id: String,
+    title: String,
+    description: String,
+    #[serde(default)]
+    phrases: Vec<String>,
+    #[serde(default)]
+    related: Vec<String>,
+    steps: Vec<Step>,
+}
+
+impl From<FlowWire> for Flow {
+    fn from(wire: FlowWire) -> Self {
+        Self::new(
+            wire.id,
+            wire.title,
+            wire.description,
+            wire.phrases,
+            wire.related,
+            wire.steps,
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(from = "FlowWire")]
 pub struct Flow {
     /// The stable name, also the file's name.
     pub id: String,
     pub title: String,
     pub description: String,
-    /// Business wording that makes a question suggest this flow.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub phrases: Vec<String>,
+    /// Business wording that makes a question suggest this flow. Kept private
+    /// so every mutation updates `phrase_tokens` atomically.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    phrases: Vec<String>,
     /// Variant and sibling flows.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<String>,
     /// What takes part, in the order it runs.
     pub steps: Vec<Step>,
+    /// Pre-tokenized `(exact, folded)` words for `phrases`.
+    #[serde(skip)]
+    phrase_tokens: PreTokenizedPhrases,
+}
+
+impl Flow {
+    /// Construct a [`Flow`] and pre-tokenize its `phrases` in both exact and
+    /// diacritic-folded forms.
+    pub fn new(
+        id: String,
+        title: String,
+        description: String,
+        phrases: Vec<String>,
+        related: Vec<String>,
+        steps: Vec<Step>,
+    ) -> Self {
+        let phrase_tokens = PreTokenizedPhrases::from_phrases(&phrases);
+        Self {
+            id,
+            title,
+            description,
+            phrases,
+            related,
+            steps,
+            phrase_tokens,
+        }
+    }
+
+    /// Business wording that makes a question suggest this flow.
+    pub fn phrases(&self) -> &[String] {
+        &self.phrases
+    }
+
+    /// Replace `phrases` and refresh the pre-tokenized cache.
+    pub fn set_phrases(&mut self, phrases: Vec<String>) {
+        self.phrase_tokens = PreTokenizedPhrases::from_phrases(&phrases);
+        self.phrases = phrases;
+    }
+
+    /// Pre-tokenized phrase words (guaranteed in sync with `self.phrases`).
+    fn pretokenized(&self, ignore_diacritics: bool) -> &[Vec<String>] {
+        self.phrase_tokens.get(&self.phrases, ignore_diacritics)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -202,6 +355,25 @@ impl Flows {
         Ok(out)
     }
 
+    /// Short-circuit existence check: whether the project declares at least
+    /// one valid flow file (`*.json`). Does zero SQLite I/O and stops at the
+    /// first valid declaration (`O(1)` fast path: a single `lstat` returns
+    /// `false` when the flows directory does not exist). Bounded to at most
+    /// [`HAS_DECLARED_MAX_DIR_ENTRIES`] directory entries and
+    /// [`HAS_DECLARED_MAX_PROBES`] candidate JSON probes; fails closed to
+    /// `false` on invalid config, uncontained paths, symlinks, I/O errors, or
+    /// exceeded bounds.
+    pub fn has_declared(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+    ) -> bool {
+        let Ok(path) = directory(section, project_root, index_dir, None) else {
+            return false;
+        };
+        has_declared_in_dir(&path, HAS_DECLARED_MAX_DIR_ENTRIES, HAS_DECLARED_MAX_PROBES).0
+    }
+
     pub fn get(&self, id: &str) -> Option<&Flow> {
         self.flows.iter().find(|flow| flow.id == id)
     }
@@ -211,23 +383,35 @@ impl Flows {
     /// terms, one flow's phrase never hides another's.
     pub fn asked_about(&self, question: &str, ignore_diacritics: bool) -> Vec<Asked<'_>> {
         let asked = words(question, ignore_diacritics);
+        if asked.is_empty() {
+            return Vec::new();
+        }
         let mut found: Vec<Asked<'_>> = self
             .flows
             .iter()
             .filter_map(|flow| {
-                flow.phrases
-                    .iter()
-                    .filter_map(|phrase| {
-                        let wanted = words(phrase, ignore_diacritics);
-                        let said = !wanted.is_empty()
-                            && asked.windows(wanted.len()).any(|window| window == wanted);
-                        said.then_some(Asked {
+                let pre = flow.pretokenized(ignore_diacritics);
+                let mut best: Option<Asked<'_>> = None;
+                for (phrase, wanted) in flow.phrases.iter().zip(pre) {
+                    let wlen = wanted.len();
+                    // Early-skip empty phrases, phrases longer than the
+                    // question, and phrases strictly shorter than a match we
+                    // already have (keeping `>=` preserves last-wins tie-break).
+                    if wlen == 0
+                        || wlen > asked.len()
+                        || best.is_some_and(|matched| wlen < matched.words)
+                    {
+                        continue;
+                    }
+                    if asked.windows(wlen).any(|window| window == wanted) {
+                        best = Some(Asked {
                             flow,
                             phrase,
-                            words: wanted.len(),
-                        })
-                    })
-                    .max_by_key(|asked| asked.words)
+                            words: wlen,
+                        });
+                    }
+                }
+                best
             })
             .collect();
         found.sort_by_key(|asked| (std::cmp::Reverse(asked.words), &asked.flow.id));
@@ -277,6 +461,48 @@ pub fn directory(
     }
 }
 
+/// Bounded directory probe shared by [`Flows::has_declared`] and unit tests.
+/// Returns `(found_valid_flow, json_files_probed)`.
+fn has_declared_in_dir(path: &Path, max_entries: usize, max_probes: usize) -> (bool, usize) {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {}
+        _ => return (false, 0),
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return (false, 0);
+    };
+    let mut probes = 0usize;
+    for entry in entries.take(max_entries).flatten() {
+        let file_name = entry.file_name();
+        let Some(stem) = flow_file_stem(&file_name) else {
+            continue;
+        };
+        // `DirEntry::file_type()` never follows symlinks; skip dirs and
+        // symlinks before touching the file. `read_regular` still performs
+        // the authoritative TOCTOU-safe metadata check when opening.
+        if entry.file_type().is_ok_and(|ft| !ft.is_file()) {
+            continue;
+        }
+        if probes >= max_probes {
+            return (false, probes);
+        }
+        probes += 1;
+        if is_valid_flow_file(&entry.path(), stem) {
+            return (true, probes);
+        }
+    }
+    (false, probes)
+}
+
+/// Extract a valid flow stem from a `<id>.json` directory entry name with zero
+/// filesystem I/O (rejecting non-UTF8 names, dotfiles, and invalid flow IDs).
+fn flow_file_stem(file_name: &std::ffi::OsStr) -> Option<&str> {
+    file_name
+        .to_str()
+        .and_then(|name| name.strip_suffix(".json"))
+        .filter(|stem| is_id(stem))
+}
+
 /// Whether `id` can name a flow, and so its file.
 fn is_id(id: &str) -> bool {
     !id.is_empty()
@@ -294,34 +520,37 @@ fn read_flow(path: &Path) -> Result<(Flow, String)> {
     Ok((parse(&json, stem)?, revision(&json)))
 }
 
-/// One declaration, as read from `<id>.json`.
-pub fn parse(json: &str, id: &str) -> Result<Flow> {
-    let flow = declaration(json)?;
-    if flow.id != id {
-        bail!("id {:?} differs from the file name {id:?}", flow.id);
+/// Lightweight validation for [`Flows::has_declared`]: validates the exact same
+/// schema and file-stem rules as [`read_flow`] without computing SHA-256
+/// `revision` or building dual `(exact, folded)` pre-tokenized caches.
+fn is_valid_flow_file(path: &Path, stem: &str) -> bool {
+    let Ok(Some(json)) = read_regular(path) else {
+        return false;
+    };
+    let Ok(wire) = serde_json::from_str::<FlowWire>(json.strip_prefix('\u{feff}').unwrap_or(&json))
+    else {
+        return false;
+    };
+    if wire.id != stem || validate_wire(&wire).is_err() {
+        return false;
     }
-    Ok(flow)
+    wire.phrases.iter().all(|p| !words(p, false).is_empty())
 }
 
-/// One declaration, wherever it comes from.
-pub fn declaration(json: &str) -> Result<Flow> {
-    let flow: Flow = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
-    if !is_id(&flow.id) {
+fn validate_wire(wire: &FlowWire) -> Result<()> {
+    if !is_id(&wire.id) {
         bail!(
             "id {:?} may hold letters, digits, `-`, `_` and `.` only",
-            flow.id
+            wire.id
         );
     }
-    if flow.title.trim().is_empty() {
+    if wire.title.trim().is_empty() {
         bail!("title is empty");
     }
-    if flow.steps.is_empty() {
+    if wire.steps.is_empty() {
         bail!("steps is empty");
     }
-    if let Some(phrase) = flow.phrases.iter().find(|p| words(p, false).is_empty()) {
-        bail!("phrase {phrase:?} has no word");
-    }
-    for (number, step) in (1..).zip(&flow.steps) {
+    for (number, step) in (1..).zip(&wire.steps) {
         let blank = |value: &Option<String>| value.as_deref().is_some_and(|v| v.trim().is_empty());
         if step.role.trim().is_empty() {
             bail!("step {number} has an empty role");
@@ -333,7 +562,39 @@ pub fn declaration(json: &str) -> Result<Flow> {
             bail!("step {number} needs a symbol or a file");
         }
     }
+    Ok(())
+}
+
+/// One declaration, as read from `<id>.json`.
+pub fn parse(json: &str, id: &str) -> Result<Flow> {
+    let flow = declaration(json)?;
+    if flow.id != id {
+        bail!("id {:?} differs from the file name {id:?}", flow.id);
+    }
     Ok(flow)
+}
+
+/// One declaration, wherever it comes from.
+pub fn declaration(json: &str) -> Result<Flow> {
+    let wire: FlowWire = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
+    validate_wire(&wire)?;
+    let mut exact = Vec::with_capacity(wire.phrases.len());
+    for phrase in &wire.phrases {
+        let w_exact = words(phrase, false);
+        if w_exact.is_empty() {
+            bail!("phrase {phrase:?} has no word");
+        }
+        exact.push(w_exact);
+    }
+    Ok(Flow {
+        id: wire.id,
+        title: wire.title,
+        description: wire.description,
+        phrases: wire.phrases,
+        related: wire.related,
+        steps: wire.steps,
+        phrase_tokens: PreTokenizedPhrases::from_exact(exact),
+    })
 }
 
 #[cfg(test)]
@@ -376,7 +637,7 @@ mod tests {
         let flow = |id: &str, phrases: &[&str]| {
             let mut flow = parse(ENROLL, "enroll").unwrap();
             flow.id = id.to_string();
-            flow.phrases = phrases.iter().map(|p| p.to_string()).collect();
+            flow.set_phrases(phrases.iter().map(|p| p.to_string()).collect());
             flow
         };
         let flows = Flows {
@@ -441,6 +702,247 @@ mod tests {
             toml::Value::Table(toml::from_str("dir = 'docs/flows'").unwrap());
         let flows = Flows::load(Some(&section), &root, &index, None).unwrap();
         assert!(flows.get("enroll").is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn has_declared_short_circuits_and_fails_closed() {
+        let root = std::env::temp_dir().join(format!(
+            "cg-flows-has-declared-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let index = root.join(".rem-graph");
+        std::fs::create_dir_all(&index).unwrap();
+
+        // Missing directory → false (single lstat).
+        assert!(!Flows::has_declared(None, &root, &index));
+
+        // Empty directory → false.
+        let flows_dir = index.join(DIR_NAME);
+        std::fs::create_dir_all(&flows_dir).unwrap();
+        assert!(!Flows::has_declared(None, &root, &index));
+
+        // Non-JSON and broken/mismatched JSON → still false.
+        std::fs::write(flows_dir.join("README.md"), "not a flow").unwrap();
+        std::fs::write(flows_dir.join("broken.json"), "{").unwrap();
+        std::fs::write(flows_dir.join("wrong_id.json"), ENROLL).unwrap();
+        assert!(!Flows::has_declared(None, &root, &index));
+
+        // First valid JSON flow → true (even alongside broken files).
+        std::fs::write(flows_dir.join("enroll.json"), ENROLL).unwrap();
+        assert!(Flows::has_declared(None, &root, &index));
+
+        // Custom `[flows] dir` outside project root fails closed to false.
+        let escaped: toml::Value =
+            toml::Value::Table(toml::from_str("dir = '../outside'").unwrap());
+        assert!(!Flows::has_declared(Some(&escaped), &root, &index));
+
+        // Custom `[flows] dir` inside project root is honored.
+        let custom_dir = root.join("docs/flows");
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let custom_sec: toml::Value =
+            toml::Value::Table(toml::from_str("dir = 'docs/flows'").unwrap());
+        assert!(!Flows::has_declared(Some(&custom_sec), &root, &index));
+        std::fs::write(custom_dir.join("enroll.json"), ENROLL).unwrap();
+        assert!(Flows::has_declared(Some(&custom_sec), &root, &index));
+
+        // Regular file where flows dir is expected fails closed to false.
+        let _ = std::fs::remove_dir_all(&flows_dir);
+        std::fs::write(&flows_dir, "not a dir").unwrap();
+        assert!(!Flows::has_declared(None, &root, &index));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parse_pretokenizes_exact_and_lazily_folds_non_ascii_phrases() {
+        let json = r#"{
+            "id": "dang-ky",
+            "title": "Đăng ký học",
+            "description": "Quy trình đăng ký.",
+            "phrases": ["Đăng ký học", "ghi danh"],
+            "steps": [{"role": "entry", "symbol": "Enroll.run"}]
+        }"#;
+        let flow = parse(json, "dang-ky").unwrap();
+        assert_eq!(flow.phrase_tokens.exact.len(), 2);
+        assert_eq!(flow.phrase_tokens.exact[0], vec!["đăng", "ký", "học"]);
+        // Folded cache starts empty until diacritic-insensitive lookup runs.
+        assert!(flow.phrase_tokens.folded.get().is_none());
+
+        let flows = Flows {
+            flows: vec![flow],
+            ..Flows::default()
+        };
+        assert_eq!(flows.asked_about("Đăng ký học", false).len(), 1);
+        assert!(flows.asked_about("dang ky hoc", false).is_empty());
+        assert!(
+            flows.flows[0].phrase_tokens.folded.get().is_none(),
+            "exact queries must not materialize folded cache"
+        );
+        assert_eq!(flows.asked_about("dang ky hoc", true).len(), 1);
+        assert_eq!(
+            flows.flows[0]
+                .phrase_tokens
+                .folded
+                .get()
+                .and_then(|v| v.as_deref())
+                .expect("non-ASCII flow populates folded cache on demand")[0],
+            vec!["dang", "ky", "hoc"]
+        );
+        assert!(flows.asked_about("???", false).is_empty());
+
+        // ASCII-only flows share `exact` with zero duplicate folded Vec allocation.
+        let ascii_json = r#"{
+            "id": "checkout",
+            "title": "Checkout",
+            "description": "Order checkout.",
+            "phrases": ["place order"],
+            "steps": [{"role": "entry", "symbol": "Checkout.run"}]
+        }"#;
+        let ascii_flows = Flows {
+            flows: vec![parse(ascii_json, "checkout").unwrap()],
+            ..Flows::default()
+        };
+        assert_eq!(ascii_flows.asked_about("Place Order", true).len(), 1);
+        assert_eq!(
+            ascii_flows.flows[0].phrase_tokens.folded.get(),
+            Some(&None),
+            "ASCII-only flow must reuse exact tokens instead of duplicating folded Vec"
+        );
+    }
+
+    #[test]
+    fn flow_serde_equality_and_set_phrases_keep_tokens_in_sync() {
+        let json = r#"{
+            "id": "dang-ky",
+            "title": "Đăng ký học",
+            "description": "Quy trình đăng ký.",
+            "phrases": ["ghi danh"],
+            "steps": [{"role": "entry", "symbol": "Enroll.run"}]
+        }"#;
+        let parsed = parse(json, "dang-ky").unwrap();
+        let deserialized: Flow = serde_json::from_str(json).unwrap();
+        let constructed = Flow::new(
+            "dang-ky".to_string(),
+            "Đăng ký học".to_string(),
+            "Quy trình đăng ký.".to_string(),
+            vec!["ghi danh".to_string()],
+            Vec::new(),
+            parsed.steps.clone(),
+        );
+        assert_eq!(parsed, deserialized);
+        assert_eq!(parsed, constructed);
+        assert_eq!(deserialized.phrases(), &["ghi danh"]);
+
+        // Serialize must never leak `phrase_tokens`, and deny_unknown_fields rejects it.
+        let serialized = serde_json::to_string(&constructed).unwrap();
+        assert!(!serialized.contains("phrase_tokens"));
+        let with_unknown = json.replace(
+            r#""phrases": ["ghi danh"],"#,
+            r#""phrases": ["ghi danh"], "phrase_tokens": {},"#,
+        );
+        assert!(serde_json::from_str::<Flow>(&with_unknown).is_err());
+
+        // Same-length replacement via `set_phrases` must refresh both caches immediately.
+        let mut updated = parsed;
+        updated.set_phrases(vec!["thanh toán".to_string()]);
+        let flows = Flows {
+            flows: vec![updated],
+            ..Flows::default()
+        };
+        assert!(
+            flows.asked_about("ghi danh", false).is_empty(),
+            "stale cached phrase must never match after set_phrases"
+        );
+        assert_eq!(flows.asked_about("thanh toán", false).len(), 1);
+        assert_eq!(flows.asked_about("thanh toan", true).len(), 1);
+        assert!(flows.asked_about("thanh toan", false).is_empty());
+    }
+
+    #[test]
+    fn has_declared_rejects_symlinks_oversized_invalid_names_and_bounds_probes() {
+        let root = std::env::temp_dir().join(format!(
+            "cg-flows-has-declared-sec-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let index = root.join(".rem-graph");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("enroll.json"), ENROLL).unwrap();
+
+        let flows_dir = index.join(DIR_NAME);
+
+        // Symlinked flows directory fails closed.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, &flows_dir).unwrap();
+            assert!(!Flows::has_declared(None, &root, &index));
+            std::fs::remove_file(&flows_dir).unwrap();
+        }
+
+        std::fs::create_dir_all(&flows_dir).unwrap();
+
+        // Symlinked flow file inside flows/ fails closed.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.join("enroll.json"), flows_dir.join("enroll.json"))
+                .unwrap();
+            assert!(!Flows::has_declared(None, &root, &index));
+            std::fs::remove_file(flows_dir.join("enroll.json")).unwrap();
+        }
+
+        // Non-UTF8 filename, dotfile, invalid stem, directory named *.json, and >1MiB file fail closed.
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let raw = OsStr::from_bytes(b"\xff.json");
+            assert!(flow_file_stem(raw).is_none());
+            // APFS rejects non-UTF8 filenames with EILSEQ; Linux ext4 creates it.
+            let _ = std::fs::write(flows_dir.join(raw), ENROLL);
+        }
+        std::fs::write(flows_dir.join(".hidden.json"), ENROLL).unwrap();
+        std::fs::write(flows_dir.join("has space.json"), ENROLL).unwrap();
+        std::fs::create_dir_all(flows_dir.join("dir.json")).unwrap();
+        std::fs::write(flows_dir.join("huge.json"), vec![b' '; (1 << 20) + 16]).unwrap();
+        assert!(!Flows::has_declared(None, &root, &index));
+
+        // Probe & dir-entry caps strictly bound work on directories full of
+        // invalid JSON files regardless of filesystem `read_dir` order.
+        let flooded = root.join("flooded");
+        std::fs::create_dir_all(&flooded).unwrap();
+        for i in 0..(HAS_DECLARED_MAX_PROBES + 8) {
+            std::fs::write(flooded.join(format!("bad-{i:03}.json")), "{").unwrap();
+        }
+        let flooded_sec: toml::Value =
+            toml::Value::Table(toml::from_str("dir = 'flooded'").unwrap());
+        assert!(!Flows::has_declared(Some(&flooded_sec), &root, &index));
+        assert_eq!(
+            has_declared_in_dir(
+                &flooded,
+                HAS_DECLARED_MAX_DIR_ENTRIES,
+                HAS_DECLARED_MAX_PROBES
+            ),
+            (false, HAS_DECLARED_MAX_PROBES),
+            "has_declared must stop at HAS_DECLARED_MAX_PROBES instead of scanning all invalid files"
+        );
+        assert_eq!(
+            has_declared_in_dir(&flooded, 10, HAS_DECLARED_MAX_PROBES),
+            (false, 10),
+            "has_declared must honor max_entries directory cap"
+        );
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

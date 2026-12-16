@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+use unicode_normalization::UnicodeNormalization;
+pub use unicode_normalization::char::is_combining_mark;
 
 /// The table's file name in the index directory, unless `[terms] file` says
 /// otherwise.
@@ -652,26 +653,44 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
+/// Fold `text` for word matching: lowercase plus NFC (exact) or NFD with
+/// combining marks stripped and `đ` folded to `d` (`strip_diacritics`).
+/// ASCII inputs take a single-allocation fast path.
+pub(crate) fn fold_text(text: &str, strip_diacritics: bool) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut normalized = String::with_capacity(text.len());
+    if strip_diacritics {
+        normalized.extend(text.nfd().filter(|c| !is_combining_mark(*c)));
+    } else {
+        normalized.extend(text.nfc());
+    }
+    let mut folded = normalized.to_lowercase();
+    if strip_diacritics && folded.contains('đ') {
+        // `đ` is a letter of its own, with no mark to decompose.
+        folded = folded.replace('đ', "d");
+    }
+    folded
+}
+
 /// Lowercase words of `text`, composed (NFC) so that precomposed and
 /// decomposed Vietnamese compare equal. An identifier (`load_user`,
 /// `UserService.save`, `Store::put`) is one word, so a phrase never matches a
 /// part of a name the query writes.
 pub(crate) fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
-    let folded: String = if strip_diacritics {
-        text.nfd().filter(|c| !is_combining_mark(*c)).collect()
-    } else {
-        text.nfc().collect()
-    };
-    let mut folded = folded.to_lowercase();
-    if strip_diacritics {
-        // `đ` is a letter of its own, with no mark to decompose.
-        folded = folded.replace('đ', "d");
-    }
+    words_capped(text, strip_diacritics, usize::MAX)
+}
+
+/// Same as [`words`], allocating at most `max_words` tokens.
+pub(crate) fn words_capped(text: &str, strip_diacritics: bool, max_words: usize) -> Vec<String> {
+    let folded = fold_text(text, strip_diacritics);
     folded
         .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | ':')))
         // A sentence's period or a label's colon is not part of the word.
         .map(|w| w.trim_matches(['.', ':']))
         .filter(|w| w.chars().any(char::is_alphanumeric))
+        .take(max_words)
         .map(str::to_owned)
         .collect()
 }

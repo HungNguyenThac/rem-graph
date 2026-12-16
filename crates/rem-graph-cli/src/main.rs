@@ -637,9 +637,8 @@ enum Command {
     /// Explore an area of the codebase (the shell equivalent of the MCP
     /// `rem_graph_explore` tool). Runs the SAME deterministic engine and prints
     /// the same output — relevant symbols grouped by file plus the call paths
-    /// between them, with their verbatim source unless the answer is a
-    /// skeleton (`--skeleton`, or `[explore] default_mode` without `--full`).
-    /// NO LLM.
+    /// between them. Defaults to a bounded skeleton (`--full` or `[explore]
+    /// default_mode = "full"` for verbatim source). NO LLM.
     Explore {
         /// Symbol names or a natural-language question to explore.
         query: String,
@@ -647,7 +646,7 @@ enum Command {
         /// project as another positional argument.
         #[arg(short, long)]
         path: Option<PathBuf>,
-        /// Max number of files to include source from (clamped 1..=20).
+        /// Max number of files to include (clamped 1..=20).
         #[arg(long = "max-files")]
         max_files: Option<usize>,
         /// List symbols, line ranges and relationships without source,
@@ -666,8 +665,9 @@ enum Command {
     },
     /// Locate code by meaning (the shell equivalent of the MCP
     /// `rem_graph_semantic` tool): Semble's hybrid search over the indexed
-    /// chunks. Prints Semble's JSON results (file, line range, score, snippet),
-    /// with no graph; pass the names it finds to `explore` or `node`. NO LLM.
+    /// chunks. Prints Semble's JSON results (file, line range, score, symbols,
+    /// batchRead; optional snippets), with no graph; pass the names it finds to
+    /// `node` or `explore`. NO LLM.
     Semantic {
         /// A natural-language or code query.
         query: String,
@@ -678,7 +678,7 @@ enum Command {
         /// Number of results.
         #[arg(long = "top-k", default_value_t = 5)]
         top_k: usize,
-        /// Source lines per result (0: locations only).
+        /// Source lines per result (default: 0, locations only).
         #[arg(long = "max-snippet-lines")]
         max_snippet_lines: Option<usize>,
     },
@@ -1415,6 +1415,19 @@ const CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT: usize = 10_000;
 const PROMPT_HOOK_MAX_INJECT: usize = 9_000;
 const _: () = assert!(PROMPT_HOOK_MAX_INJECT < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
 
+/// Detect whether an `rem_graph_explore` response is a skeleton rather than
+/// full-source output. Checks the final non-empty line in `O(1)` (matching
+/// `render_explore_skeleton`'s guaranteed tail) and requires the absence of
+/// `\n### Source Code\n` so full-mode responses can never be mislabeled.
+fn is_skeleton_explore_output(text: &str) -> bool {
+    !text.contains("\n### Source Code\n")
+        && text
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .is_some_and(|line| line.starts_with("> Skeleton view (source omitted)."))
+}
+
 fn cap_prompt_hook_injection(text: &str) -> std::borrow::Cow<'_, str> {
     if text.len() <= PROMPT_HOOK_MAX_INJECT {
         return std::borrow::Cow::Borrowed(text);
@@ -1566,13 +1579,16 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         && engine.as_ref().is_some_and(|engine| {
             code_tokens
                 .iter()
-                .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()))
+                .any(|t| engine.store().has_node_named(t).unwrap_or(false))
         });
 
     if keyworded || token_verified {
         // Release any local read lease before waiting on the daemon over IPC.
         drop(engine.take());
-        let args = json!({ "query": query });
+        let mut args = json!({ "query": query });
+        if let Some(env_mode) = rem_graph_core::config::explore_mode_from_env() {
+            args["mode"] = json!(env_mode.as_str());
+        }
         let result = match call_via_daemon(
             &project,
             "rem_graph_explore",
@@ -1599,9 +1615,12 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
             return Ok(());
         }
         let body = cap_prompt_hook_injection(&text);
-        let output = format!(
-            "<rem_graph_context note=\"Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more.\">\n{body}\n</rem_graph_context>"
-        );
+        let note = if is_skeleton_explore_output(&text) {
+            "Structural skeleton from RemGraph for this prompt \u{2014} call rem_graph_node(symbols: [...]) for symbol bodies, or rem_graph_explore(..., mode: 'full') for full source."
+        } else {
+            "Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more."
+        };
+        let output = format!("<rem_graph_context note=\"{note}\">\n{body}\n</rem_graph_context>");
         debug_assert!(output.len() < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
         println!("{output}");
         return Ok(());
@@ -1638,7 +1657,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     println!(
-        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their call paths and blast radius, with source unless the answer is a skeleton \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
+        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their call paths, blast radius, and symbol map (then batch rem_graph_node for bodies, or pass mode: 'full' for verbatim source) \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
     );
     Ok(())
 }
@@ -4022,7 +4041,23 @@ fn cmd_search(
         .transpose()?
         .into_iter()
         .collect();
-    let mut results = search_nodes(
+    let loaded_terms = match rem_graph_core::terms::Terms::load(
+        config.terms.as_ref(),
+        &project,
+        paths.current_root(),
+    ) {
+        Ok(t) => {
+            for w in &t.warnings {
+                tracing::warn!("terms: {w}");
+            }
+            Some(t)
+        }
+        Err(err) => {
+            tracing::warn!("terms ignored: {err:#}");
+            None
+        }
+    };
+    let outcome = rem_graph_mcp::search_with_terms(
         &store,
         &search,
         &SearchOptions {
@@ -4032,10 +4067,14 @@ fn cmd_search(
             offset: Some(0),
             seed_names: Vec::new(),
             deprioritize: Some(deprioritize),
+            skip_slow_fallbacks: false,
         },
         &project_name_tokens(&project),
+        loaded_terms.as_ref(),
     )?;
-    if results.iter().all(|r| r.node.name != search)
+    let mut results = outcome.results;
+    if outcome.matched_terms.is_empty()
+        && results.iter().all(|r| r.node.name != search)
         && let Some(resolved) = resolve_gdscript_class_member(&store, &search)?
     {
         results = resolved
@@ -4043,14 +4082,31 @@ fn cmd_search(
             .map(|node| SearchResult { node, score: 1.0 })
             .collect();
     }
+    let terms_note =
+        rem_graph_mcp::format_terms_applied_note(&outcome.matched_terms, &outcome.stale_terms);
     let is_empty = results.is_empty();
     if json_output {
+        if !outcome.stale_terms.is_empty() {
+            let missing = outcome
+                .stale_terms
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            eprintln!("warning: terms missing from index: {missing}");
+        }
         let output = results.iter().map(SearchOutput::from).collect::<Vec<_>>();
         print_json_pretty(&output)?;
     } else if is_empty {
         println!("No results found for \"{search}\"");
+        if let Some(note) = terms_note {
+            println!("{note}");
+        }
     } else {
         println!("\nSearch Results for \"{search}\":\n");
+        if let Some(note) = terms_note {
+            println!("{note}\n");
+        }
         for result in results {
             println!("{}", format_search_result_line(&result));
             println!("  {}:{}", result.node.file_path, result.node.start_line);
@@ -4276,8 +4332,10 @@ fn cmd_serve(
                 upgrade_outdated_index_for_daemon(&project_root)
                     .context("running as detached MCP daemon")?;
                 // Every session of the project searches through this one
-                // process: its embeddings are read once and shared.
+                // process: its embeddings are read once and shared, and it must
+                // never apply a spawner's `REM_GRAPH_EXPLORE_MODE` to clients.
                 rem_graph_mcp::share_embeddings_in_memory();
+                rem_graph_mcp::disable_process_explore_mode_env();
                 let gate = |root: &Path| authorize_daemon_startup(root);
                 return rem_graph_daemon::run_foreground_gated(
                     &project_root,
@@ -5794,8 +5852,27 @@ mod serve_mode_tests {
 mod prompt_hook_output_tests {
     use super::{
         CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT, PROMPT_HOOK_MAX_INJECT, cap_prompt_hook_injection,
-        is_agent_message_wrapper, is_task_notification_wrapper,
+        is_agent_message_wrapper, is_skeleton_explore_output, is_task_notification_wrapper,
     };
+
+    #[test]
+    fn skeleton_output_detector_requires_tail_hint_and_absence_of_source_section() {
+        assert!(is_skeleton_explore_output(
+            "## Exploration: Foo\n\n### Relevant Files & Symbols\n\n> Skeleton view (source omitted). Call `rem_graph_node(...)`.\n"
+        ));
+        assert!(
+            !is_skeleton_explore_output(
+                "## Exploration: Foo\n\n### Source Code\n\n> Skeleton view (source omitted). Call `rem_graph_node(...)`.\n"
+            ),
+            "presence of ### Source Code must disqualify skeleton labeling even if tail matches"
+        );
+        assert!(
+            !is_skeleton_explore_output(
+                "## Exploration: Foo\n\n> Skeleton view (source omitted). Mentioned in flow description.\n\n### Relationships\n- a -> b\n"
+            ),
+            "non-tail skeleton literal must not classify output as skeleton"
+        );
+    }
 
     #[test]
     fn high_tier_body_cap_stays_inline_and_preserves_utf8_boundaries() {
@@ -6255,6 +6332,8 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
     }
     if let Some(mode) = mode {
         args["mode"] = json!(mode);
+    } else if let Some(env_mode) = rem_graph_core::config::explore_mode_from_env() {
+        args["mode"] = json!(env_mode.as_str());
     }
     if let Some(max_chars) = max_chars {
         args["maxChars"] = json!(max_chars);
@@ -6269,8 +6348,13 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
         Some(result) => result,
         None => {
             // Load the embedding model before taking `IndexLease` so cold model
-            // initialization never extends the shared lease hold for NL queries.
-            let _ = rem_graph_watch::chunks::semantic_model();
+            // initialization never extends the shared lease hold for NL queries,
+            // except on lexical single-token directory queries (which resolve via
+            // SQLite `idx_l_files_path` without semantic search; rare slash-bearing
+            // NL misses fall back to lazy mmap load under the shared read lease).
+            if !rem_graph_mcp::is_dir_explore_query(&project, &query) {
+                let _ = rem_graph_watch::chunks::semantic_model();
+            }
             rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args)
         }
     };
@@ -8694,51 +8778,73 @@ fn godot_honesty_for_symbol(
 }
 
 fn symbol_matches(store: &Store, project: &Path, symbol: &str) -> Result<Vec<Node>> {
+    let normalized = rem_graph_graph::symbol_lookup::normalize_member_hash_syntax(symbol);
+    let lookup = normalized.as_ref();
+    // Fast B-Tree index seek (`idx_nodes_name` + SQLite `instr` pre-filter) for
+    // qualified symbols (`Class::method`, `Class.method`, `Class#method`, `Mod#fn/2`)
+    // via shared `rem_graph_graph::symbol_lookup` so CLI `callers`/`callees`/`impact`
+    // avoid 278K-node FTS/fuzzy scans without duplicating lookup rules.
+    let fast_exact =
+        rem_graph_graph::symbol_lookup::find_exact_qualified_symbol_nodes(store, lookup)?;
+    if !fast_exact.is_empty() {
+        return Ok(fast_exact);
+    }
     let results = search_nodes(
         store,
-        symbol,
+        lookup,
         &SearchOptions {
             limit: Some(50),
             ..Default::default()
         },
         &project_name_tokens(project),
     )?;
-    let nodes: Vec<Node> = results.into_iter().map(|r| r.node).collect();
-    // GDScript `ClassName.member` qualified-name fallback: when the normal
-    // search found no node whose exact `name` equals the queried `symbol` and
-    // `symbol` is shaped `<Recv>.<member>`, try to resolve the dotted form to
-    // the same `Function` node the short name resolves to. GDScript
-    // `class_name X` globals are NOT pushed on the extractor's node stack, so
-    // a class method stores `name == qualified_name == <member>` and no dotted
-    // node exists — this mirrors the committed T2 resolver
-    // (`godot::resolve_class_member`). Returns the resolved nodes directly so
-    // callers/impact/query all resolve the dotted form to the exact target.
-    if nodes.iter().all(|n| n.name != symbol)
-        && let Some(mut resolved) = resolve_gdscript_class_member(store, symbol)?
+    let mut nodes: Vec<Node> = results.into_iter().map(|r| r.node).collect();
+    if rem_graph_graph::symbol_lookup::is_qualified_symbol(lookup)
+        && exact_or_top_matches(&nodes, lookup).is_empty()
+    {
+        let fallback = rem_graph_graph::symbol_lookup::find_all_symbol_nodes(store, lookup)?;
+        if !fallback.is_empty() {
+            nodes = fallback;
+        }
+    }
+    // GDScript `ClassName.member` (or `ClassName#member` → `ClassName::member`)
+    // qualified-name fallback: when the normal search found no node whose exact
+    // `name` equals the queried `symbol` and `symbol` is shaped `<Recv>.<member>`
+    // or `<Recv>::<member>`, try to resolve it to the same `Function` node the
+    // short name resolves to. GDScript `class_name X` globals are NOT pushed on
+    // the extractor's node stack, so a class method stores
+    // `name == qualified_name == <member>` and no dotted node exists — this
+    // mirrors the committed T2 resolver (`godot::resolve_class_member`). Returns
+    // the resolved nodes directly so callers/impact/query all resolve the
+    // qualified form to the exact target.
+    if nodes.iter().all(|n| n.name != lookup)
+        && let Some(mut resolved) = resolve_gdscript_class_member(store, lookup)?
         && !resolved.is_empty()
     {
         for node in &mut resolved {
-            node.qualified_name = symbol.to_string();
+            node.qualified_name = lookup.to_string();
         }
         return Ok(resolved);
     }
     Ok(nodes)
 }
 
-/// Resolve a GDScript `<Recv>.<member>` symbol to the `Function` node(s) named
-/// `<member>` in the file(s) that define the GDScript `class_name` global named
-/// `<Recv>`. Returns `Ok(None)` when `symbol` is not a single-dotted form, when
-/// `<Recv>` names no GDScript `Class` node, or when no matching member function
-/// exists (the caller then falls back to the normal search results — no
-/// regression). Deterministic: class files are sorted lexicographically and
-/// deduped, mirroring the T2 resolver's byte-stable ordering.
+/// Resolve a GDScript `<Recv>.<member>` (or `<Recv>::<member>`) symbol to the
+/// `Function` node(s) named `<member>` in the file(s) that define the GDScript
+/// `class_name` global named `<Recv>`. Returns `Ok(None)` when `symbol` is not
+/// a single-level receiver/member shape, when `<Recv>` names no GDScript
+/// `Class` node, or when no matching member function exists (the caller then
+/// falls back to the normal search results — no regression). Deterministic:
+/// class files are sorted lexicographically and deduped, mirroring the T2
+/// resolver's byte-stable ordering.
 fn resolve_gdscript_class_member(store: &Store, symbol: &str) -> Result<Option<Vec<Node>>> {
-    let Some((receiver, member)) = symbol.split_once('.') else {
+    let Some((receiver, member)) = symbol.split_once('.').or_else(|| symbol.split_once("::"))
+    else {
         return Ok(None);
     };
-    // Only a single-level `<Recv>.<member>` receiver.member shape; a further
-    // '.' means a chained/nested access this fallback does not handle.
-    if receiver.is_empty() || member.is_empty() || member.contains('.') {
+    // Only a single-level `<Recv>.<member>` or `<Recv>::<member>` shape; a
+    // further separator means a chained/nested access this fallback does not handle.
+    if receiver.is_empty() || member.is_empty() || member.contains('.') || member.contains("::") {
         return Ok(None);
     }
 
@@ -8780,14 +8886,18 @@ fn resolve_gdscript_class_member(store: &Store, symbol: &str) -> Result<Option<V
 }
 
 fn exact_or_top_matches<'a>(matches: &'a [Node], symbol: &str) -> Vec<&'a Node> {
+    let normalized = rem_graph_graph::symbol_lookup::normalize_member_hash_syntax(symbol);
+    let lookup = normalized.as_ref();
     matches
         .iter()
         .filter(|node| {
-            node.name == symbol
-                || node.qualified_name == symbol
+            node.name == lookup
+                || node.qualified_name == lookup
                 || (node.file_path == symbol && is_godot_resource_target_node(node))
-                || node.name.ends_with(&format!(".{symbol}"))
-                || node.name.ends_with(&format!("::{symbol}"))
+                || node.name.ends_with(&format!(".{lookup}"))
+                || node.name.ends_with(&format!("::{lookup}"))
+                || (node.kind != NodeKind::File
+                    && rem_graph_graph::symbol_lookup::matches_symbol(node, lookup))
         })
         .collect()
 }

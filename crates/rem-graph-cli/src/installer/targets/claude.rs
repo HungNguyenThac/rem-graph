@@ -180,10 +180,7 @@ impl AgentTarget for ClaudeCodeTarget {
         if loc != Location::Local {
             return WriteResult::default();
         }
-        WriteResult {
-            files: hooks::install_claude_hooks(ctx, settings_json_path(ctx, Location::Local)),
-            notes: Vec::new(),
-        }
+        hooks::install_claude_hooks(ctx, settings_json_path(ctx, Location::Local))
     }
 
     fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {

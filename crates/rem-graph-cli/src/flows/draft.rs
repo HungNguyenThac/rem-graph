@@ -243,14 +243,14 @@ pub(super) fn run(symbol: &str, file: Option<String>, depth: usize, at: &FlowsAt
         note: None,
     }));
 
-    let flow = Flow {
-        id: slug(symbol),
-        title: symbol.to_string(),
-        description: format!("Draft from {symbol}: say what the flow does."),
-        phrases: Vec::new(),
-        related: Vec::new(),
+    let flow = Flow::new(
+        slug(symbol),
+        symbol.to_string(),
+        format!("Draft from {symbol}: say what the flow does."),
+        Vec::new(),
+        Vec::new(),
         steps,
-    };
+    );
     print_json_pretty(&flow)?;
     eprintln!(
         "Draft only, nothing saved. Review the roles and order, add what the call graph \

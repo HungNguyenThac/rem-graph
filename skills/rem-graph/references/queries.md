@@ -6,23 +6,34 @@ fields are needed). Research commands take `-p`:
 `rem-graph search EnrollmentService -p .`. Never append the worktree as a second
 positional argument; a CLI syntax error is not a miss.
 
-By default MCP `tools/list` shows `explore`, `node`, `search`, `callers`,
-`semantic` and `flow`; `REM_GRAPH_MCP_TOOLS` replaces that set. A tool named below
-may not be listed in your session: use the matching CLI command (`rem-graph
-<command> -p .`; flows are `flows list` and `flows show <id>`).
+By default MCP `tools/list` shows `explore`, `node`, `search`, `callers`, and
+`semantic`, adding `flow` only when the default project declares at least one
+flow; `REM_GRAPH_MCP_TOOLS` replaces that set. A tool named below may not be
+listed in your session: use the matching CLI command (`rem-graph <command> -p .`;
+flows are `flows list` and `flows show <id>`).
 
 ## Pick the cheapest tool that answers the question
 
 - **Known symbol or file (`node`, `search`):**
   - When you already know the exact name, call `rem_graph_node` directly instead
     of paying for `search` first. Pass `symbol`, or `symbols: [...]` for up to 10
-    in one call (CLI: `rem-graph node a b -f x.ts -p .`). Edges between the batch
-    symbols are left out of the trail.
+    in one call (CLI: `rem-graph node a b -f x.ts -p .`, or inline `file#Symbol`
+    pins per target such as `rem-graph node "src/a.rs#Foo" "src/b.rs#Bar" -p .`).
+    For cross-file sibling batching (e.g., `PageA.tsx#PageA`, `PageB.tsx#PageB`,
+    `api.ts#ContractType`), omit the top-level `file` argument (which intersects
+    with every entry) and pass `trail: false` when batching 3+ large pages near
+    the 24,000-character cap. Edges between the batch symbols are left out of
+    the trail, duplicate node IDs are rendered once, and batch output streams up
+    to 24,000 characters, stopping at a target boundary with a footer listing
+    any omitted targets.
   - Bodies come by default (`includeCode: true`): pass `includeCode: false` when
     you only need location, signature and direct edges, and `trail: false`
     (`--no-trail`) when you only need the body.
-  - Ambiguous names return every matching definition — pass `file` (and `line`
-    with a single `symbol`) or a `node.id` from `rem-graph search --json`.
+  - Ambiguous names up to the overload cap (10 for a single `symbol`, 3 per item
+    in a `symbols: [...]` batch) return matching definitions; above that cap
+    `node` returns a compact location list (up to 12 entries) without dumping
+    files. Pin with `file#Symbol`, `file` (and `line` with a single `symbol`),
+    or a `node.id` from `rem-graph search --json`.
   - In file mode (no symbol), files over `[node] large_file_lines` (default 200)
     without `limit` return a symbol map with line ranges; `symbolsOnly: true` asks
     for it on any file. Read source with `symbols`, `offset`/`limit` (CLI
@@ -34,17 +45,26 @@ may not be listed in your session: use the matching CLI command (`rem-graph
     use `rem-graph node src/App.tsx --symbols-only --full-signatures -p .` or
     `rem_graph_node({file: "src/App.tsx", symbolsOnly: true, fullSignatures: true})`.
     To see arguments or JSX props at a call site, read the caller's source instead.
-  - Use `rem_graph_search` (milliseconds, locations only) when you only know a
-    partial name, want a `kind` filter, or need to disambiguate. When a name
+  - Use `rem_graph_search` (locations only) for a partial name, qualified
+    `Type::method` / `Class.method` lookup, `kind` filter, or declared
+    `terms.json` domain phrase (`> Terms applied:` when matched; MCP attaches a
+    `> Batch read: rem_graph_node(symbols: [...])` hint when returning two or
+    more definitions, using `file#Symbol` for overloaded names). When a name
     misses, verify with `rg -F` before concluding absence.
 
 - **Markdown documents (`node` with a `.md`, `.mdx` or `.markdown` `file`):**
-  - Never call `Read`/`read_file` directly on in-repo Markdown files for
-    research: inspect headings first with
-    `rem-graph node <doc.md> --symbols-only -p .` (MCP: `symbolsOnly: true`),
-    then fetch only the needed sections via `node`. Use a bounded line-range
-    `Read`/`read_file` only right before `Edit`/`edit_file` (or for unindexed
-    non-Markdown files such as `.prisma`/`.sql`).
+  - Never call unbounded `Read`/`read_file` on in-repo Markdown files for
+    research. Pick the narrowest tier:
+    1. **Known section(s) (1-turn):** pass heading prefixes (`>= 3` chars) or
+       section numbers directly (`symbols: ["Phase 39"]` or `["10", "11"]`, CLI:
+       `rem-graph node "Phase 39" "10" -f <doc.md> -p .`).
+    2. **Unknown structure (2-turn):** inspect headings first with
+       `rem-graph node <doc.md> --symbols-only -p .` (MCP: `symbolsOnly: true`),
+       then batch only the needed sections via `symbols: [...]`.
+    3. **Literal body text or headingless doc:** locate lines with `rg -n`, then
+       read via `doc.md:start-end`. Use a bounded line-range `Read`/`read_file`
+       only right before `Edit`/`edit_file` (or for unindexed non-Markdown files
+       such as `.prisma`/`.sql`).
   - Read from disk on each call, so no sync is needed and `[indexing] exclude`
     and `.gitignore` do not apply. `symbolsOnly: true` lists headings with line
     ranges; slices work as for code.
@@ -75,11 +95,14 @@ may not be listed in your session: use the matching CLI command (`rem-graph
   - Use `rem_graph_files` to list indexed paths (glob matches the full
     project-relative path), not to prove no other file exists on disk.
 
-- **Unknown name (`semantic` with `maxSnippetLines: 0`):**
-  - Call `rem_graph_semantic` with `maxSnippetLines: 0` before reaching for
-    `explore`. Even at `0`, every result includes `file_path`, `start_line`,
+- **Unknown name (`semantic` — default `maxSnippetLines: 0`):**
+  - Call `rem_graph_semantic` before reaching for `explore`. `maxSnippetLines`
+    defaults to `0` (omit it unless you explicitly need `N` snippet lines or
+    `null` for full chunks). Every result includes `file_path`, `start_line`,
     `end_line`, `score`, `symbols` (ready to pass to `node`, `callers`, or
-    `explore`), `matched`, plus top-level `related`, `terms`, and `flows`.
+    `explore`), `matched`, plus top-level `related`, `terms`, `flows`, and
+    `batchRead` (suggested `file#Symbol`-disambiguated batch targets when two or
+    more definitions are returned).
   - Read all five results: rank 1 is often wrong and `score` is relative rank,
     not confidence. Check `matched` (empty means embedding/boosts only, no query
     word present).
@@ -92,19 +115,28 @@ may not be listed in your session: use the matching CLI command (`rem-graph
     back to declared flows, `search`, or `explore`.
 
 - **Cross-file flow or multi-file overview (`explore` — escalate last):**
-  - **Skeleton:** `mode: "skeleton"` lists files, symbols (at most 12 per file),
-    signatures, line ranges and relationships with no source, within 6000
-    characters unless `maxChars` says otherwise. It ends with the
-    `rem_graph_node(symbols: [...])` call to make next. A file changed since its
-    last sync lists names and kinds only.
-  - **Full** (`mode: "full"`) adds verbatim source, a budget of 13K–24K
-    characters by repo size. Call it once per area — never once per keyword — and
-    pass `maxFiles` when a tighter window suffices.
-  - `maxChars` caps either mode: raised to 2000 and lowered to the full-mode
-    budget when outside that range. CLI: `--skeleton`, `--max-chars N`.
-  - An omitted `mode` takes `[explore] default_mode` from
-    `.rem-graph/config.toml` (`full` when unset). In a skeleton-default project,
-    ask for source with `mode: "full"` (CLI `--full`).
+  - **Skeleton (default):** `mode: "skeleton"` lists files, production symbols
+    first (at most 12 per file, callables and types ahead of constants and test
+    helpers), signatures, line ranges, blast radius, and relationships with no
+    source, within 6,000 characters by default (or `[explore] max_chars`, unless
+    `maxChars` says otherwise). It ends with the `rem_graph_node(symbols: [...])`
+    call to make next (using `file#Symbol` for overloaded names). A file changed
+    since its last sync lists names and kinds only.
+  - **Full** (`mode: "full"`, CLI `--full`) adds verbatim source, a budget of
+    13K–24K characters by repo size. Call it once per area — never once per
+    keyword — and pass `maxFiles` when a tighter window suffices.
+  - `maxChars` caps either mode: clamped to `2000`..the project's full-mode
+    budget. `[explore] max_chars` sets only the default skeleton cap and does
+    not shrink explicit `mode: "full"` calls. CLI: `--skeleton`, `--full`,
+    `--max-chars N`.
+  - Mode precedence is per-call `mode`/`--skeleton`/`--full`, then
+    `REM_GRAPH_EXPLORE_MODE=skeleton|full`, then `[explore] default_mode` in
+    `.rem-graph/config.toml`, then `skeleton`. Ask for source with
+    `mode: "full"` (CLI `--full`) or follow up with batch `node`.
+  - **Directory overview fast-path:** pass a single repo-relative directory path
+    (e.g. `apps/api/src/modules/analytics`) to list its files, subdirectories,
+    and symbol outlines via covering index in `skeleton` (or `mode: "full"`)
+    without scanning the whole graph.
   - **Known endpoints (2–4 symbols from `semantic`/`search`/`flow`):** pass ONLY
     those symbol names (plus an explicit file path or `file:line` anchor if
     helpful) so `explore` takes the direct graph path, including dynamic

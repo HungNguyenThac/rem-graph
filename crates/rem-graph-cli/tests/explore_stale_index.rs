@@ -250,7 +250,7 @@ fn explore_survives_stale_index_after_file_shrinks() {
 
     // 4. Explore the shrunk file's symbols — 2-symbol query mirroring the user's
     //    report that clustered ranges across the stale span.
-    serve.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"rem_graph_explore","arguments":{"query":"McpServer graph_traverser_entry"}}}"#);
+    serve.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"rem_graph_explore","arguments":{"query":"McpServer graph_traverser_entry","mode":"full"}}}"#);
     let explore = serve
         .read_response_for(2)
         .expect("explore must return a response — a closed pipe here means the server CRASHED");

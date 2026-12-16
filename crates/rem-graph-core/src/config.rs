@@ -61,12 +61,20 @@ pub struct Config {
     pub explore: Option<toml::Value>,
 }
 
-/// `[explore]`: default rendering mode for `rem_graph_explore` / `rem-graph explore`.
+/// Environment override for `rem_graph_explore` default mode (`skeleton` or `full`).
+pub const EXPLORE_MODE_ENV: &str = "REM_GRAPH_EXPLORE_MODE";
+
+/// `[explore]`: default rendering mode and skeleton budget for
+/// `rem_graph_explore` / `rem-graph explore`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ExploreConfig {
     /// Default output mode when the caller omits `mode` (`"full"` or `"skeleton"`).
     pub default_mode: ExploreDefaultMode,
+    /// Optional default character cap for `"skeleton"` mode when the caller omits
+    /// `maxChars`. Clamped to `[MIN_EXPLORE_MAX_CHARS, budget.max_output_chars]`;
+    /// never constrains explicit `"full"` mode.
+    pub max_chars: Option<usize>,
     /// Keys not read here, kept so they can be warned about.
     #[serde(flatten)]
     pub unknown: BTreeMap<String, toml::Value>,
@@ -77,10 +85,39 @@ pub struct ExploreConfig {
 #[serde(rename_all = "lowercase")]
 pub enum ExploreDefaultMode {
     /// Include verbatim source snippets up to the tier budget.
-    #[default]
     Full,
     /// Return structure, relationships, and ranked symbol signatures with line ranges.
+    #[default]
     Skeleton,
+}
+
+impl ExploreDefaultMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Skeleton => "skeleton",
+        }
+    }
+}
+
+/// Parse an [`EXPLORE_MODE_ENV`] value (`"skeleton"` or `"full"`, case-insensitive).
+#[must_use]
+pub fn parse_explore_mode_env(raw: Option<&str>) -> Option<ExploreDefaultMode> {
+    let trimmed = raw?.trim();
+    if trimmed.eq_ignore_ascii_case("skeleton") {
+        Some(ExploreDefaultMode::Skeleton)
+    } else if trimmed.eq_ignore_ascii_case("full") {
+        Some(ExploreDefaultMode::Full)
+    } else {
+        None
+    }
+}
+
+/// Read [`EXPLORE_MODE_ENV`] from the current process environment.
+#[must_use]
+pub fn explore_mode_from_env() -> Option<ExploreDefaultMode> {
+    parse_explore_mode_env(std::env::var(EXPLORE_MODE_ENV).ok().as_deref())
 }
 
 /// Default line threshold above which file-mode `rem_graph_node` without an
@@ -566,28 +603,55 @@ impl Config {
         }
     }
 
-    /// The `[explore]` settings, and what to warn about: a section that cannot
-    /// be read falls back to defaults (`full`) and an unknown key is warned
-    /// about and ignored.
+    /// The `[explore]` settings, and what to warn about: each field is parsed
+    /// fail-safe independently so an invalid `max_chars` (wrong type or `0`)
+    /// only falls back to `None` with a warning without resetting a valid
+    /// `default_mode`, and unknown keys are warned about and ignored.
     #[must_use]
     pub fn explore_settings(&self) -> (ExploreConfig, Vec<String>) {
         let Some(written) = &self.explore else {
             return (ExploreConfig::default(), Vec::new());
         };
-        match written.clone().try_into::<ExploreConfig>() {
-            Ok(settings) => {
-                let warnings = settings
-                    .unknown
-                    .keys()
-                    .map(|key| format!("unknown [explore] key `{key}` ignored"))
-                    .collect();
-                (settings, warnings)
-            }
-            Err(error) => (
+        let Some(table) = written.as_table() else {
+            return (
                 ExploreConfig::default(),
-                vec![format!("[explore] ignored, using the defaults: {error}")],
-            ),
+                vec!["[explore] ignored, using the defaults: expected a TOML table".to_string()],
+            );
+        };
+        let mut settings = ExploreConfig::default();
+        let mut warnings = Vec::new();
+        for (key, value) in table {
+            match key.as_str() {
+                "default_mode" => match value.clone().try_into::<ExploreDefaultMode>() {
+                    Ok(mode) => settings.default_mode = mode,
+                    Err(error) => warnings.push(format!(
+                        "[explore] default_mode ignored, using default: {error}"
+                    )),
+                },
+                "max_chars" => match value.as_integer() {
+                    Some(n) if n > 0 => match usize::try_from(n) {
+                        Ok(valid) => settings.max_chars = Some(valid),
+                        Err(_) => warnings.push(
+                            "[explore] max_chars ignored, using default: integer out of range"
+                                .to_string(),
+                        ),
+                    },
+                    Some(_) => warnings.push(
+                        "[explore] max_chars ignored, using default: must be a positive integer"
+                            .to_string(),
+                    ),
+                    None => warnings.push(
+                        "[explore] max_chars ignored, using default: expected a positive integer"
+                            .to_string(),
+                    ),
+                },
+                _ => {
+                    settings.unknown.insert(key.clone(), value.clone());
+                    warnings.push(format!("unknown [explore] key `{key}` ignored"));
+                }
+            }
         }
+        (settings, warnings)
     }
 
     /// Load the PROCESS-BOOTSTRAP config, before any project is addressed.
@@ -1057,7 +1121,7 @@ max_file_size = 2097152
         assert_eq!(settings(""), (ExploreConfig::default(), Vec::new()));
         assert_eq!(
             ExploreConfig::default().default_mode,
-            ExploreDefaultMode::Full
+            ExploreDefaultMode::Skeleton
         );
 
         let (skeleton, warnings) = settings("[explore]\ndefault_mode = \"skeleton\"\n");
@@ -1289,5 +1353,63 @@ ignore_paths = ["custom/gen*"]
         assert_eq!(second.app.name, "scoped");
 
         let _ = std::fs::remove_dir_all(project);
+    }
+
+    #[test]
+    fn explore_settings_parses_max_chars_fail_safe_per_field() {
+        // Valid default_mode + valid max_chars
+        let cfg: Config = toml::from_str(
+            r#"
+[explore]
+default_mode = "skeleton"
+max_chars = 8000
+"#,
+        )
+        .unwrap();
+        let (settings, warnings) = cfg.explore_settings();
+        assert_eq!(settings.default_mode, ExploreDefaultMode::Skeleton);
+        assert_eq!(settings.max_chars, Some(8000));
+        assert!(warnings.is_empty());
+
+        // Invalid max_chars (0) must NOT reset a valid non-default `default_mode`!
+        let cfg_zero: Config = toml::from_str(
+            r#"
+[explore]
+default_mode = "full"
+max_chars = 0
+"#,
+        )
+        .unwrap();
+        let (settings, warnings) = cfg_zero.explore_settings();
+        assert_eq!(settings.default_mode, ExploreDefaultMode::Full);
+        assert_eq!(settings.max_chars, None);
+        assert_eq!(warnings.len(), 1);
+
+        // Invalid max_chars (string) must NOT reset a valid non-default `default_mode`!
+        let cfg_bad: Config = toml::from_str(
+            r#"
+[explore]
+default_mode = "full"
+max_chars = "not-a-number"
+extra_key = 1
+"#,
+        )
+        .unwrap();
+        let (settings, warnings) = cfg_bad.explore_settings();
+        assert_eq!(settings.default_mode, ExploreDefaultMode::Full);
+        assert_eq!(settings.max_chars, None);
+        assert_eq!(warnings.len(), 2);
+
+        // Env parser
+        assert_eq!(
+            parse_explore_mode_env(Some("SKELETON")),
+            Some(ExploreDefaultMode::Skeleton)
+        );
+        assert_eq!(
+            parse_explore_mode_env(Some(" full ")),
+            Some(ExploreDefaultMode::Full)
+        );
+        assert_eq!(parse_explore_mode_env(Some("invalid")), None);
+        assert_eq!(parse_explore_mode_env(None), None);
     }
 }

@@ -77,6 +77,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
         .args(args)
         .current_dir(cwd)
         .env("REM_GRAPH_NO_DAEMON", "1")
+        .env_remove("REM_GRAPH_EXPLORE_MODE")
         .output()
         .expect("run rem-graph binary");
     Run {
@@ -212,8 +213,29 @@ fn explore_skeleton_and_max_chars_reach_the_engine() {
         help.stdout
     );
 
-    // Control: without the flag the same query carries source.
-    let full = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    // Default (omitted mode) returns a bounded skeleton (<= 6,000 chars).
+    let default_run = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    assert!(
+        default_run.ok,
+        "default explore failed: {}",
+        default_run.stderr
+    );
+    assert!(
+        default_run.stdout.contains("Skeleton view")
+            && default_run.stdout.contains("### Relevant Files & Symbols")
+            && default_run.stdout.contains("rem_graph_node(symbols: [")
+            && !default_run.stdout.contains("### Source Code"),
+        "default explore must return skeleton:\n{}",
+        default_run.stdout
+    );
+    assert!(
+        default_run.stdout.len() <= 6_000,
+        "default skeleton exceeded 6000 B: {}",
+        default_run.stdout.len()
+    );
+
+    // Control: explicit `--full` carries source.
+    let full = run_in(dir.path(), &["explore", "Counter", "-p", p, "--full"]);
     assert!(full.stdout.contains("```"), "full mode: {}", full.stdout);
 
     let run = run_in(
@@ -285,7 +307,7 @@ fn a_skeleton_default_project_can_still_ask_for_source() {
     );
     assert!(
         hook.stdout.contains("Skeleton view")
-            && hook.stdout.contains("any source shown here")
+            && hook.stdout.contains("rem_graph_node(symbols: [...])")
             && !hook.stdout.contains("returned source"),
         "{} {}",
         hook.stdout,
@@ -428,5 +450,141 @@ fn node_file_accepts_pasted_line_and_range_selectors() {
             && !pointer.stdout.contains("7\t"),
         "a single-line suffix must start the read at that line: {}",
         pointer.stdout
+    );
+}
+
+#[test]
+fn node_accepts_inline_file_hash_symbol_pin_in_single_and_batch_mode() {
+    let dir = TestDir::new("node-inline-pin");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    // Single target with `file#Symbol`
+    let single = run_in(dir.path(), &["node", "src/math.ts#Counter", "-p", p]);
+    assert!(single.ok, "single file#Symbol failed: {}", single.stderr);
+    assert!(
+        single.stdout.contains("## Counter (class)") && single.stdout.contains("src/math.ts:5"),
+        "unexpected single output:\n{}",
+        single.stdout
+    );
+
+    // Batch targets with `file#Symbol`
+    let batch = run_in(
+        dir.path(),
+        &["node", "src/math.ts#Counter", "src/math.ts#add", "-p", p],
+    );
+    assert!(batch.ok, "batch file#Symbol failed: {}", batch.stderr);
+    assert!(
+        batch.stdout.contains("## Counter (class)") && batch.stdout.contains("## add (function)"),
+        "unexpected batch output:\n{}",
+        batch.stdout
+    );
+}
+
+#[test]
+fn explore_mode_env_precedence_respects_explicit_flags_and_config() {
+    let dir = TestDir::new("explore-mode-env");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    // 1. `REM_GRAPH_EXPLORE_MODE=skeleton` beats `[explore] default_mode = "full"`.
+    std::fs::write(
+        project.join(".rem-graph/config.toml"),
+        "[explore]\ndefault_mode = \"full\"\n",
+    )
+    .unwrap();
+    let env_skel = Command::new(bin())
+        .args(["explore", "Counter", "-p", p])
+        .current_dir(dir.path())
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .env("REM_GRAPH_EXPLORE_MODE", "skeleton")
+        .output()
+        .expect("run explore with env=skeleton");
+    assert!(env_skel.status.success());
+    let skel_out = String::from_utf8_lossy(&env_skel.stdout);
+    assert!(
+        skel_out.contains("Skeleton view"),
+        "REM_GRAPH_EXPLORE_MODE=skeleton must override config default_mode=full:\n{skel_out}"
+    );
+    assert!(!skel_out.contains("### Source Code"), "{skel_out}");
+
+    // 2. Explicit `--full` beats `REM_GRAPH_EXPLORE_MODE=skeleton`.
+    let flag_full = Command::new(bin())
+        .args(["explore", "Counter", "--full", "-p", p])
+        .current_dir(dir.path())
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .env("REM_GRAPH_EXPLORE_MODE", "skeleton")
+        .output()
+        .expect("run explore --full with env=skeleton");
+    assert!(flag_full.status.success());
+    let full_out = String::from_utf8_lossy(&flag_full.stdout);
+    assert!(
+        full_out.contains("### Source Code"),
+        "explicit --full must beat REM_GRAPH_EXPLORE_MODE=skeleton:\n{full_out}"
+    );
+
+    // 3. `REM_GRAPH_EXPLORE_MODE=full` beats `[explore] default_mode = "skeleton"`.
+    std::fs::write(
+        project.join(".rem-graph/config.toml"),
+        "[explore]\ndefault_mode = \"skeleton\"\n",
+    )
+    .unwrap();
+    let env_full = Command::new(bin())
+        .args(["explore", "Counter", "-p", p])
+        .current_dir(dir.path())
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .env("REM_GRAPH_EXPLORE_MODE", "full")
+        .output()
+        .expect("run explore with env=full over config=skeleton");
+    assert!(env_full.status.success());
+    let env_full_out = String::from_utf8_lossy(&env_full.stdout);
+    assert!(
+        env_full_out.contains("### Source Code"),
+        "REM_GRAPH_EXPLORE_MODE=full must override config default_mode=skeleton:\n{env_full_out}"
+    );
+}
+
+#[test]
+fn explore_directory_prefix_fast_path_supports_skeleton_and_full_modes() {
+    let dir = TestDir::new("explore-dir");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    // Default skeleton mode on `src/` hits directory prefix fast-path.
+    let skel = run_in(dir.path(), &["explore", "src/", "-p", p]);
+    assert!(skel.ok, "explore src/ failed: {}", skel.stderr);
+    assert!(
+        skel.stdout.contains("indexed file")
+            && skel.stdout.contains("under `src/`")
+            && skel.stdout.contains("Skeleton view")
+            && skel.stdout.contains("src/math.ts")
+            && !skel.stdout.contains("### Source Code"),
+        "unexpected skeleton directory explore output:\n{}",
+        skel.stdout
+    );
+
+    // Explicit `--full` returns verbatim source for directory files without
+    // leaking `NodeKind::File` into `####` headers.
+    let full = run_in(dir.path(), &["explore", "src/", "--full", "-p", p]);
+    assert!(full.ok, "explore src/ --full failed: {}", full.stderr);
+    assert!(
+        full.stdout.contains("under `src/`")
+            && full.stdout.contains("### Source Code")
+            && full.stdout.contains("export class Counter")
+            && !full.stdout.contains("(file)"),
+        "unexpected full directory explore output:\n{}",
+        full.stdout
+    );
+
+    // Exact file path must NOT be hijacked into directory summary.
+    let exact = run_in(dir.path(), &["explore", "src/math.ts", "-p", p]);
+    assert!(exact.ok, "explore src/math.ts failed: {}", exact.stderr);
+    assert!(
+        !exact.stdout.contains("under `src/math.ts/`") && exact.stdout.contains("Counter"),
+        "exact file query was misrouted:\n{}",
+        exact.stdout
     );
 }

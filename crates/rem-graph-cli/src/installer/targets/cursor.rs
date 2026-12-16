@@ -152,10 +152,7 @@ impl AgentTarget for CursorTarget {
         if loc != Location::Local {
             return WriteResult::default();
         }
-        WriteResult {
-            files: hooks::install_cursor_hooks(ctx),
-            notes: Vec::new(),
-        }
+        hooks::install_cursor_hooks(ctx)
     }
 
     fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {

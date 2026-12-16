@@ -133,18 +133,22 @@ pub fn get_explore_budget(file_count: i64) -> u32 {
 ///
 /// Positive caller `requested` values clamp into
 /// `[MIN_EXPLORE_MAX_CHARS, budget.max_output_chars]`. When omitted, `"skeleton"`
-/// defaults to `SKELETON_DEFAULT_MAX_CHARS` (capped by `budget.max_output_chars`)
-/// and `"full"` uses the tier's `budget.max_output_chars` unchanged.
+/// uses `cfg_skeleton_max_chars` (or `SKELETON_DEFAULT_MAX_CHARS`) clamped into
+/// `[MIN_EXPLORE_MAX_CHARS, budget.max_output_chars]`, while `"full"` always
+/// uses the tier's `budget.max_output_chars` unchanged.
 pub fn resolve_explore_max_chars(
     budget: &ExploreOutputBudget,
     skeleton: bool,
     requested: Option<usize>,
+    cfg_skeleton_max_chars: Option<usize>,
 ) -> usize {
     let ceiling = budget.max_output_chars;
     let floor = MIN_EXPLORE_MAX_CHARS.min(ceiling);
     match requested {
         Some(n) => n.clamp(floor, ceiling),
-        None if skeleton => SKELETON_DEFAULT_MAX_CHARS.min(ceiling),
+        None if skeleton => cfg_skeleton_max_chars
+            .unwrap_or(SKELETON_DEFAULT_MAX_CHARS)
+            .clamp(floor, ceiling),
         None => ceiling,
     }
 }
@@ -217,40 +221,65 @@ mod tests {
         let mid = get_explore_output_budget(1000);
 
         // Omitted maxChars: full preserves tier cap, skeleton defaults to 6000.
-        assert_eq!(resolve_explore_max_chars(&tiny, false, None), 13000);
-        assert_eq!(resolve_explore_max_chars(&mid, false, None), 24000);
+        assert_eq!(resolve_explore_max_chars(&tiny, false, None, None), 13000);
+        assert_eq!(resolve_explore_max_chars(&mid, false, None, None), 24000);
         assert_eq!(
-            resolve_explore_max_chars(&tiny, true, None),
+            resolve_explore_max_chars(&tiny, true, None, None),
             SKELETON_DEFAULT_MAX_CHARS
         );
         assert_eq!(
-            resolve_explore_max_chars(&mid, true, None),
+            resolve_explore_max_chars(&mid, true, None, None),
             SKELETON_DEFAULT_MAX_CHARS
+        );
+
+        // Configured [explore] max_chars applies ONLY to skeleton default (clamped)
+        // and NEVER squeezes an explicit `full` call!
+        assert_eq!(
+            resolve_explore_max_chars(&mid, true, None, Some(8000)),
+            8000
+        );
+        assert_eq!(
+            resolve_explore_max_chars(&mid, true, None, Some(500)),
+            MIN_EXPLORE_MAX_CHARS
+        );
+        assert_eq!(
+            resolve_explore_max_chars(&tiny, true, None, Some(50_000)),
+            tiny.max_output_chars
+        );
+        assert_eq!(
+            resolve_explore_max_chars(&mid, false, None, Some(4000)),
+            mid.max_output_chars
         );
 
         // Small positive values clamp up to MIN_EXPLORE_MAX_CHARS (2000).
         for small in [1, 500, 1999, 2000] {
             assert_eq!(
-                resolve_explore_max_chars(&mid, false, Some(small)),
+                resolve_explore_max_chars(&mid, false, Some(small), Some(8000)),
                 MIN_EXPLORE_MAX_CHARS
             );
             assert_eq!(
-                resolve_explore_max_chars(&mid, true, Some(small)),
+                resolve_explore_max_chars(&mid, true, Some(small), Some(8000)),
                 MIN_EXPLORE_MAX_CHARS
             );
         }
 
         // In-range values are honored verbatim.
-        assert_eq!(resolve_explore_max_chars(&mid, false, Some(8000)), 8000);
-        assert_eq!(resolve_explore_max_chars(&mid, true, Some(4000)), 4000);
+        assert_eq!(
+            resolve_explore_max_chars(&mid, false, Some(8000), None),
+            8000
+        );
+        assert_eq!(
+            resolve_explore_max_chars(&mid, true, Some(4000), Some(8000)),
+            4000
+        );
 
         // Values above tier ceiling clamp down to tier ceiling.
         assert_eq!(
-            resolve_explore_max_chars(&tiny, false, Some(50_000)),
+            resolve_explore_max_chars(&tiny, false, Some(50_000), None),
             tiny.max_output_chars
         );
         assert_eq!(
-            resolve_explore_max_chars(&mid, true, Some(100_000)),
+            resolve_explore_max_chars(&mid, true, Some(100_000), None),
             mid.max_output_chars
         );
     }

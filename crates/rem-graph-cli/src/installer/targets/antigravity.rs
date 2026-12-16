@@ -200,10 +200,7 @@ impl AgentTarget for AntigravityTarget {
         if loc != Location::Local {
             return WriteResult::default();
         }
-        WriteResult {
-            files: hooks::install_antigravity_hooks(ctx),
-            notes: Vec::new(),
-        }
+        hooks::install_antigravity_hooks(ctx)
     }
 
     fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {

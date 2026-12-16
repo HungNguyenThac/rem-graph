@@ -2,7 +2,7 @@
 //! running ALONGSIDE the hand-rolled [`crate::McpServer`].
 //!
 //! Reuses the sync engine + rendering layer verbatim: [`RemGraphEngine`],
-//! [`crate::schemas`], [`crate::instructions::server_instructions_for_env`], and the
+//! [`crate::schemas`], [`crate::instructions::render_server_instructions`], and the
 //! `roots` project resolution. Only the transport/session shell is rmcp.
 //!
 //! ## Sync engine bridge
@@ -35,7 +35,7 @@ use rmcp::service::{NotificationContext, RequestContext, RoleServer};
 use serde_json::{Value, json};
 
 use crate::engine::RemGraphEngine;
-use crate::instructions::server_instructions_for_env;
+use crate::instructions::render_server_instructions;
 use crate::project_services::ProjectServiceBroker;
 use crate::protocol::ToolResult;
 use crate::roots::{
@@ -322,8 +322,9 @@ impl RemGraphHandler {
             .clone()
     }
 
-    /// Whether the default project has an on-disk index — selects the
-    /// `tools/list` schema variant (`has_default_rem_graph`, server.rs:249).
+    /// Whether the default project has a published on-disk index (#1895).
+    /// Shared authority with `roots::indexed_paths_for` for retry gating and
+    /// tool surface resolution.
     fn has_default_rem_graph(&self) -> bool {
         self.default_project_snapshot()
             .as_ref()
@@ -334,38 +335,7 @@ impl RemGraphHandler {
         if self.has_default_rem_graph() {
             return;
         }
-        let Some(discovery) = &self.root_discovery else {
-            return;
-        };
-        let mut discovery = discovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(resolution) = discovery.retry_resolution() else {
-            return;
-        };
-        if let Some(notice) = discovery.scan_notice(&resolution) {
-            eprintln!("{notice}");
-        }
-        drop(discovery);
-        let Some(root) = resolution.root else {
-            return;
-        };
-        let mut default = self
-            .default_project
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if default.as_ref().is_some_and(|path| db_exists_for(path)) {
-            return;
-        }
-        let relative = root
-            .strip_prefix(&resolution.search_from)
-            .unwrap_or(&root)
-            .display();
-        eprintln!(
-            "[RemGraph MCP] Adopted newly indexed project {relative} from {} as the default project.",
-            resolution.search_from.display()
-        );
-        *default = Some(root);
+        retry_default_project_shared(&self.default_project, self.root_discovery.as_ref());
     }
 
     fn discovery_snapshot(&self) -> (Option<PathBuf>, Vec<PathBuf>, bool) {
@@ -430,6 +400,64 @@ impl RemGraphHandler {
         }
         adopted
     }
+}
+
+/// Cached [`Tool`] slices for the 4 immutable default `(include_flow,
+/// require_project_path)` surfaces so `list_tools` shares `Arc<JsonObject>`
+/// schemas and never re-deserializes annotations after first use.
+static DEFAULT_RMCP_TOOLS: [std::sync::OnceLock<Vec<Tool>>; 4] = [
+    std::sync::OnceLock::new(),
+    std::sync::OnceLock::new(),
+    std::sync::OnceLock::new(),
+    std::sync::OnceLock::new(),
+];
+
+fn tools_for_resolved_surface(surface: &schemas::ResolvedToolSurface) -> Vec<Tool> {
+    match surface {
+        schemas::ResolvedToolSurface::Default(options) => DEFAULT_RMCP_TOOLS[options.cache_slot()]
+            .get_or_init(|| tools_from_schema(schemas::tool_definitions_for_surface(surface)))
+            .clone(),
+        schemas::ResolvedToolSurface::Custom { .. } => {
+            tools_from_schema(schemas::tool_definitions_for_surface(surface))
+        }
+    }
+}
+
+fn retry_default_project_shared(
+    default_project: &DefaultProject,
+    root_discovery: Option<&RootDiscovery>,
+) {
+    let Some(discovery) = root_discovery else {
+        return;
+    };
+    let mut discovery = discovery
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(resolution) = discovery.retry_resolution() else {
+        return;
+    };
+    if let Some(notice) = discovery.scan_notice(&resolution) {
+        eprintln!("{notice}");
+    }
+    drop(discovery);
+    let Some(root) = resolution.root else {
+        return;
+    };
+    let mut default = default_project
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if default.as_ref().is_some_and(|path| db_exists_for(path)) {
+        return;
+    }
+    let relative = root
+        .strip_prefix(&resolution.search_from)
+        .unwrap_or(&root)
+        .display();
+    eprintln!(
+        "[RemGraph MCP] Adopted newly indexed project {relative} from {} as the default project.",
+        resolution.search_from.display()
+    );
+    *default = Some(root);
 }
 
 /// Convert the raw schema JSON array into a `Vec<rmcp::model::Tool>`, feeding
@@ -585,11 +613,14 @@ impl ServerHandler for RemGraphHandler {
         // version that has an `initialize` handshake (2024-11-05 … 2025-11-25)
         // verbatim; 2026-07-28 has none — it is served statelessly per request
         // — so an `initialize` asking for it gets this fallback too.
-        // serverInfo{name,version=crate}; instructions reused verbatim.
+        // serverInfo{name,version=crate}; instructions match the resolved
+        // tool surface for the active default project.
+        let default_project = self.default_project_snapshot();
+        let visible = schemas::resolve_visible_tool_names(default_project.as_deref());
         InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_protocol_version(FALLBACK_PROTOCOL_VERSION)
             .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
-            .with_instructions(server_instructions_for_env())
+            .with_instructions(render_server_instructions(&visible))
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -635,13 +666,35 @@ impl ServerHandler for RemGraphHandler {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.retry_default_project();
-        let defs = if self.has_default_rem_graph() {
-            schemas::visible_tool_definitions()
-        } else {
-            schemas::visible_tool_definitions_requiring_project_path()
-        };
-        Ok(ListToolsResult::with_all_items(tools_from_schema(defs)))
+        // Bridge synchronous filesystem probes (`IndexPaths::resolve`,
+        // `Store::extraction_status`, `Config::load_for_paths`, `Flows::has_declared`,
+        // and directory discovery) onto the blocking pool so async Tokio
+        // workers never stall (notably under stateless HTTP MCP).
+        let default_project = Arc::clone(&self.default_project);
+        let root_discovery = self.root_discovery.clone();
+        let tools = tokio::task::spawn_blocking(move || {
+            let mut project = default_project
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let mut indexed_paths = project.as_deref().and_then(crate::roots::indexed_paths_for);
+            if indexed_paths.is_none() {
+                retry_default_project_shared(&default_project, root_discovery.as_ref());
+                let refreshed = default_project
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if refreshed != project {
+                    project = refreshed;
+                    indexed_paths = project.as_deref().and_then(crate::roots::indexed_paths_for);
+                }
+            }
+            let surface = schemas::resolve_surface_for_indexed(indexed_paths.as_ref());
+            tools_for_resolved_surface(&surface)
+        })
+        .await
+        .map_err(|error| ErrorData::internal_error(format!("list_tools failed: {error}"), None))?;
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn call_tool(

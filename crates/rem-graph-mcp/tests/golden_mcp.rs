@@ -8,30 +8,19 @@
 //! the upstream response (identical input schemas; equal output structure;
 //! text-formatting/ordering diffs documented in `KNOWN_DIFFS.md`).
 
+#[path = "support/explore_env.rs"]
+mod explore_env;
+
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
 
+use explore_env::{ExploreModeEnvGuard, lock_env};
 use rem_graph_mcp::McpServer;
 use serde_json::{Value, json};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// Serializes every test that is sensitive to the PROCESS-GLOBAL
-/// `REM_GRAPH_MCP_TOOLS` env var (read in `schemas.rs`). cargo runs tests
-/// multi-threaded in ONE process, so the allowlist test's `set_var` would
-/// otherwise race the default-surface readers (which assert the 5-tool
-/// surface) and intermittently observe the 2-tool allowlist instead. Every
-/// such test acquires this SHARED lock for the env-set→read window.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-/// Acquire [`ENV_LOCK`], recovering from poisoning so one failing test does not
-/// cascade-poison the rest of the suite.
-fn lock_env() -> MutexGuard<'static, ()> {
-    ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -230,20 +219,15 @@ fn tools_list_matches_upstream_names_and_schemas() {
     let golden_tools = golden_resp["result"]["tools"].as_array().unwrap();
     let actual_tools = resp["result"]["tools"].as_array().unwrap();
 
-    // the upstream v1.0.1 trims the default surface to 4 tools (f9fcc2cd:
-    // DEFAULT_MCP_TOOLS = explore/node/search/callers). The other 4 stay
-    // callable but unlisted; REM_GRAPH_MCP_TOOLS re-enables them. RemGraph
-    // lists its additive `rem_graph_semantic` and `rem_graph_flow` after them; the upstream four
-    // stay byte-equal to the golden.
-    assert_eq!(golden_tools.len(), 4, "golden has 4 tools");
+    // RemGraph-native 5-tool default surface on a 0-flow repo (mini has no
+    // declared flows, so `rem_graph_flow` is omitted; `REM_GRAPH_MCP_TOOLS`
+    // re-enables any unlisted tool).
+    assert_eq!(golden_tools.len(), 5, "golden has 5 default tools");
     assert_eq!(
         actual_tools.len(),
-        6,
-        "default surface is 4 upstream + semantic + flow"
+        5,
+        "default surface on a 0-flow repo is 5 tools"
     );
-    assert_eq!(actual_tools[4]["name"], "rem_graph_semantic");
-    assert_eq!(actual_tools[5]["name"], "rem_graph_flow");
-    let actual_tools = &actual_tools[..4];
 
     let gnames: Vec<&str> = golden_tools
         .iter()
@@ -255,8 +239,13 @@ fn tools_list_matches_upstream_names_and_schemas() {
         .collect();
     assert_eq!(anames, gnames, "tool names + order match the golden");
 
-    // Input schemas must be byte-identical (Tier-2 requires identical schemas).
+    // Descriptions, input schemas, annotations, and _meta must match the RemGraph-native golden.
     for (g, a) in golden_tools.iter().zip(actual_tools.iter()) {
+        assert_eq!(
+            g["description"], a["description"],
+            "description for {} must match the golden",
+            g["name"]
+        );
         assert_eq!(
             g["inputSchema"], a["inputSchema"],
             "inputSchema for {} must match the golden",
@@ -268,6 +257,11 @@ fn tools_list_matches_upstream_names_and_schemas() {
         assert_eq!(
             g["annotations"], a["annotations"],
             "annotations for {} must match the golden",
+            g["name"]
+        );
+        assert_eq!(
+            g["_meta"], a["_meta"],
+            "_meta for {} must match the golden",
             g["name"]
         );
     }
@@ -298,8 +292,8 @@ fn tools_list_exposed_with_required_project_path_when_workspace_not_indexed() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "unindexed workspace must still expose the 6-tool default surface"
+        5,
+        "unindexed workspace must still expose the 5-tool default surface (no flow)"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]
@@ -318,7 +312,7 @@ fn default_project_indexed_serves_full_tools_list_after_initialize() {
     // Regression for the `serve --mcp` (no --path) bug: the installer launches
     // the server with the agent's project root as cwd and no projectPath, so the
     // CLI must default the project to that indexed root. With a Some(indexed)
-    // default_project, the initialize->tools/list handshake must expose 6 tools.
+    // default_project (0 flows), the initialize->tools/list handshake must expose 5 tools.
     let _env = lock_env();
     let project = index_fixture(&[(
         "src/app.ts",
@@ -344,8 +338,8 @@ fn default_project_indexed_serves_full_tools_list_after_initialize() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "indexed default project must serve the 6-tool default surface"
+        5,
+        "indexed default project with 0 flows must serve the 5-tool default surface"
     );
     for tool in tools {
         let has_pp = tool["inputSchema"]["required"]
@@ -400,8 +394,8 @@ fn default_project_unindexed_serves_tools_with_required_project_path() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "unindexed default project must still expose the 6-tool default surface"
+        5,
+        "unindexed default project must still expose the 5-tool default surface (no flow)"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]
@@ -443,8 +437,8 @@ fn no_default_project_exposes_tools_with_required_project_path() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "no-default project must still expose the 6-tool default surface (#94 / colby #964)"
+        5,
+        "no-default project must still expose the 5-tool default surface (#94 / colby #964)"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]
@@ -691,7 +685,14 @@ fn files_grouped_matches_golden() {
 #[test]
 fn explore_matches_golden_structural() {
     let project = setup_mini_project();
-    let (req, golden_resp) = load_golden("rem_graph_explore");
+    let (mut req, golden_resp) = load_golden("rem_graph_explore");
+    if let Some(args) = req
+        .get_mut("params")
+        .and_then(|p| p.get_mut("arguments"))
+        .and_then(Value::as_object_mut)
+    {
+        args.insert("mode".to_string(), json!("full"));
+    }
     let resp = roundtrip(project.path(), req);
     let gt = golden_resp["result"]["content"][0]["text"]
         .as_str()
@@ -725,6 +726,38 @@ fn explore_matches_golden_structural() {
         assert!(
             at.contains(src_line),
             "explore source line missing from Rust output: {src_line:?}"
+        );
+    }
+}
+
+#[test]
+fn explore_default_mode_returns_bounded_skeleton_contract() {
+    let _env = ExploreModeEnvGuard::unset();
+    let project = setup_mini_project();
+    let (req, _) = load_golden("rem_graph_explore");
+    let resp = roundtrip(project.path(), req);
+    let text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("explore skeleton text");
+    assert!(
+        text.len() <= 6_000,
+        "default explore skeleton exceeded 6000 bytes: {}",
+        text.len()
+    );
+    assert!(
+        !text.contains("### Source Code"),
+        "default skeleton must omit Source Code:\n{text}"
+    );
+    for required in [
+        "### Blast radius",
+        "### Relationships",
+        "### Relevant Files & Symbols",
+        "Skeleton view (source omitted)",
+        "rem_graph_node(symbols: [",
+    ] {
+        assert!(
+            text.contains(required),
+            "default skeleton missing {required:?}:\n{text}"
         );
     }
 }
@@ -930,7 +963,7 @@ fn explore_tiny_tier_budget_drops_whole_methods_not_mid_method() {
             "method": "tools/call",
             "params": {
                 "name": "rem_graph_explore",
-                "arguments": { "query": "handler0 handler1", "projectPath": "/placeholder" }
+                "arguments": { "query": "handler0 handler1", "mode": "full", "projectPath": "/placeholder" }
             }
         }),
     );
@@ -1044,7 +1077,7 @@ fn explore_text(project: &Path, query: &str) -> String {
             "method": "tools/call",
             "params": {
                 "name": "rem_graph_explore",
-                "arguments": { "query": query, "projectPath": "/placeholder" }
+                "arguments": { "query": query, "mode": "full", "projectPath": "/placeholder" }
             }
         }),
     );

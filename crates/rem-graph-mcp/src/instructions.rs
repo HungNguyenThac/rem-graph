@@ -1,16 +1,15 @@
 //! Server-level instructions emitted in the MCP `initialize` response.
 //!
-//! Ported from the upstream `SERVER_INSTRUCTIONS`
-//! (`upstream mcp/server-instructions.ts:18-78`), captured from the
-//! LIVE built server (`upstream bin/rem-graph.js serve --mcp`) so
-//! the byte content matches what `initialize` returned. The MCP client surfaces
-//! this in the agent's system prompt (see that file's doc comment).
+//! Originally ported from upstream `SERVER_INSTRUCTIONS`
+//! (`upstream mcp/server-instructions.ts:18-78`) and now maintained as a
+//! compressed RemGraph-native 2-turn workflow guide. The MCP client surfaces
+//! this in the agent's system prompt.
 //!
-//! The body diverges from upstream in four ways: it follows the tools the session
-//! lists ([`render_server_instructions`]), the `rem_graph_explore` text holds in
-//! both its `full` and `skeleton` modes, it routes to the narrowest tool first,
-//! as `skills/rem-graph/SKILL.md` does, where upstream says to call `explore`
-//! first, and it sends Markdown reads to `rem_graph_node`.
+//! Key behaviors: it follows the tools the session lists
+//! ([`render_server_instructions`]), documents `rem_graph_explore` in both
+//! `skeleton` and `full` modes, routes to the narrowest Turn-1 locator before
+//! batching `rem_graph_node(symbols: [...])` in Turn 2, and routes Markdown
+//! reads to `rem_graph_node`.
 //!
 //! One section is NOT upstream text: "Supported languages" (#671) is GENERATED
 //! from this build's own [`Language`] registry, so it
@@ -20,6 +19,7 @@
 
 use rem_graph_core::types::Language;
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use crate::schemas::{TOOL_NAMES, short_name, visible_tool_short_names};
 
@@ -40,7 +40,13 @@ pub fn server_instructions_for_env() -> String {
 /// run. The core tools are not tagged: an allowlist that drops one gets a notice
 /// naming what is listed instead.
 pub fn render_server_instructions(visible: &HashSet<String>) -> String {
-    let mut out = String::new();
+    let supported = render_supported_languages();
+    let status = if visible.contains("status") {
+        "rem_graph_status"
+    } else {
+        "rem-graph status ."
+    };
+    let mut out = String::with_capacity(SERVER_INSTRUCTIONS_BODY.len() + supported.len() + 192);
     if !CORE_TOOLS.iter().all(|tool| visible.contains(*tool)) {
         out.push_str(&render_restricted_notice(visible));
     }
@@ -48,22 +54,20 @@ pub fn render_server_instructions(visible: &HashSet<String>) -> String {
         let tag = line
             .strip_prefix(['?', '!'])
             .and_then(|rest| rest.split_once(' '));
-        match tag {
-            Some((tool, text)) => {
-                if visible.contains(tool) == line.starts_with('?') {
-                    out.push_str(text);
-                }
-            }
-            None => out.push_str(line),
+        let emitted = match tag {
+            Some((tool, text)) if visible.contains(tool) == line.starts_with('?') => text,
+            Some(_) => continue,
+            None => line,
+        };
+        let mut rest = emitted;
+        while let Some((before, after)) = rest.split_once("{status}") {
+            out.push_str(before);
+            out.push_str(status);
+            rest = after;
         }
+        out.push_str(rest);
     }
-    let status = if visible.contains("status") {
-        "rem_graph_status"
-    } else {
-        "rem-graph status ."
-    };
-    out = out.replace("{status}", status);
-    out.push_str(&render_supported_languages());
+    out.push_str(supported);
     out
 }
 
@@ -100,90 +104,56 @@ pub fn supported_language_names() -> Vec<&'static str> {
         .collect()
 }
 
-fn render_supported_languages() -> String {
-    let names = supported_language_names();
-    format!(
-        "\n## Supported languages\n\n\
-         RemGraph extracts these {} languages ({}). A file outside this set is \
-         not indexed, so no rem-graph tool can see it — reach for Read there. \
-         Markdown is the exception: `rem_graph_node` reads it from disk.\n",
-        names.len(),
-        names.join(", ")
-    )
+static SUPPORTED_LANGUAGES: OnceLock<String> = OnceLock::new();
+
+fn render_supported_languages() -> &'static str {
+    SUPPORTED_LANGUAGES
+        .get_or_init(|| {
+            let names = supported_language_names();
+            format!(
+                "\n## Supported languages\n\n\
+                 RemGraph extracts these {} languages ({}). A file outside this set is \
+                 not indexed, so no rem-graph tool can see it — reach for Read there. \
+                 Markdown is the exception: `rem_graph_node` reads it from disk.\n",
+                names.len(),
+                names.join(", ")
+            )
+        })
+        .as_str()
 }
 
-/// The upstream-derived body of the instructions, before tool filtering.
+/// The body of the server instructions, before tool filtering.
 const SERVER_INSTRUCTIONS_BODY: &str = r#"# RemGraph — code intelligence over an indexed knowledge graph
 
-RemGraph is a SQLite knowledge graph of every symbol, edge, and file in
-the workspace — pre-computed structure you would otherwise re-derive by
-reading files (cached intelligence: thousands of parse/trace decisions you
-don't pay to re-reason each run). Reads are sub-millisecond; the index lags
-writes by ~1s through the file watcher. Reach for it BEFORE *and* while
-writing or editing code — not just for questions: one call returns the
-relevant symbols PLUS who calls them and what they affect, so you edit with
-the blast radius in view. More accurate context, in far fewer tokens and
-round-trips than reading files yourself.
+SQLite AST graph of symbols, edges, and files (sub-ms reads; ~1s watcher lag). Use rem-graph BEFORE Read/Grep for questions and edits to keep callers and blast radius in view.
 
-## Use rem-graph instead of reading files — for questions AND edits
+## 2-turn workflow
 
-Whether you're answering "how does X work" or implementing a change (fixing
-a bug, adding a feature), reach for rem-graph before you Read. Start with the
-narrowest tool that answers: `rem_graph_node` for names you know,
-`rem_graph_semantic` to find names you do not, and `rem_graph_explore` for how
-symbols connect. `rem_graph_explore` takes either a natural-language question or
-a bag of symbol/file names and returns the relevant symbols grouped by file. In
-`skeleton` mode (the `mode` argument, or the project's `[explore] default_mode`)
-it lists them without source: use it to locate, then fetch the bodies you need
-with one `rem_graph_node` `symbols: [...]` call. In `full` mode it includes
-their verbatim source, so it is Read-equivalent: ask for that when you need many
-bodies along one path. RemGraph IS the pre-built search index — so
-delegating the lookup to a separate file-reading sub-task/agent, or
-running your own grep + read loop, repeats work rem-graph already did and
-costs more for the same answer. Reach for raw Read/Grep only to confirm a
-specific detail rem-graph didn't cover. A direct rem-graph answer is
-typically one to a few calls; a grep/read exploration is dozens.
+1. **Turn 1 — Locate cheaply:**
+   - Known/partial name, `Type::method`, or domain phrase (`terms.json`) → `rem_graph_search`.
+   - Unknown name / by meaning → `rem_graph_semantic` (default `maxSnippetLines: 0`; read all 5 hits).
+   - Area overview or call path → `rem_graph_explore` (`skeleton` ≤ 6K chars to locate; `mode: "full"` for Read-equivalent verbatim source across files).
+2. **Turn 2 — Batch read:** ONE `rem_graph_node(symbols: ["fileA#SymA", "fileB#SymB"])` call for 2–10 targets (omit top-level `file` across files) — never emit parallel single calls.
 
 ## Tool selection by intent
 
-- **About to read or edit known symbol(s) (by name or exact node ID)** → `rem_graph_node` with `symbol` or `symbols: [...]` (up to 10 in one call; `includeCode` defaults to `true`, pass `trail: false` to omit trails, pass `file` to pin overloaded names): returns verbatim source PLUS a compact caller/callee trail grouped by file, so you inspect only the symbols you need instead of whole files. For a container (class/interface), it returns a member outline ready for a `symbols` follow-up
-- **Reading a specific source FILE slice (or small file)** → `rem_graph_node` with `file` alone (path, basename, or `path:start-end`). Files up to `[node] large_file_lines` (default 200) or calls with an explicit `limit` return `<n>\t<line>` source plus dependents; larger files without `limit` return a symbol map with line ranges so you can fetch specific symbols via `symbols: [...]` or slice with `offset`/`limit`. Pass `symbolsOnly: true` for just the symbol map. Fall back to `Read` for unindexed non-Markdown files (configs) or when you must inspect an edited file before editing
-- **Reading Markdown docs** (`.md`, `.mdx`, `.markdown`) → `rem_graph_node` with `file` (path from the project root). Past `[node] large_file_lines` it returns a heading outline with line ranges: then pass `symbols: ["<heading or section number>"]` for just those sections. To find a literal string in docs, use `rg`
-- **"What calls this?"** → `rem_graph_callers`
-?callees - **"What does this call?"** → `rem_graph_callees`
-?impact - **"What would changing this break?"** → `rem_graph_impact`
-- **"What is the symbol named X?" (just its location)** → `rem_graph_search`
-- **Locating code by MEANING when you do not know its names** (the words differ from the identifiers) → `rem_graph_semantic` with `maxSnippetLines: 0`: file paths, line ranges and symbol names, no graph. Read all five results, then drill down with `rem_graph_node`. When semantic search is off, search candidate names with `rem_graph_search` or ask `rem_graph_explore` one plain sentence
-- **"How does X reach/become Y? / the flow / the path from X to Y"** → `rem_graph_explore`, naming the symbols that span the flow (e.g. `mutateElement renderScene`) — it surfaces the call path among them, including dynamic-dispatch hops (callbacks, React re-render, JSX children) grep can't follow
-- **"How does this area work?" / architecture / surveying an area** → `rem_graph_explore` with one plain sentence, `mode: "skeleton"` first, then `rem_graph_node` for the bodies that matter
-?flow - **"What takes part in business behavior X?" / about to extend one** → `rem_graph_flow`: the project's declared flows, or with an `id` one flow's steps in run order. Answers from the other tools already name the flow a shown symbol belongs to
-?files - **"What's in directory X?"** → `rem_graph_files`
-?status - **"Is the index ready / what's its size?"** → `rem_graph_status`
+- **Known symbol(s) / node ID** → `rem_graph_node` (`symbol` or `symbols: [...]`; types return member outline).
+- **File / slice** → `rem_graph_node(file: ...)` (`path`, basename, or `path:start-end`; above `[node] large_file_lines` without `limit` returns a symbol map; `symbolsOnly: true` for map only).
+- **Markdown (`.md`/`.mdx`/`.markdown`)** → `rem_graph_node(file: ...)` (root-relative path): pass `symbols: ["Phase 39"]` / `["10", "11"]` directly when known, else `symbolsOnly: true` for outline. Use `rg` for literal text.
+- **Direct callers** → `rem_graph_callers`
+?callees - **Direct callees** → `rem_graph_callees`
+?impact - **Blast radius** → `rem_graph_impact` (prefer over walking callers)
+!impact - **Refactor / regression** → `rem_graph_search` → `rem_graph_callers`
+?flow - **Declared flows** → `rem_graph_flow` (list or `query` to filter; `id` for steps; call when named or before extending)
+?files - **Project layout** → `rem_graph_files`
+?status - **Index health** → `rem_graph_status`
 
-## Common chains
+## Guardrails & staleness
 
-- **Flow / "how does X reach Y"**: ONE `rem_graph_explore` with the symbol names spanning the flow — it surfaces the call path among them (riding dynamic-dispatch hops) AND shows those symbols. No need to reconstruct the path with `rem_graph_search` + `rem_graph_callers`.
-- **A bug or change where you know no names**: `rem_graph_semantic` → `rem_graph_node` on what it finds → `rem_graph_callers`.
-?impact - **Refactor planning**: `rem_graph_search` → `rem_graph_callers` → `rem_graph_impact`. The blast-radius answer comes from impact, not from walking callers manually.
-?impact - **Debugging a regression**: `rem_graph_callers` of the suspected symbol; widen with `rem_graph_impact` if an unexpected call appears.
-!impact - **Refactor planning / debugging a regression**: `rem_graph_search` → `rem_graph_callers` of the symbol in question.
-
-## Anti-patterns
-
-- **Trust rem-graph's results — don't re-verify them with grep.** They come from a full AST parse; re-checking with grep is slower, less accurate, and wastes context.
-- **Don't grep first** when looking up a symbol by name — `rem_graph_search` is faster and returns kind + location + signature.
-- **Don't chain `rem_graph_search` + `rem_graph_node`** to understand an area — ONE `rem_graph_explore` returns the relevant symbols together in a single round-trip.
-- **Reading several known symbols? Batch them in one `rem_graph_node` call** — pass `symbols: ["a", "b", "c"]` (with `file` if they live in one file) instead of looping single calls or reading whole files. Use `rem_graph_explore` when you need the call path across multiple files.
-- **Don't dump whole large source files for lookup** — call `rem_graph_node` with `symbol`/`symbols` for the definitions you need, or pass `file` with `offset`/`limit` (or `symbolsOnly: true`). Reach for raw `Read` for unindexed non-Markdown files (configs) or when the staleness banner flags a file as pending re-index.
-- **After editing, check the staleness banner.** When a tool response starts with "⚠️ Some files referenced below were edited since the last index sync…", the listed files are pending re-index — Read those specific files for accurate content. Every file NOT in that banner is fresh, so still trust rem-graph. `{status}` also lists pending files under "Pending sync".
-
-## Limitations
-
-- If a tool reports the project isn't initialized, `.rem-graph/` doesn't exist yet — offer to run `rem-graph init .` to build the index.
-- Index lags file writes by ~1 second. A burst of many changes (a branch switch, a mass rename) or a sign that the OS dropped file events makes the watcher re-scan the whole project on its own, and responses can start with "⚠️ RemGraph auto-sync is RECOVERING" until that catch-up commits. Renames never need a rebuild: `rem-graph sync` reconciles the whole project when no watcher is running.
-- Cross-file resolution is best-effort name matching; ambiguous calls may return multiple candidates.
-- A natural-language `rem_graph_explore` query is seeded by `rem_graph_semantic`'s hybrid search when semantic search is on, and matched on names and indexed code words otherwise. Give it either 2-4 symbol names or one plain sentence: a long bag of names mixed with descriptive words is seeded by meaning and returns unrelated files. A miss proves nothing — rephrase, or name the symbols; an empty result reports word matches and may suggest indexed candidate names to retry with.
-- No live correctness validation — that's still the TypeScript compiler / test suite / linter's job. RemGraph supplements those with structural context they don't have.
+- Trust AST results; do not re-verify with grep or re-read fresh source from `rem_graph_node` / `rem_graph_explore(mode: "full")`.
+- Never emit parallel or looped single `rem_graph_node` calls; batch 2–10 in `symbols: [...]` (`trail: false` on 3+ large bodies).
+- On "⚠️ Some files referenced below were edited…" Read only those pending files (`{status}` also lists pending files); "⚠️ RemGraph auto-sync is RECOVERING" clears after catch-up. Uninitialized → offer `rem-graph init .`.
+- Pass a dir path, 2–4 symbol names, OR one plain sentence to `rem_graph_explore`; never mix identifiers into prose. A miss is not proof of absence.
 "#;
 
 #[cfg(test)]
@@ -260,15 +230,15 @@ mod tests {
     }
 
     #[test]
-    fn instructions_keep_the_upstream_body_and_end_with_one_newline() {
+    fn instructions_keep_the_header_sections_and_end_with_one_newline() {
         let text = render_server_instructions(&all_tools());
         assert!(
             text.starts_with("# RemGraph — code intelligence over an indexed knowledge graph"),
-            "the upstream body must still lead"
+            "the RemGraph header must lead"
         );
         assert!(
             text.contains("## Tool selection by intent"),
-            "the upstream body must be preserved in full"
+            "the tool-selection section must be present"
         );
         assert!(
             text.ends_with('\n') && !text.ends_with("\n\n"),
@@ -302,8 +272,21 @@ mod tests {
     /// definitions: raise this only for a new tool or language.
     #[test]
     fn instructions_stay_within_their_size_budget() {
-        let bytes = render_server_instructions(&all_tools()).len();
-        assert!(bytes <= 10_000, "instructions grew to {bytes} bytes");
+        let text = render_server_instructions(&all_tools());
+        let bytes = text.len();
+        assert!(bytes <= 3_000, "instructions grew to {bytes} bytes");
+        assert!(
+            text.contains("(root-relative path)"),
+            "Markdown instructions must retain root-relative path warning"
+        );
+        assert!(
+            text.contains("Use `rg` for literal text."),
+            "Markdown instructions must retain rg guidance for literal body text"
+        );
+        assert!(
+            text.contains("`query` to filter"),
+            "flow instructions must advertise query filter"
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ import {
 } from "./search-method-guard.mjs";
 
 function toPositiveInt(v) {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined;
+  return typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : undefined;
 }
 
 export function runGuard(guardName, input) {
@@ -29,7 +29,7 @@ export function runGuard(guardName, input) {
       return checkGrepTool(args, cwd, root);
     }
     if (toolName.endsWith("rem_graph_explore")) {
-      return exploreReason(args.query);
+      return exploreReason(args.query, root);
     }
     if (toolName.endsWith("rem_graph_semantic")) {
       return semanticReason(args.maxSnippetLines);
@@ -53,7 +53,7 @@ export function runGuard(guardName, input) {
 export function formatReasonForAgy(reason) {
   return String(reason)
     .replace(
-      /`Read\(\{ file_path: ("[^"]+"), offset: (\d+), limit: (\d+) \}\)`/g,
+      /`Read\(\{ file_path: ("(?:\\.|[^"\\])*"), offset: (\d+), limit: (\d+) \}\)`/g,
       (_, filePath, offset, limit) => {
         const start = Number(offset);
         const end = start + Number(limit) - 1;

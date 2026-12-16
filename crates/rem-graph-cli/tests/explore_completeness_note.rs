@@ -134,7 +134,10 @@ fn project(label: &str, padding: usize) -> (TestDir, PathBuf) {
 #[test]
 fn large_tier_a_windowed_section_is_reported_trimmed_not_complete() {
     let (_dir, root) = project("large-trim", 520);
-    let text = run_in(&root, &["explore", "runPipeline stepNext finalizeStep"]);
+    let text = run_in(
+        &root,
+        &["explore", "--full", "runPipeline stepNext finalizeStep"],
+    );
     // The fixture does what it is for: the function is windowed.
     assert!(text.contains("#### src/pipeline.ts "), "{text}");
     assert!(!text.contains("PIPELINE_TAIL_MARKER"), "{text}");
@@ -153,7 +156,7 @@ fn large_tier_a_windowed_section_is_reported_trimmed_not_complete() {
 #[test]
 fn large_tier_complete_sections_are_still_called_complete_without_a_read_escape() {
     let (_dir, root) = project("large-complete", 520);
-    let text = run_in(&root, &["explore", "formatValue padValue"]);
+    let text = run_in(&root, &["explore", "--full", "formatValue padValue"]);
     assert!(text.contains("#### src/format.ts "), "{text}");
     assert!(text.contains("#### src/pad.ts "), "{text}");
     assert!(
@@ -167,12 +170,15 @@ fn large_tier_complete_sections_are_still_called_complete_without_a_read_escape(
 #[test]
 fn small_tier_the_same_cut_gets_the_trimmed_note_and_a_complete_answer_none() {
     let (_dir, root) = project("small", 0);
-    let trimmed = run_in(&root, &["explore", "runPipeline stepNext finalizeStep"]);
+    let trimmed = run_in(
+        &root,
+        &["explore", "--full", "runPipeline stepNext finalizeStep"],
+    );
     assert!(!trimmed.contains("PIPELINE_TAIL_MARKER"), "{trimmed}");
     assert!(
         trimmed.contains("Some file sections were trimmed for size"),
         "{trimmed}"
     );
-    let complete = run_in(&root, &["explore", "formatValue padValue"]);
+    let complete = run_in(&root, &["explore", "--full", "formatValue padValue"]);
     assert!(!complete.contains("trimmed for size"), "{complete}");
 }

@@ -5,8 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkRead } from "../hooks/read.mjs";
 
 const hook = fileURLToPath(new URL("../hooks/read.mjs", import.meta.url));
+
+function parseSuggestedRead(reason) {
+  const match = /`Read\(\{ file_path: ("[^"]+"), offset: (\d+), limit: (\d+) \}\)`/.exec(reason);
+  assert.ok(match, `expected Read retry suggestion in denial reason:\n${reason}`);
+  return {
+    file_path: JSON.parse(match[1]),
+    offset: Number(match[2]),
+    limit: Number(match[3]),
+  };
+}
 
 test("Read hook enforces bounds only in initialized projects and linked worktrees", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "read-guard-"));
@@ -35,8 +46,20 @@ test("Read hook enforces bounds only in initialized projects and linked worktree
     assert.equal(read("guide.md"), "");
   }
   writeFileSync(join(index, "rem-graph.db"), "");
-  assert.equal(read("guide.md", { offset: 1, limit: 200 }), "");
+  // Large Markdown head probe (offset=1, limit>=80) is denied and suggests limit<=79,
+  // while narrow head slices (<80), mid-file slices, and 200-line code slices stay allowed.
+  const guideHead200 = read("guide.md", { offset: 1, limit: 200 });
+  assert.match(guideHead200, /exploratory browsing; inspect headings first/);
+  assert.doesNotMatch(guideHead200, /> 25000/);
+  assert.equal(checkRead(parseSuggestedRead(guideHead200), cwd, cwd), null);
+  assert.equal(read("guide.md", { offset: 1, limit: 79 }), "");
+  assert.equal(read("guide.md", { offset: 2, limit: 200 }), "");
   assert.equal(read("guide.md", { offset: 250 }), "");
+  writeFileSync(join(cwd, "app.ts"), "export const x = 1;\n".repeat(251));
+  assert.equal(read("app.ts", { offset: 1, limit: 200 }), "");
+  // Fractional bounds in (0, 1) must normalize to null (unbounded/offset 1), never 0 or lines[-1] crash.
+  assert.match(read("guide.md", { offset: 0.5, limit: 100 }), /exploratory browsing/);
+  assert.match(read("guide.md", { offset: 1, limit: 0.5 }), /200/);
   // Direct unbounded Read on in-repo Markdown (<250 lines too) is denied and
   // guides toward `rem-graph node <doc.md> --symbols-only -p .`.
   for (const name of ["SKILL.md", "notes.mdx", "spec.markdown"]) {
@@ -139,5 +162,64 @@ exit 1
     const outlined = read("outlined.md");
     assert.match(outlined, /rem-graph node "outlined\.md" --symbols-only -p \./);
     assert.match(outlined, /Outline:\n\*\*outlined\.md\*\*/);
+
+    // Large Markdown head probe (offset=1, limit>=80) denies with exploratory-browsing cause,
+    // attaches Outline, and caps retry suggestion at <=79 so checkRead(suggested) === null.
+    writeFileSync(join(cwd, "outlined-big.md"), "# Intro\n## Details\n" + "line\n".repeat(260));
+    writeFileSync(
+      stub,
+      `#!/bin/sh
+case "$2" in
+  headingless-*.md)
+    printf '_No headings in this file._\\n'
+    exit 0
+    ;;
+  refused-*.md)
+    printf 'Markdown file refused. Use \`Read\` for this file.\\n' >&2
+    exit 1
+    ;;
+  outlined*.md)
+    printf '**%s** — Markdown, 262 lines, 2 headings (read from disk; not indexed)\\n# Intro\\n## Details\\n' "$2"
+    exit 0
+    ;;
+esac
+exit 1
+`,
+    );
+    chmodSync(stub, 0o755);
+
+    const probe120 = read("outlined-big.md", { offset: 1, limit: 120 });
+    assert.match(probe120, /exploratory browsing; inspect headings first/);
+    assert.match(probe120, /Outline:\n\*\*outlined-big\.md\*\*/);
+    assert.doesNotMatch(probe120, /> 25000/);
+    const retry120 = parseSuggestedRead(probe120);
+    assert.ok(retry120.limit <= 79, `expected limit <= 79, got ${retry120.limit}`);
+    assert.equal(checkRead(retry120, cwd, cwd), null);
+
+    // Unbounded read and >200-line read at line 1 also cap suggested retry at <=79.
+    for (const opts of [{}, { offset: 1, limit: 80 }, { offset: 1, limit: 250 }]) {
+      const denied = read("outlined-big.md", opts);
+      assert.ok(denied, `expected denial for ${JSON.stringify(opts)}`);
+      const suggested = parseSuggestedRead(denied);
+      assert.ok(suggested.limit <= 79, `expected limit <= 79 for ${JSON.stringify(opts)}`);
+      assert.equal(checkRead(suggested, cwd, cwd), null);
+    }
+
+    // Narrow head slice (<80) and mid-file slices (offset > 1, limit <= 200) pass without denial.
+    assert.equal(read("outlined-big.md", { offset: 1, limit: 60 }), "");
+    assert.equal(read("outlined-big.md", { offset: 100, limit: 120 }), "");
+
+    // Headingless/refused large Markdown suggested retries also pass (with stubbed rem-graph on PATH).
+    const origPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${origPath ?? ""}`;
+    try {
+      for (const name of ["headingless-big.md", "refused-big.md"]) {
+        const denied = read(name);
+        const suggested = parseSuggestedRead(denied);
+        assert.equal(checkRead(suggested, cwd, cwd), null, `${name} suggested retry must pass`);
+      }
+    } finally {
+      process.env.PATH = origPath;
+    }
   },
 );

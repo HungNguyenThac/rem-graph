@@ -24,7 +24,7 @@
 - **已索引仓库的结构化检索与目录扫描**：拦截针对文件或目录的 `grep` / `egrep` / `fgrep`（仅放行不带文件参数的管道标准输入），并拦截指向已索引代码树的 `rg` / `Grep`，引导改用 `rem_graph_search`、`rem_graph_node`、`rem_graph_callers` 或 `rem_graph_semantic`（`maxSnippetLines: 0`）。针对 `rg` 与 `Grep` 工具，未索引扩展名（`.md`、`.mdx`、`.mdc`、`.markdown`、`.json`、`.jsonc`、`.yaml`、`.toml`）、字面短语（`rg` 传 `-F`）以及单个已定位文件内的搜索可豁免放行。该守卫同时拦截 `find`、`git grep`、全仓库范围的 `git diff` / `git diff -U`（`> 5`），以及已索引目录上的 `ls` / `git ls-files`。
 - **Shell 文件倾倒**：对仓库内源码文件执行 `cat`、`head`、`tail`、`less`、`more`、`nl`、`bat` 及非原地修改的 `sed`/`awk` 时，**无论文件大小一律拦截**（引导改用 `rem_graph_node` 或 `Read`）；对 Markdown 文件（含 `sed -n`）则执行与 `large-read-guard` 一致的大小与 Markdown 大纲约束。
 - **`rem_graph_explore` 守卫**：拦截单词符号查询（引导使用 `rem_graph_node`、`rem_graph_callers` 或 `rem_graph_impact`）以及超过 4 词的非问句符号列表（引导使用支持单次最多 10 个符号的 `rem_graph_node` `symbols: [...]`）。
-- **`rem_graph_semantic` 守卫**：要求传 `maxSnippetLines: 0`（CLI：`--max-snippet-lines 0`），先定位文件位置再按需用 `rem_graph_node` 读取符号源码。
+- **`rem_graph_semantic` 守卫**：将 `maxSnippetLines` 保持为 `0`（已为默认值，省略或显式传 `0` 均放行，非零值会被拦截；CLI：`--max-snippet-lines 0`），先定位文件位置再按需用 `rem_graph_node(symbols: [...])` 读取符号源码。
 
 ### 2. `large-read-guard`
 

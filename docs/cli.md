@@ -32,7 +32,7 @@
 | `index`           | (Re-)index in full                                                                                                                        | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`, `--debug`, `--debug-log <FILE>`                                                                                                            |
 | `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                              | `[path]`, `-q/--quiet`, `--reanchor`, `--wait-timeout <SECS>`, `--debug`, `--debug-log <FILE>`                                                                                                   |
 | `status`          | Compact index health and pending summary (`-v`/`--json` for full stats)                                                                   | `[path]`, `-v/--verbose`, `-j/--json`                                                                                                                                                            |
-| `search`          | FTS5 + multi-signal scored symbol search                                                                                                  | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                                                                             |
+| `search`          | Qualified `Type::method`, `terms.json`, and FTS5 + multi-signal scored symbol search                                                      | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                                                                             |
 | `files`           | List indexed files (tree/flat/grouped)                                                                                                    | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                                                                        |
 | `serve`           | Start the server; `--mcp` enters MCP stdio mode, `--http` serves streamable-HTTP MCP                                                      | `-p`, `--mcp`, `--no-watch`, `--http`, `--http-addr <HTTP_ADDR>` (default `127.0.0.1:8111`), `--detach`                                                                                          |
 | `unlock`          | Clear a stale daemon lock (keeps live pids)                                                                                               | `[path]`                                                                                                                                                                                         |
@@ -42,12 +42,12 @@
 | `affected`        | Given changed files, the affected symbol set                                                                                              | `[files...]`, `-p`, `-d/--depth`, `-f/--filter`                                                                                                                                                  |
 | `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                       | `-p/--path`, `-j/--json`                                                                                                                                                                         |
 | `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                             | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json`                                                       |
-| `flows`           | Declared business flows: list, show, check, draft, import                                                                                 | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`                                                                                                       |
+| `flows`           | Declared business flows: list (with optional `-q/--query`), show, check, draft, import                                                    | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`, `-q/--query` (`list`)                                                                                |
 | `terms`           | Query terms: when and how to add one, and whether every name still exists                                                                 | `<action>` (`guide`, `check`), `check` takes `-p`                                                                                                                                                |
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                    | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                                                                                |
-| `explore`         | Explore an area with the same deterministic engine/output as `rem_graph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `--skeleton`, `--full`, `--max-chars <N>`, `-j/--json`                                                                                                   |
-| `semantic`        | Locate code by meaning with the `rem_graph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                                                                                 |
-| `node`            | Read one or more symbols (up to 10), an exact node ID, or an indexed file slice with the `rem_graph_node` engine                          | `<targets...>`, `-p`, `-f/--file`, `--symbols-only`, `--full-signatures`, `--offset`, `--limit`, `--no-trail`, `-j/--json`, `--strict`                                                           |
+| `explore`         | Explore a directory path (covering-index fast-path) or area with the `rem_graph_explore` engine (`skeleton` default; `--full` for source) | `<query>`, `-p`, `--max-files <1..20>`, `--skeleton`, `--full`, `--max-chars <N>`, `-j/--json`                                                                                                   |
+| `semantic`        | Locate code by meaning with the `rem_graph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and `batchRead` hints)  | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default `0` = locations only, `N` = snippet lines)                                                                                |
+| `node`            | Read one or more symbols (up to 10; supports `file#Symbol` pins, overload cap, 24,000-char streaming batch cap), node ID, or file slice   | `<targets...>`, `-p`, `-f/--file`, `--symbols-only`, `--full-signatures`, `--offset`, `--limit`, `--no-trail`, `-j/--json`, `--strict`                                                           |
 | `http`            | Inspect or stop detached HTTP MCP servers                                                                                                 | `<action>` (`list`, `status`, `stop`)                                                                                                                                                            |
 | `mcp`             | Inspect foreground stdio MCP processes                                                                                                    | `list`, optional `--json`                                                                                                                                                                        |
 | `ui`              | Open the browser viewer over the existing index (preview: refused unless `REM_GRAPH_UI=1`; see [the viewer reference](ui.md))             | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                                                                                  |
@@ -162,12 +162,25 @@ seconds (4 seconds for the prompt hook, which must stay cheap).
 An MCP session of a shared daemon keeps its own `REM_GRAPH_SEMANTIC=0`: it sends
 it with each tool call it hands to the daemon.
 
-`search --json` includes each result's stable internal `node.id`. That ID can be
-passed directly to `node`, avoiding name ambiguity:
+`search` resolves qualified names (`Type::method`, `Class.method`) via index seek
+and expands matching `.rem-graph/terms.json` phrases directly (`> Terms applied:`
+in text mode; `--json` keeps stdout as a pure JSON array and writes stale-term
+warnings to `stderr`). `search --json` includes each result's stable internal
+`node.id`, which can be passed directly to `node`, avoiding name ambiguity:
 
 ```bash
 rem-graph node "function:b8b1c4a981a1841066418516bc8ebf86" -p .
+rem-graph node "src/a.rs#Foo" "src/b.rs#Bar" -p .     # inline file#Symbol pins
 ```
+
+Inline `file#Symbol` pins and Ruby/JSDoc `Class#method` / `Class##priv`
+spellings work for both single and batch `node` targets (and `callers`,
+`callees`, and `impact` accept `Class#method` / `Class##priv` as well). Pinned
+`node` lookups resolve the pinned file(s) first (up to 4 matching files before
+falling back to B-Tree name lookup). Overloaded lookups (>10 definitions for a
+single symbol, >3 per item in a batch) return a compact location list instead of
+dumping files, and batch output streams up to 24,000 characters at target
+boundaries.
 
 File mode accepts `--offset`/`--limit` as well as editor-style line selectors
 for an inclusive read window (files longer than `[node] large_file_lines`,
@@ -268,12 +281,17 @@ block in both `<project>/AGENTS.md` and `<project>/CLAUDE.md`, and installs thre
 project-local hooks by default (pass `--no-hooks` to skip):
 
 1. `search-method-guard` — redirects structural `rg`/`grep`/`find`/`ls`/`git diff`
-   and un-bounded `rem_graph_explore`/`rem_graph_semantic` calls to RemGraph.
+   and noisy `rem_graph_explore`/`rem_graph_semantic` calls (allowing default
+   locations-only `semantic` and `--max-chars` on `explore`) to RemGraph.
 2. `large-read-guard` — blocks direct unbounded reads on in-repo Markdown files
-   (`.md`/`.mdx`/`.markdown`, redirecting to `rem-graph node <doc.md> --symbols-only -p .`
-   and heading reads; bounded line ranges stay allowed right before edits and for
-   `.prisma`/`.sql`), bounds oversized code reads (>250/200 lines or >25,000 chars),
-   and attaches markdown outlines.
+   (`.md`/`.mdx`/`.markdown`) and exploratory head probes (`offset: 1, limit >= 80`
+   on Markdown > 250 lines), redirecting to `rem-graph node` (direct section
+   lookup or `--symbols-only -p .`; bounded slices `< 80` lines at line 1 or
+   mid-file slices stay allowed right before edits, as do `.prisma`/`.sql`),
+   bounds oversized code reads (>250/200 lines or >25,000 chars), and attaches
+   markdown outlines. During `rem-graph install`, the installer also warns
+   (without mutating user entries) if legacy parallel `large-read-guard` or
+   `search-method-guard` hooks exist outside RemGraph's hook namespace.
 3. `ponytail` — self-contained lazy-senior-dev discipline hook (`lite`/`full`/`ultra`/`off`),
    with automatic global-install deduplication so it never double-injects.
 
@@ -661,22 +679,25 @@ markers.
 ## `rem-graph explore` — skeleton and output cap
 
 ```bash
-rem-graph explore "node lookup flow" -p . --skeleton --max-chars 4000
+rem-graph explore "node lookup flow" -p . --max-chars 4000
+rem-graph explore "node lookup flow" -p . --full
 ```
 
-`--skeleton` and `--max-chars` are the `mode: "skeleton"` and `maxChars` inputs of
-`rem_graph_explore`; [the MCP reference](mcp.md#tool-usage-notes) defines what a
-skeleton holds and how the cap is clamped. `--max-chars 0` is an error.
+`--skeleton`, `--full`, and `--max-chars` are the `mode` and `maxChars` inputs
+of `rem_graph_explore`; [the MCP reference](mcp.md#tool-usage-notes) defines
+what a skeleton holds and how the cap is clamped. `--max-chars 0` is an error,
+and `--full` does not combine with `--skeleton`.
 
-Without `--skeleton` the project's `[explore] default_mode` applies:
+When neither `--skeleton` nor `--full` is passed, `REM_GRAPH_EXPLORE_MODE`
+(`skeleton` or `full`, forwarded per call so shared daemons stay isolated)
+overrides the project's `[explore]` config, which itself defaults to
+`"skeleton"`:
 
 ```toml
 [explore]
-default_mode = "skeleton"  # "full" when absent or unreadable
+default_mode = "skeleton"  # default when absent or unreadable; set "full" for verbatim source
+max_chars = 6000           # optional default cap for skeleton mode only (never shrinks --full)
 ```
-
-`--full` asks for source in a project that defaults to a skeleton (`mode: "full"`
-over MCP). It does not combine with `--skeleton`.
 
 ---
 
@@ -974,7 +995,9 @@ whose role is `test`. A step is:
 - `ambiguous`: more than one definition fits;
 - `missing`: none does.
 
-`flows list` prints each flow with the state of its steps, `flows show <id>`
+`flows list` prints each flow with the state of its steps (accepts `-q/--query <text>`
+to filter by `id`, `title`, `phrases`, and `description`, honoring `[terms] ignore_diacritics`,
+and distinguishes zero declared flows from zero query matches), `flows show <id>`
 the skeleton (role, place, signature, `via`, `note`). `flows show <id> --outline`
 prints the flow's shape without notes, signatures or declared-source lines (it
 keeps `via` and the observed calls) and does not combine with `--json`.
@@ -1797,7 +1820,8 @@ Three escape hatches:
 | `REM_GRAPH_FORCE_WATCH`                 | —                                                                      | —                             | Override WSL2 `/mnt/` auto-disable; does not override `NO_WATCH`                                                                                                                                                                                                                                  |
 | `REM_GRAPH_NO_WAL_DEFER`                | —                                                                      | `1` enables opt-out           | Keep SQLite's default WAL autocheckpoint interval during bulk indexing                                                                                                                                                                                                                            |
 | `REM_GRAPH_WAL_VALVE_MB`                | `256`                                                                  | >0; invalid→default           | Shared MB threshold for the active WAL valve, resetting `journal_size_limit`, and `status` WAL warning                                                                                                                                                                                            |
-| `REM_GRAPH_MCP_TOOLS`                   | `explore,node,search,callers,semantic,flow`                            | —                             | Comma-separated allowlist of MCP tool names (short or `rem_graph_*`) surfaced by `tools/list`; all 12 tools remain callable via `tools/call`                                                                                                                                                      |
+| `REM_GRAPH_MCP_TOOLS`                   | `explore,node,search,callers,semantic` (+ `flow` when declared)        | —                             | Comma-separated allowlist of MCP tool names (short or `rem_graph_*`) surfaced by `tools/list` (overrides conditional `flow` visibility); all 12 tools remain callable via `tools/call`                                                                                                            |
+| `REM_GRAPH_EXPLORE_MODE`                | `skeleton` (via `[explore] default_mode`)                              | `skeleton` / `full`           | Override `[explore] default_mode` when a caller omits `mode`/`--skeleton`/`--full`; resolved client-side before sending to a shared daemon so sibling sessions stay isolated                                                                                                                      |
 | `REM_GRAPH_MCP_TOOL_TIMEOUT_SECS`       | `60`                                                                   | ≥0; `0` disables              | How long an MCP client waits for one tool call, in seconds; past it the call returns an `isError` result while its work finishes in the background. Empty or malformed values use the default                                                                                                     |
 | `REM_GRAPH_MCP_REGISTRY_DIR`            | —                                                                      | —                             | Override the stdio MCP registry directory read by `mcp list`                                                                                                                                                                                                                                      |
 | `REM_GRAPH_HTTP_ALLOWED_HOSTS`          | — (open / allow all)                                                   | —                             | Comma-separated `Host` allowlist for `serve --http` DNS-rebinding protection (always includes loopback defaults and the bind authority); unset, blank, or `*` allows all hosts                                                                                                                    |
@@ -1967,7 +1991,7 @@ boundary, slow-file watchdog behavior, and the files to attach to a report.
 `rem-graph prompt-hook` is a hidden subcommand (not shown in `--help`). It accepts
 a query as an argument or reads one from stdin, runs `rem_graph_explore` against
 the nearest index (through the shared daemon, as `rem-graph explore` does), and
-prints structured context, in the project's `[explore] default_mode`. HIGH-tier
+prints structured context using `REM_GRAPH_EXPLORE_MODE` → `[explore] default_mode` → `skeleton`. HIGH-tier
 Explore text is
 capped at 9,000 UTF-8 bytes so the complete wrapper stays below Claude Code's
 10,000-byte inline hook-output limit; truncation never splits a multi-byte

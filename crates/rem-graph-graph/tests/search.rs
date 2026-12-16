@@ -289,6 +289,7 @@ fn options_from_golden(opts: &GoldenOptions) -> SearchOptions {
         offset: None,
         seed_names: Vec::new(),
         deprioritize: None,
+        skip_slow_fallbacks: false,
     }
 }
 
@@ -763,4 +764,249 @@ fn search_accepts_variable_and_constant_seed_names() {
             .any(|result| result.node.id == "constant:pin"),
         "multi-hump constant must be a seed candidate"
     );
+}
+
+#[test]
+fn search_qualified_btree_seek_returns_all_definitions_ahead_of_partial_matches() {
+    let mut store = Store::open(&temp_db_path("qualified-btree")).expect("open temp store");
+    let mut rows = Vec::new();
+    for i in 0..6 {
+        let mut n = node(
+            &format!("method:sender-send-{i}"),
+            NodeKind::Method,
+            "send",
+            "Sender::send",
+            &format!("src/sync/ch_{i}.rs"),
+            Language::Rust,
+            10 + i,
+            20 + i,
+            None,
+            None,
+            true,
+        );
+        n.signature = Some("pub async fn send(&self)".to_string());
+        rows.push(n);
+    }
+    // Distractors that match FTS tokens `Sender` + `send` and would crowd LIMIT 10.
+    for i in 0..12 {
+        rows.push(node(
+            &format!("function:sender-distractor-{i}"),
+            NodeKind::Function,
+            &format!("sender_send_helper_{i}"),
+            &format!("sender_send_helper_{i}"),
+            &format!("src/util/d_{i}.rs"),
+            Language::Rust,
+            1,
+            2,
+            None,
+            None,
+            true,
+        ));
+    }
+    // Deeper module-qualified `mpsc::Sender::send` must ALSO be returned alongside
+    // top-level `Sender::send` (not masked by `nodes_by_qualified_name` returning rows).
+    rows.push(node(
+        "method:mpsc-sender-send",
+        NodeKind::Method,
+        "send",
+        "mpsc::Sender::send",
+        "src/sync/mpsc_mod.rs",
+        Language::Rust,
+        42,
+        50,
+        None,
+        None,
+        true,
+    ));
+    // UnboundedSender::send must NOT be treated as an exact Sender::send match.
+    rows.push(node(
+        "method:unbounded-send",
+        NodeKind::Method,
+        "send",
+        "UnboundedSender::send",
+        "src/sync/unbounded.rs",
+        Language::Rust,
+        5,
+        10,
+        None,
+        None,
+        true,
+    ));
+    store.upsert_nodes(&rows).expect("insert qualified corpus");
+
+    let opts = SearchOptions {
+        limit: Some(10),
+        ..SearchOptions::default()
+    };
+    let results = search_nodes(&store, "Sender::send", &opts, &HashSet::new()).unwrap();
+    let top_seven: Vec<&str> = results
+        .iter()
+        .take(7)
+        .map(|r| r.node.qualified_name.as_str())
+        .collect();
+    assert_eq!(
+        top_seven.iter().filter(|&&q| q == "Sender::send").count(),
+        6
+    );
+    assert!(
+        top_seven.contains(&"mpsc::Sender::send"),
+        "deeper qualified mpsc::Sender::send must not be masked, got {top_seven:?}"
+    );
+    assert!(
+        results
+            .iter()
+            .take(7)
+            .all(|r| r.node.id != "method:unbounded-send"),
+        "UnboundedSender::send must not match Sender::send"
+    );
+
+    // Dot-separated alias `Sender.send` falls back to `nodes_by_name("send")` + reverse-segment suffix.
+    let dot_results = search_nodes(&store, "Sender.send", &opts, &HashSet::new()).unwrap();
+    let dot_top_seven: Vec<&str> = dot_results
+        .iter()
+        .take(7)
+        .map(|r| r.node.qualified_name.as_str())
+        .collect();
+    assert_eq!(
+        dot_top_seven
+            .iter()
+            .filter(|&&q| q == "Sender::send")
+            .count(),
+        6
+    );
+    assert!(dot_top_seven.contains(&"mpsc::Sender::send"));
+    assert!(
+        dot_results
+            .iter()
+            .take(7)
+            .all(|r| r.node.id != "method:unbounded-send"),
+        "UnboundedSender::send must not match Sender.send"
+    );
+}
+
+#[test]
+fn search_skip_slow_fallbacks_disables_like_and_fuzzy() {
+    let mut store = Store::open(&temp_db_path("skip-slow-fallbacks")).expect("open temp store");
+    store
+        .upsert_nodes(&[node(
+            "function:target",
+            NodeKind::Function,
+            "handleSearch",
+            "handleSearch",
+            "src/search.rs",
+            Language::Rust,
+            1,
+            5,
+            None,
+            None,
+            true,
+        )])
+        .unwrap();
+
+    // Typo query triggers fuzzy fallback by default...
+    let fuzzy = search_nodes(
+        &store,
+        "handleSerch",
+        &SearchOptions::default(),
+        &HashSet::new(),
+    )
+    .unwrap();
+    assert_eq!(fuzzy.len(), 1);
+    assert_eq!(fuzzy[0].node.id, "function:target");
+
+    // ...and returns empty when skip_slow_fallbacks is set.
+    let fast_only = search_nodes(
+        &store,
+        "handleSerch",
+        &SearchOptions {
+            skip_slow_fallbacks: true,
+            ..SearchOptions::default()
+        },
+        &HashSet::new(),
+    )
+    .unwrap();
+    assert!(fast_only.is_empty());
+}
+
+#[test]
+fn search_fuzzy_3_bucket_and_unicode_ordering_is_deterministic() {
+    let mut store = Store::open(&temp_db_path("fuzzy-3-bucket")).expect("open temp store");
+    store
+        .upsert_nodes(&[
+            node(
+                "function:d2-z",
+                NodeKind::Function,
+                "zandle_srch",
+                "zandle_srch",
+                "src/a.rs",
+                Language::Rust,
+                1,
+                2,
+                None,
+                None,
+                true,
+            ),
+            node(
+                "function:d1-b",
+                NodeKind::Function,
+                "handle_srch",
+                "handle_srch",
+                "src/b.rs",
+                Language::Rust,
+                1,
+                2,
+                None,
+                None,
+                true,
+            ),
+            node(
+                "function:d1-a",
+                NodeKind::Function,
+                "aandle_srch",
+                "aandle_srch",
+                "src/c.rs",
+                Language::Rust,
+                1,
+                2,
+                None,
+                None,
+                true,
+            ),
+            node(
+                "function:uni",
+                NodeKind::Function,
+                "café_node",
+                "café_node",
+                "src/u.rs",
+                Language::Rust,
+                1,
+                2,
+                None,
+                None,
+                true,
+            ),
+        ])
+        .unwrap();
+
+    // Query `handle_serch`: `handle_srch` is dist 1, `aandle_srch` and `zandle_srch` are dist 2.
+    let res = search_nodes(
+        &store,
+        "handle_serch",
+        &SearchOptions::default(),
+        &HashSet::new(),
+    )
+    .unwrap();
+    assert_eq!(res[0].node.name, "handle_srch");
+    assert_eq!(res.len(), 3);
+
+    // Unicode fuzzy match
+    let uni = search_nodes(
+        &store,
+        "cafe_node",
+        &SearchOptions::default(),
+        &HashSet::new(),
+    )
+    .unwrap();
+    assert_eq!(uni.len(), 1);
+    assert_eq!(uni[0].node.name, "café_node");
 }

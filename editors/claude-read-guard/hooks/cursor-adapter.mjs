@@ -11,7 +11,7 @@ import {
 } from "./search-method-guard.mjs";
 
 function toPositiveInt(v) {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined;
+  return typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : undefined;
 }
 
 export function runCursorGuard(guardName, input) {
@@ -47,7 +47,7 @@ export function runCursorGuard(guardName, input) {
       return checkGrepTool(toolInput, cwd, root);
     }
     if (toolName.endsWith("rem_graph_explore")) {
-      return exploreReason(toolInput.query);
+      return exploreReason(toolInput.query, root);
     }
     if (toolName.endsWith("rem_graph_semantic")) {
       return semanticReason(toolInput.maxSnippetLines);

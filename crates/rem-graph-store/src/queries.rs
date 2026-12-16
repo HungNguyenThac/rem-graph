@@ -12,6 +12,38 @@ use crate::lens::counted;
 
 pub(crate) const SQLITE_PARAM_CHUNK_SIZE: usize = 500;
 
+/// Lightweight `(kind, qualified_name, file_path)` projection returned by
+/// [`Store::node_places_by_names`] for callers that only need definition
+/// placement and kind without full [`Node`] hydration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodePlace {
+    pub kind: NodeKind,
+    pub qualified_name: String,
+    pub file_path: String,
+}
+
+/// Result of [`Store::file_paths_matching_hint_bounded`]: either the complete,
+/// deterministically sorted set of matching paths (`<= cap`), or `Overflow`
+/// when more than `cap` indexed files match (discarding arbitrary partial rows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilePinMatches {
+    Bounded(Vec<String>),
+    Overflow,
+}
+
+/// Lightweight node projection returned by [`Store::fuzzy_candidates_in_file_paths`]
+/// for in-memory scoped fuzzy matching without hydrating docstrings, signatures,
+/// or JSON arrays (`decorators`, `type_parameters`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FuzzyNodeCandidate {
+    pub id: String,
+    pub name: String,
+    pub kind: NodeKind,
+    pub file_path: String,
+    pub start_line: i64,
+    pub end_line: i64,
+}
+
 /// Env var name (#1231): set to `1` to opt out of bulk-index WAL-checkpoint
 /// deferral and keep SQLite's default `wal_autocheckpoint` interval.
 pub const REM_GRAPH_NO_WAL_DEFER: &str = "REM_GRAPH_NO_WAL_DEFER";
@@ -30,6 +62,18 @@ const FILE_PATH_EXACT_SQL: &str = "SELECT path FROM files WHERE path = ?1";
 /// `?1` starts with `/`; compared literally, so `%`, `_` and `*` mean themselves.
 const FILE_PATH_SUFFIX_SQL: &str =
     "SELECT path FROM files WHERE substr(path, -length(?1)) = ?1 ORDER BY path";
+/// Bounded suffix probe without SQL `ORDER BY` so SQLite short-circuits after
+/// `?2` rows without building a temp B-tree; callers sort in Rust when under cap.
+const FILE_PATH_SUFFIX_BOUNDED_SQL: &str =
+    "SELECT path FROM files WHERE substr(path, -length(?1)) = ?1 LIMIT ?2";
+/// Prefix-only path range over `idx_l_files_path` (covering index: 0 table
+/// lookups, 0 temp B-tree sort, 0 `file_stats` subqueries). Under BINARY
+/// collation `X'FF'` sorts after every valid UTF-8 suffix; glob chars are literal.
+const FILE_PATHS_WITH_PREFIX_SQL: &str =
+    "SELECT path FROM files WHERE path >= ?1 AND path < (?1 || X'FF') ORDER BY path";
+/// Prefix-scoped `generated = 1` paths served by partial index `idx_files_generated`.
+const GENERATED_FILE_PATHS_WITH_PREFIX_SQL: &str =
+    "SELECT path FROM files WHERE generated = 1 AND path >= ?1 AND path < (?1 || X'FF')";
 const NODE_WITH_SIGNATURE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM nodes \
      WHERE language = ?1 AND +kind = ?2 AND signature = ?3)";
 
@@ -328,6 +372,46 @@ impl Store {
             let params = chunk.iter().map(|n| n as &dyn ToSql).collect::<Vec<_>>();
             for node in query_nodes(&self.conn, &sql, params.as_slice())? {
                 out.entry(node.name.clone()).or_default().push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lightweight 4-column projection of [`Self::nodes_by_names`] for callers
+    /// that only need `(kind, qualified_name, file_path)` (e.g., flow step
+    /// status checks). Avoids reading `signature`/`docstring`, parsing JSON
+    /// arrays (`decorators`/`type_parameters`), or allocating `name` per row.
+    pub fn node_places_by_names<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> rusqlite::Result<HashMap<String, Vec<NodePlace>>> {
+        let mut unique: Vec<&str> = names.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, Vec<NodePlace>> = HashMap::new();
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT name, kind, qualified_name, file_path FROM nodes WHERE name IN ({placeholders})"
+            );
+            let params = chunk.iter().map(|n| n as &dyn ToSql).collect::<Vec<_>>();
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let mut rows = stmt.query(params.as_slice())?;
+            while let Some(row) = rows.next()? {
+                let name = row.get_ref(0)?.as_str()?;
+                let kind = parse_node_kind_str(row.get_ref(1)?.as_str()?)?;
+                let place = NodePlace {
+                    kind,
+                    qualified_name: row.get(2)?,
+                    file_path: row.get(3)?,
+                };
+                if let Some(bucket) = out.get_mut(name) {
+                    bucket.push(place);
+                } else {
+                    out.insert(name.to_owned(), vec![place]);
+                }
             }
         }
         Ok(out)
@@ -651,6 +735,146 @@ impl Store {
         rows.collect()
     }
 
+    /// Batched variant of [`Store::nodes_by_exact_name_filtered`]: fetches all
+    /// matching nodes for a set of exact names in chunked SQL queries using
+    /// `idx_nodes_name`. Callers apply per-name caps in memory.
+    pub fn nodes_by_names_filtered<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+        kinds: &[NodeKind],
+        languages: &[Language],
+    ) -> rusqlite::Result<HashMap<String, Vec<Node>>> {
+        let mut unique: Vec<&str> = names.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, Vec<Node>> = HashMap::new();
+        if unique.is_empty() {
+            return Ok(out);
+        }
+        let filter_params = kinds.len() + languages.len();
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE.saturating_sub(filter_params).max(1);
+        for chunk in unique.chunks(chunk_size) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut sql = format!("SELECT * FROM nodes WHERE name IN ({placeholders})");
+            let mut params: Vec<Box<dyn ToSql>> = chunk
+                .iter()
+                .map(|n| Box::new((*n).to_string()) as Box<dyn ToSql>)
+                .collect();
+            append_kind_language_filters(
+                &mut sql,
+                &mut params,
+                "kind",
+                "language",
+                kinds,
+                languages,
+            );
+            sql.push_str(" ORDER BY file_path, start_line, id");
+            let mut stmt = self.conn.prepare(&sql)?;
+            let param_refs: Vec<&dyn ToSql> = params.iter().map(AsRef::as_ref).collect();
+            let rows = stmt.query_map(param_refs.as_slice(), row_to_node)?;
+            for row in rows {
+                let node = row?;
+                out.entry(node.name.clone()).or_default().push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lightweight per-name overload statistics: returns `(total_count, spans_multiple_files)`
+    /// for each present name via `GROUP BY name` over `idx_nodes_name`, avoiding
+    /// deserializing full `Node` rows or building a temp B-tree (`MIN(file_path) != MAX(file_path)`
+    /// is equivalent to `COUNT(DISTINCT file_path) > 1` in `O(1)` space).
+    pub fn name_overload_stats<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> rusqlite::Result<HashMap<String, (usize, bool)>> {
+        let mut unique: Vec<&str> = names.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, (usize, bool)> = HashMap::with_capacity(unique.len());
+        if unique.is_empty() {
+            return Ok(out);
+        }
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT name, COUNT(*), MIN(file_path) != MAX(file_path) \
+                 FROM nodes WHERE name IN ({placeholders}) GROUP BY name"
+            );
+            let params: Vec<&dyn ToSql> = chunk.iter().map(|n| n as &dyn ToSql).collect();
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params.as_slice(), |row| {
+                let name: String = row.get(0)?;
+                let count: i64 = row.get(1)?;
+                let multi_file: bool = row.get(2)?;
+                Ok((name, (count.max(0) as usize, multi_file)))
+            })?;
+            for row in rows {
+                let (name, stats) = row?;
+                out.insert(name, stats);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Count definitions with `name` inside `file_path`, and how many of them
+    /// share `qualified_name`. Used only for overloaded Turn-2 hints (`count >
+    /// BATCH_OVERLOAD_CAP`) so `disambiguate_batch_hints` never emits a
+    /// `file#Symbol` pin that still exceeds the batch overload cap inside one
+    /// file. Uses `idx_nodes_file_path` / `idx_nodes_name` with zero row
+    /// deserialization or temp B-tree.
+    pub fn same_file_name_overload(
+        &self,
+        file_path: &str,
+        name: &str,
+        qualified_name: &str,
+    ) -> rusqlite::Result<(usize, usize)> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN qualified_name = ?3 THEN 1 ELSE 0 END), 0) \
+             FROM nodes WHERE file_path = ?1 AND name = ?2",
+        )?;
+        stmt.query_row(params![file_path, name, qualified_name], |row| {
+            let same_file: i64 = row.get(0)?;
+            let same_qname: i64 = row.get(1)?;
+            Ok((same_file.max(0) as usize, same_qname.max(0) as usize))
+        })
+    }
+
+    /// Qualified-lookup B-Tree seek on `idx_nodes_name` (`name = ?1`) with
+    /// SQLite-side `instr` pre-filtering on `qualified_name` (and optionally
+    /// `file_path`) plus kind/language filters, avoiding deserializing
+    /// thousands of unrelated `Node` rows on hot trailing names like `new`.
+    pub fn nodes_by_name_with_context(
+        &self,
+        name: &str,
+        context_segment: &str,
+        include_file_path: bool,
+        kinds: &[NodeKind],
+        languages: &[Language],
+    ) -> rusqlite::Result<Vec<Node>> {
+        let mut sql = if include_file_path {
+            "SELECT * FROM nodes WHERE name = ? AND (instr(qualified_name, ?) > 0 OR instr(file_path, ?) > 0)"
+                .to_string()
+        } else {
+            "SELECT * FROM nodes WHERE name = ? AND instr(qualified_name, ?) > 0".to_string()
+        };
+        let mut params: Vec<Box<dyn ToSql>> = Vec::with_capacity(3 + kinds.len() + languages.len());
+        params.push(Box::new(name.to_string()));
+        params.push(Box::new(context_segment.to_string()));
+        if include_file_path {
+            params.push(Box::new(context_segment.to_string()));
+        }
+        append_kind_language_filters(&mut sql, &mut params, "kind", "language", kinds, languages);
+        let mut stmt = self.conn.prepare(&sql)?;
+        let param_refs: Vec<&dyn ToSql> = params.iter().map(AsRef::as_ref).collect();
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_node)?;
+        rows.collect()
+    }
+
     /// Callable/variable/constant definitions whose name CONTAINS `needle` as a
     /// substring, fetched as a SEPARATE batch from the FTS/LIKE ladder
     /// (upstream `1de7e8f` #1319 plus v1.6.0 variable seeding).
@@ -743,6 +967,26 @@ impl Store {
     pub fn all_node_names(&self) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self.conn.prepare("SELECT DISTINCT name FROM nodes")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>("name"))?;
+        rows.collect()
+    }
+
+    /// Distinct node names whose Unicode character length is within
+    /// `[min_len, max_len]`, returned in deterministic `ORDER BY name` order
+    /// via covering index `idx_nodes_name`.
+    pub fn node_names_by_len_range(
+        &self,
+        min_len: usize,
+        max_len: usize,
+    ) -> rusqlite::Result<Vec<String>> {
+        if min_len > max_len {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT name FROM nodes WHERE length(name) BETWEEN ?1 AND ?2 ORDER BY name",
+        )?;
+        let rows = stmt.query_map(params![min_len as i64, max_len as i64], |row| {
+            row.get::<_, String>(0)
+        })?;
         rows.collect()
     }
 
@@ -976,6 +1220,94 @@ impl Store {
         }
     }
 
+    /// Batched outgoing edges for `source_ids` filtered by `kinds`, chunked to
+    /// stay within [`SQLITE_PARAM_CHUNK_SIZE`] and backed by
+    /// `idx_edges_source_kind_target`.
+    ///
+    /// Return order is unspecified; callers that emit or truncate results MUST
+    /// apply deterministic ordering before presenting output.
+    pub fn edges_by_sources_kinds(
+        &self,
+        source_ids: &[&str],
+        kinds: &[EdgeKind],
+    ) -> rusqlite::Result<Vec<Edge>> {
+        if source_ids.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique: Vec<&str> = source_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let kind_strs: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+        let kind_placeholders = std::iter::repeat_n("?", kind_strs.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE
+            .saturating_sub(kind_strs.len())
+            .max(1);
+        let mut out = Vec::new();
+        for chunk in unique.chunks(chunk_size) {
+            let source_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT * FROM edges WHERE source IN ({source_placeholders}) AND kind IN ({kind_placeholders})"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + kind_strs.len());
+            for id in chunk {
+                params.push(id);
+            }
+            for k in &kind_strs {
+                params.push(k);
+            }
+            out.extend(query_edges(&self.conn, &sql, params.as_slice())?);
+        }
+        Ok(out)
+    }
+
+    /// Batched incoming edges for `target_ids` filtered by `kinds`, chunked to
+    /// stay within [`SQLITE_PARAM_CHUNK_SIZE`] and backed by
+    /// `idx_edges_target_kind`.
+    ///
+    /// Return order is unspecified; callers that emit or truncate results MUST
+    /// apply deterministic ordering before presenting output.
+    pub fn edges_by_targets_kinds(
+        &self,
+        target_ids: &[&str],
+        kinds: &[EdgeKind],
+    ) -> rusqlite::Result<Vec<Edge>> {
+        if target_ids.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique: Vec<&str> = target_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let kind_strs: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+        let kind_placeholders = std::iter::repeat_n("?", kind_strs.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE
+            .saturating_sub(kind_strs.len())
+            .max(1);
+        let mut out = Vec::new();
+        for chunk in unique.chunks(chunk_size) {
+            let target_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT * FROM edges WHERE target IN ({target_placeholders}) AND kind IN ({kind_placeholders})"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + kind_strs.len());
+            for id in chunk {
+                params.push(id);
+            }
+            for k in &kind_strs {
+                params.push(k);
+            }
+            out.extend(query_edges(&self.conn, &sql, params.as_slice())?);
+        }
+        Ok(out)
+    }
+
     /// Remember that this layer's working tree has `path` at `size` and
     /// `modified_at`, for a file whose content the sync found unchanged.
     /// Stats are a fact about a checkout (`file_stats`), not about content: a
@@ -1062,11 +1394,380 @@ impl Store {
             .collect()
     }
 
+    /// Bounded pin-first file lookup for `rem_graph_node` (`cap = PIN_FIRST_FILE_CAP`):
+    ///
+    /// - For path-containing hints (`hint.contains('/')`), an exact `idx_l_files_path`
+    ///   seek is authoritative and returns immediately (`O(log |F|)`, ~0.004 ms, matching
+    ///   [`Self::file_paths_matching`] in file-view mode so exact repo-relative pins do
+    ///   not scan every indexed path for nested suffix collisions).
+    /// - For bare basenames (`!hint.contains('/')`, e.g. `foo.ts` / `index.ts`) or when
+    ///   exact seek misses, runs a bounded `LIMIT (cap + 1)` suffix probe without SQL
+    ///   `ORDER BY` so high-fanout names like `index.ts` short-circuit immediately without
+    ///   exact-path shadowing a root `index.ts` over nested `*/index.ts`.
+    /// - Returns [`FilePinMatches::Bounded`] (sorted deterministically in Rust) iff
+    ///   total matches `<= cap`, or [`FilePinMatches::Overflow`] otherwise.
+    pub fn file_paths_matching_hint_bounded(
+        &self,
+        hint: &str,
+        cap: usize,
+    ) -> rusqlite::Result<FilePinMatches> {
+        if hint.is_empty() || cap == 0 {
+            return Ok(FilePinMatches::Bounded(Vec::new()));
+        }
+        let limit = cap.saturating_add(1);
+        let mut out: Vec<String> = Vec::with_capacity(limit);
+        let exact: Option<String> = self
+            .conn
+            .prepare_cached(FILE_PATH_EXACT_SQL)?
+            .query_row([hint], |row| row.get(0))
+            .optional()?;
+        if let Some(exact) = exact {
+            if hint.contains('/') {
+                return Ok(FilePinMatches::Bounded(vec![exact]));
+            }
+            out.push(exact);
+        }
+        let remaining = limit - out.len();
+        if remaining > 0 {
+            let suffix = format!("/{hint}");
+            let mut stmt = self.conn.prepare_cached(FILE_PATH_SUFFIX_BOUNDED_SQL)?;
+            let rows = stmt.query_map(params![suffix, remaining as i64], |row| {
+                row.get::<_, String>(0)
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        if out.len() > cap {
+            return Ok(FilePinMatches::Overflow);
+        }
+        out.sort_unstable();
+        Ok(FilePinMatches::Bounded(out))
+    }
+
+    /// Pin-first node fetch constrained to `file_paths` AND matching at least one
+    /// exact `id` or `name`. Uses unary `+id` / `+name` so SQLite stays on
+    /// `idx_nodes_file_line (file_path=?)` and never hydrates unrelated nodes in
+    /// large/minified files. Deduplicates by `node.id` across chunks and returns
+    /// nodes in deterministic `(start_line, id)` order per file.
+    pub fn nodes_by_file_paths_and_keys(
+        &self,
+        file_paths: &[&str],
+        ids: &[&str],
+        names: &[&str],
+    ) -> rusqlite::Result<HashMap<String, Vec<Node>>> {
+        if file_paths.is_empty() || (ids.is_empty() && names.is_empty()) {
+            return Ok(HashMap::new());
+        }
+        let mut unique_files: Vec<&str> = file_paths.to_vec();
+        unique_files.sort_unstable();
+        unique_files.dedup();
+        let mut unique_ids: Vec<&str> = ids.to_vec();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+        let mut unique_names: Vec<&str> = names.to_vec();
+        unique_names.sort_unstable();
+        unique_names.dedup();
+
+        let mut out: HashMap<String, Vec<Node>> = HashMap::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+
+        // Fast single-query path when all bind parameters fit within one SQLite chunk.
+        if unique_files.len() + unique_ids.len() + unique_names.len() <= SQLITE_PARAM_CHUNK_SIZE {
+            self.query_nodes_by_file_paths_and_keys_chunk(
+                &unique_files,
+                &unique_ids,
+                &unique_names,
+                &mut out,
+                &mut seen_ids,
+            )?;
+        } else {
+            // Chunk file_paths and key slices separately so bind count stays <= SQLITE_PARAM_CHUNK_SIZE.
+            let file_chunk_size = (SQLITE_PARAM_CHUNK_SIZE / 4).max(1);
+            let key_chunk_size = SQLITE_PARAM_CHUNK_SIZE
+                .saturating_sub(file_chunk_size)
+                .max(1);
+            for f_chunk in unique_files.chunks(file_chunk_size) {
+                for id_chunk in unique_ids.chunks(key_chunk_size) {
+                    self.query_nodes_by_file_paths_and_keys_chunk(
+                        f_chunk,
+                        id_chunk,
+                        &[],
+                        &mut out,
+                        &mut seen_ids,
+                    )?;
+                }
+                for name_chunk in unique_names.chunks(key_chunk_size) {
+                    self.query_nodes_by_file_paths_and_keys_chunk(
+                        f_chunk,
+                        &[],
+                        name_chunk,
+                        &mut out,
+                        &mut seen_ids,
+                    )?;
+                }
+            }
+            for nodes in out.values_mut() {
+                nodes.sort_by(|a, b| (a.start_line, &a.id).cmp(&(b.start_line, &b.id)));
+            }
+        }
+        Ok(out)
+    }
+
+    fn query_nodes_by_file_paths_and_keys_chunk(
+        &self,
+        file_paths: &[&str],
+        ids: &[&str],
+        names: &[&str],
+        out: &mut HashMap<String, Vec<Node>>,
+        seen_ids: &mut HashSet<String>,
+    ) -> rusqlite::Result<()> {
+        if file_paths.is_empty() || (ids.is_empty() && names.is_empty()) {
+            return Ok(());
+        }
+        let file_ph = std::iter::repeat_n("?", file_paths.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let key_pred = match (ids.is_empty(), names.is_empty()) {
+            (false, false) => {
+                let id_ph = std::iter::repeat_n("?", ids.len())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let name_ph = std::iter::repeat_n("?", names.len())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("(+id IN ({id_ph}) OR +name IN ({name_ph}))")
+            }
+            (false, true) => {
+                let id_ph = std::iter::repeat_n("?", ids.len())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("+id IN ({id_ph})")
+            }
+            (true, false) => {
+                let name_ph = std::iter::repeat_n("?", names.len())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("+name IN ({name_ph})")
+            }
+            (true, true) => return Ok(()),
+        };
+        let sql = format!(
+            "SELECT * FROM nodes WHERE file_path IN ({file_ph}) AND {key_pred} ORDER BY file_path, start_line, id"
+        );
+        let mut params: Vec<&dyn ToSql> =
+            Vec::with_capacity(file_paths.len() + ids.len() + names.len());
+        for p in file_paths {
+            params.push(p);
+        }
+        for id in ids {
+            params.push(id);
+        }
+        for name in names {
+            params.push(name);
+        }
+        for node in query_nodes(&self.conn, &sql, params.as_slice())? {
+            if seen_ids.insert(node.id.clone()) {
+                out.entry(node.file_path.clone()).or_default().push(node);
+            }
+        }
+        Ok(())
+    }
+
+    /// Bounded lightweight projection for pin-first scoped fuzzy fallback.
+    /// Applies `per_file_limit` independently per file so a large/generated
+    /// sibling file cannot starve other pinned files, and pushes optional
+    /// `line_hint` directly into SQLite (`idx_nodes_file_line`).
+    pub fn fuzzy_candidates_in_file_paths(
+        &self,
+        file_paths: &[&str],
+        per_file_limit: usize,
+        line_hint: Option<i64>,
+    ) -> rusqlite::Result<Vec<FuzzyNodeCandidate>> {
+        if file_paths.is_empty() || per_file_limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut unique: Vec<&str> = file_paths.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: Vec<FuzzyNodeCandidate> = Vec::new();
+        let limit_i64 = i64::try_from(per_file_limit).unwrap_or(i64::MAX);
+        match line_hint {
+            Some(line) => {
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT id, name, kind, file_path, start_line, end_line FROM nodes \
+                     WHERE file_path = ?1 \
+                       AND +kind NOT IN ('file', 'import', 'export', 'parameter') \
+                       AND start_line <= ?2 \
+                       AND MAX(end_line, start_line) >= ?2 \
+                     ORDER BY start_line, id LIMIT ?3",
+                )?;
+                for path in unique {
+                    let rows = stmt.query_map(params![path, line, limit_i64], |row| {
+                        Ok(FuzzyNodeCandidate {
+                            id: row.get(0)?,
+                            name: row.get(1)?,
+                            kind: parse_node_kind(row.get::<_, String>(2)?)?,
+                            file_path: row.get(3)?,
+                            start_line: row.get(4)?,
+                            end_line: row.get(5)?,
+                        })
+                    })?;
+                    for row in rows {
+                        out.push(row?);
+                    }
+                }
+            }
+            None => {
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT id, name, kind, file_path, start_line, end_line FROM nodes \
+                     WHERE file_path = ?1 \
+                       AND +kind NOT IN ('file', 'import', 'export', 'parameter') \
+                     ORDER BY start_line, id LIMIT ?2",
+                )?;
+                for path in unique {
+                    let rows = stmt.query_map(params![path, limit_i64], |row| {
+                        Ok(FuzzyNodeCandidate {
+                            id: row.get(0)?,
+                            name: row.get(1)?,
+                            kind: parse_node_kind(row.get::<_, String>(2)?)?,
+                            file_path: row.get(3)?,
+                            start_line: row.get(4)?,
+                            end_line: row.get(5)?,
+                        })
+                    })?;
+                    for row in rows {
+                        out.push(row?);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Ports `getAllFiles` from `upstream db/queries.ts:1481-1490`.
     pub fn all_files(&self) -> rusqlite::Result<Vec<FileRecord>> {
         let mut stmt = self.conn.prepare("SELECT * FROM files ORDER BY path")?;
         let rows = stmt.query_map([], row_to_file)?;
         rows.collect()
+    }
+
+    /// Every indexed file path in deterministic order without evaluating
+    /// `file_stats` correlated subqueries or parsing file metadata/JSON.
+    pub fn all_file_paths(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT path FROM files ORDER BY path")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect()
+    }
+
+    /// Batched `nodes_by_file_path`: fetches all nodes belonging to `paths` in
+    /// chunked SQL queries, deterministically ordered by `(file_path, start_line, id)`.
+    pub fn nodes_by_file_paths(
+        &self,
+        paths: &[&str],
+    ) -> rusqlite::Result<HashMap<String, Vec<Node>>> {
+        if paths.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut unique: Vec<&str> = paths.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, Vec<Node>> = HashMap::new();
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT * FROM nodes WHERE file_path IN ({placeholders}) ORDER BY file_path, start_line, id"
+            );
+            let params = chunk.iter().map(|p| p as &dyn ToSql).collect::<Vec<_>>();
+            for node in query_nodes(&self.conn, &sql, params.as_slice())? {
+                out.entry(node.file_path.clone()).or_default().push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether ANY node in `node_ids` has an outgoing edge of ANY kind in
+    /// `kinds`. Chunked to stay within [`SQLITE_PARAM_CHUNK_SIZE`] and backed
+    /// by `idx_edges_source_kind_target`, short-circuiting on the first hit.
+    pub fn has_any_outgoing_edge_of_kinds(
+        &self,
+        node_ids: &[&str],
+        kinds: &[EdgeKind],
+    ) -> rusqlite::Result<bool> {
+        if node_ids.is_empty() || kinds.is_empty() {
+            return Ok(false);
+        }
+        let mut unique: Vec<&str> = node_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let kind_strs: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+        let kind_placeholders = std::iter::repeat_n("?", kind_strs.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE
+            .saturating_sub(kind_strs.len())
+            .max(1);
+        for chunk in unique.chunks(chunk_size) {
+            let id_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT EXISTS (SELECT 1 FROM edges WHERE source IN ({id_placeholders}) AND kind IN ({kind_placeholders}))"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + kind_strs.len());
+            for id in chunk {
+                params.push(id);
+            }
+            for k in &kind_strs {
+                params.push(k);
+            }
+            let exists: bool = self
+                .conn
+                .query_row(&sql, params.as_slice(), |row| row.get(0))?;
+            if exists {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether ANY node in `node_ids` has an incoming edge whose source node
+    /// lives in a file other than `file_path`. Chunked to `SQLITE_PARAM_CHUNK_SIZE - 1`,
+    /// backed by `idx_edges_target_kind` + `idx_l_nodes_id`, short-circuiting on hit.
+    pub fn has_external_incoming_edge(
+        &self,
+        file_path: &str,
+        node_ids: &[&str],
+    ) -> rusqlite::Result<bool> {
+        if node_ids.is_empty() {
+            return Ok(false);
+        }
+        let mut unique: Vec<&str> = node_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE.saturating_sub(1).max(1);
+        for chunk in unique.chunks(chunk_size) {
+            let id_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT EXISTS (SELECT 1 FROM edges e JOIN nodes s ON s.id = e.source WHERE e.target IN ({id_placeholders}) AND s.file_path != ?)"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + 1);
+            for id in chunk {
+                params.push(id);
+            }
+            params.push(&file_path);
+            let exists: bool = self
+                .conn
+                .query_row(&sql, params.as_slice(), |row| row.get(0))?;
+            if exists {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Under the path index's BINARY collation, 0xff sorts after every
@@ -1076,6 +1777,33 @@ impl Store {
             "SELECT * FROM files WHERE path >= ?1 AND path < (?1 || X'FF') ORDER BY path",
         )?;
         stmt.query_map([prefix], row_to_file)?.collect()
+    }
+
+    /// Path-only prefix query backed by covering index `idx_l_files_path`
+    /// (`O(log |F| + k)`, 0 table lookups, 0 temp B-tree sort, 0 `file_stats`
+    /// correlated subqueries).
+    ///
+    /// Glob characters (`%`, `_`, `*`) are compared literally, and output is in
+    /// deterministic BINARY ascending `ORDER BY path` order. Callers wanting a
+    /// strict directory boundary must include the trailing `'/'`. An empty
+    /// `prefix` returns all indexed file paths (matching [`Self::files_with_path_prefix`]).
+    pub fn file_paths_with_prefix(&self, prefix: &str) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(FILE_PATHS_WITH_PREFIX_SQL)?;
+        let rows = stmt.query_map([prefix], |row| row.get::<_, String>(0))?;
+        rows.collect()
+    }
+
+    /// Stored `files.generated = 1` paths under `prefix`, served by the partial
+    /// index `idx_files_generated` without `IN (...)` chunking.
+    pub fn generated_file_paths_with_prefix(
+        &self,
+        prefix: &str,
+    ) -> rusqlite::Result<HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(GENERATED_FILE_PATHS_WITH_PREFIX_SQL)?;
+        let rows = stmt.query_map([prefix], |row| row.get::<_, String>(0))?;
+        rows.collect()
     }
 
     pub fn has_files(&self) -> rusqlite::Result<bool> {
@@ -3419,7 +4147,11 @@ fn enum_error(value: String, ty: &str) -> rusqlite::Error {
 }
 
 fn parse_node_kind(value: String) -> rusqlite::Result<NodeKind> {
-    let kind = match value.as_str() {
+    parse_node_kind_str(&value)
+}
+
+fn parse_node_kind_str(value: &str) -> rusqlite::Result<NodeKind> {
+    let kind = match value {
         "file" => NodeKind::File,
         "module" => NodeKind::Module,
         "class" => NodeKind::Class,
@@ -3443,7 +4175,7 @@ fn parse_node_kind(value: String) -> rusqlite::Result<NodeKind> {
         "route" => NodeKind::Route,
         "component" => NodeKind::Component,
         "union" => NodeKind::Union,
-        _ => return Err(enum_error(value, "node kind")),
+        _ => return Err(enum_error(value.to_owned(), "node kind")),
     };
     Ok(kind)
 }
@@ -3930,6 +4662,37 @@ mod tests {
         assert_eq!(found["name0"].len(), 2);
         assert!(!found.contains_key("gone"));
         assert!(store.nodes_by_names([]).unwrap().is_empty());
+
+        let places = store
+            .node_places_by_names(names.iter().map(String::as_str).chain(["gone"]))
+            .unwrap();
+        assert_eq!(places.len(), found.len());
+        for (name, full_nodes) in &found {
+            let mut got: Vec<_> = places[name]
+                .iter()
+                .map(|p| {
+                    (
+                        p.kind.as_str(),
+                        p.qualified_name.as_str(),
+                        p.file_path.as_str(),
+                    )
+                })
+                .collect();
+            let mut expected: Vec<_> = full_nodes
+                .iter()
+                .map(|n| {
+                    (
+                        n.kind.as_str(),
+                        n.qualified_name.as_str(),
+                        n.file_path.as_str(),
+                    )
+                })
+                .collect();
+            got.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(got, expected, "projection parity for {name}");
+        }
+        assert!(store.node_places_by_names([]).unwrap().is_empty());
     }
 
     #[test]
@@ -4055,6 +4818,142 @@ mod tests {
             .unwrap()
             .join(" | ");
         assert!(plan.contains("SEARCH files"), "exact probe scans: {plan}");
+    }
+
+    #[test]
+    fn pin_first_bounded_file_and_node_queries_use_indexes_and_avoid_shadowing_or_starvation() {
+        let mut store = store("pin-first-queries");
+        for path in [
+            "foo.ts",
+            "src/foo.ts",
+            "pkg/src/foo.ts",
+            "a/bar.ts",
+            "b/bar.ts",
+            "c/bar.ts",
+            "d/bar.ts",
+            "index.ts",
+            "a/index.ts",
+            "b/index.ts",
+            "c/index.ts",
+            "d/index.ts",
+        ] {
+            store.upsert_file(&file(path)).unwrap();
+        }
+
+        // Bare basename returns BOTH root `foo.ts` and nested `*/foo.ts` (no exact-path shadowing),
+        // sorted deterministically.
+        assert_eq!(
+            store.file_paths_matching_hint_bounded("foo.ts", 4).unwrap(),
+            FilePinMatches::Bounded(vec![
+                "foo.ts".to_string(),
+                "pkg/src/foo.ts".to_string(),
+                "src/foo.ts".to_string(),
+            ])
+        );
+        // Exact cap boundary (`bar.ts` matches 4 == cap) stays Bounded (not Overflow).
+        assert_eq!(
+            store.file_paths_matching_hint_bounded("bar.ts", 4).unwrap(),
+            FilePinMatches::Bounded(vec![
+                "a/bar.ts".to_string(),
+                "b/bar.ts".to_string(),
+                "c/bar.ts".to_string(),
+                "d/bar.ts".to_string(),
+            ])
+        );
+        // Bare basename exceeding cap (`index.ts` matches 5 > 4) returns Overflow cleanly.
+        assert_eq!(
+            store
+                .file_paths_matching_hint_bounded("index.ts", 4)
+                .unwrap(),
+            FilePinMatches::Overflow
+        );
+        // Repo-relative exact path (`src/foo.ts`, contains `/`) seeks exact without scanning `files`.
+        assert_eq!(
+            store
+                .file_paths_matching_hint_bounded("src/foo.ts", 4)
+                .unwrap(),
+            FilePinMatches::Bounded(vec!["src/foo.ts".to_string()])
+        );
+        // Missing file returns empty Bounded.
+        assert_eq!(
+            store
+                .file_paths_matching_hint_bounded("missing.ts", 4)
+                .unwrap(),
+            FilePinMatches::Bounded(Vec::new())
+        );
+
+        let mk = |id: &str, kind: NodeKind, name: &str, file_path: &str, line: i64| Node {
+            id: id.to_string(),
+            kind,
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: file_path.to_string(),
+            language: Language::TypeScript,
+            start_line: line,
+            end_line: line + 1,
+            start_column: 0,
+            end_column: 0,
+            docstring: None,
+            signature: None,
+            visibility: None,
+            is_exported: true,
+            is_async: false,
+            is_static: false,
+            is_abstract: false,
+            decorators: Vec::new(),
+            type_parameters: Vec::new(),
+            return_type: None,
+            updated_at: 0,
+        };
+        store
+            .upsert_nodes(&[
+                mk("file:src/foo.ts", NodeKind::File, "foo.ts", "src/foo.ts", 1),
+                mk("fn:target", NodeKind::Function, "target", "src/foo.ts", 10),
+                mk("fn:noise1", NodeKind::Function, "noise1", "src/foo.ts", 20),
+                mk("fn:noise2", NodeKind::Function, "noise2", "src/foo.ts", 30),
+                mk("fn:other1", NodeKind::Function, "other1", "foo.ts", 5),
+                mk("fn:other2", NodeKind::Function, "other2", "foo.ts", 15),
+                mk("imp:foo", NodeKind::Import, "imp", "foo.ts", 1),
+            ])
+            .unwrap();
+
+        // nodes_by_file_paths_and_keys hydrates ONLY requested keys (never `File` or unrelated noise).
+        let fetched = store
+            .nodes_by_file_paths_and_keys(&["src/foo.ts"], &["fn:target"], &["target"])
+            .unwrap();
+        let src_nodes = fetched.get("src/foo.ts").unwrap();
+        assert_eq!(src_nodes.len(), 1);
+        assert_eq!(src_nodes[0].id, "fn:target");
+
+        // EXPLAIN QUERY PLAN stays on `idx_nodes_file_line` with unary `+id`/`+name`.
+        let eqp_sql = "EXPLAIN QUERY PLAN SELECT * FROM nodes WHERE file_path IN (?1) AND (+id IN (?2) OR +name IN (?3)) ORDER BY file_path, start_line, id";
+        let mut stmt = store.conn.prepare(eqp_sql).unwrap();
+        let plan = stmt
+            .query_map(["src/foo.ts", "fn:target", "target"], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" | ");
+        assert!(
+            plan.contains("idx_nodes_file_line"),
+            "pin-first node lookup must seek idx_nodes_file_line, got: {plan}"
+        );
+
+        // Per-file limit prevents file 1 from starving file 2, skips File/Import, and pushes line_hint.
+        let per_file = store
+            .fuzzy_candidates_in_file_paths(&["foo.ts", "src/foo.ts"], 1, None)
+            .unwrap();
+        assert_eq!(per_file.len(), 2, "expected 1 per file: {per_file:?}");
+        assert_eq!(per_file[0].id, "fn:other1");
+        assert_eq!(per_file[1].id, "fn:target");
+
+        let line_pushed = store
+            .fuzzy_candidates_in_file_paths(&["src/foo.ts"], 1, Some(30))
+            .unwrap();
+        assert_eq!(line_pushed.len(), 1);
+        assert_eq!(line_pushed[0].id, "fn:noise2");
     }
 
     #[test]
@@ -4759,6 +5658,308 @@ mod tests {
         let just_names: Vec<String> = names.iter().map(|(n, _)| n.clone()).collect();
         assert_eq!(just_names, vec!["CheckoutService".to_string()]);
         assert_eq!(names[0].1, NodeKind::Function);
+    }
+
+    #[test]
+    fn node_names_by_len_range_is_ordered_and_uses_covering_index() {
+        let mut store = store("names-by-len-range");
+        store
+            .upsert_nodes(&[
+                node("function:a", "ab", "src/a.rs"),
+                node("function:b", "zebra", "src/a.rs"),
+                node("function:c", "alpha", "src/a.rs"),
+                node("function:d", "alpha", "src/b.rs"),
+                node("function:e", "very_long_identifier_name", "src/a.rs"),
+                node("function:f", "café", "src/a.rs"),
+            ])
+            .unwrap();
+
+        let got = store.node_names_by_len_range(4, 5).unwrap();
+        assert_eq!(got, vec!["alpha", "café", "zebra"]);
+        assert!(store.node_names_by_len_range(6, 4).unwrap().is_empty());
+
+        let plan: Vec<String> = store
+            .conn
+            .prepare("EXPLAIN QUERY PLAN SELECT DISTINCT name FROM nodes WHERE length(name) BETWEEN ?1 AND ?2 ORDER BY name")
+            .unwrap()
+            .query_map(params![4i64, 5i64], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|line| line.contains("idx_nodes_name")),
+            "expected covering index idx_nodes_name, got {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|line| line.contains("TEMP B-TREE")),
+            "expected zero temp sort, got {plan:?}"
+        );
+    }
+
+    #[test]
+    fn nodes_by_names_filtered_batches_filters_and_orders_deterministically() {
+        let mut store = store("names-filtered-batch");
+        let mut py_method = node("method:py", "send", "src/z.py");
+        py_method.kind = NodeKind::Method;
+        py_method.language = Language::Python;
+        let mut rs_fn_b = node("function:rs-b", "send", "src/b.rs");
+        rs_fn_b.start_line = 20;
+        let mut rs_fn_a = node("function:rs-a", "send", "src/a.rs");
+        rs_fn_a.start_line = 5;
+        let rs_recv = node("function:recv", "recv", "src/a.rs");
+        store
+            .upsert_nodes(&[py_method, rs_fn_b, rs_fn_a, rs_recv])
+            .unwrap();
+
+        let map = store
+            .nodes_by_names_filtered(
+                ["send", "recv", "send"],
+                &[NodeKind::Function],
+                &[Language::Rust],
+            )
+            .unwrap();
+        assert_eq!(map.len(), 2);
+        let send_ids: Vec<&str> = map["send"].iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(send_ids, vec!["function:rs-a", "function:rs-b"]);
+        assert_eq!(map["recv"].len(), 1);
+    }
+
+    #[test]
+    fn batched_edges_by_sources_and_targets_kinds_chunk_and_seek_indexes() {
+        let mut store = store("batched-edges-kinds");
+        store
+            .upsert_nodes(&[
+                node("fn:a", "a", "src/a.rs"),
+                node("fn:b", "b", "src/a.rs"),
+                node("fn:c", "c", "src/a.rs"),
+            ])
+            .unwrap();
+        store
+            .insert_edges(&[
+                edge("fn:a", "fn:b", EdgeKind::Calls),
+                edge("fn:a", "fn:b", EdgeKind::References),
+                edge("fn:a", "fn:c", EdgeKind::Contains),
+                edge("fn:b", "fn:c", EdgeKind::Instantiates),
+            ])
+            .unwrap();
+
+        let out = store
+            .edges_by_sources_kinds(
+                &["fn:a", "fn:b", "fn:a"],
+                &[EdgeKind::Calls, EdgeKind::Instantiates],
+            )
+            .unwrap();
+        assert_eq!(out.len(), 2);
+
+        let inc = store
+            .edges_by_targets_kinds(
+                &["fn:b", "fn:c"],
+                &[
+                    EdgeKind::Calls,
+                    EdgeKind::References,
+                    EdgeKind::Instantiates,
+                ],
+            )
+            .unwrap();
+        assert_eq!(inc.len(), 3);
+
+        // Verify SQLite uses covering/edge indexes on batched IN queries.
+        let src_plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT * FROM edges WHERE source IN (?,?) AND kind IN (?,?)",
+            )
+            .unwrap()
+            .query_map(params!["fn:a", "fn:b", "calls", "references"], |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            src_plan
+                .iter()
+                .any(|l| l.contains("idx_edges_source_kind_target")),
+            "expected idx_edges_source_kind_target, got {src_plan:?}"
+        );
+        let tgt_plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT * FROM edges WHERE target IN (?,?) AND kind IN (?,?)",
+            )
+            .unwrap()
+            .query_map(params!["fn:b", "fn:c", "calls", "references"], |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            tgt_plan.iter().any(|l| l.contains("idx_edges_target_kind")),
+            "expected idx_edges_target_kind, got {tgt_plan:?}"
+        );
+    }
+
+    #[test]
+    fn all_file_paths_nodes_by_file_paths_and_ambient_exists_queries() {
+        let mut store = store("all-file-paths-and-ambient");
+        store.upsert_file(&file("src/b.ts")).unwrap();
+        store.upsert_file(&file("src/a.ts")).unwrap();
+        store
+            .upsert_nodes(&[
+                node("fn:a1", "a1", "src/a.ts"),
+                node("fn:a2", "a2", "src/a.ts"),
+                node("fn:b1", "b1", "src/b.ts"),
+            ])
+            .unwrap();
+        store
+            .insert_edges(&[
+                edge("fn:a1", "fn:a2", EdgeKind::Calls),
+                edge("fn:b1", "fn:a1", EdgeKind::References),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            store.all_file_paths().unwrap(),
+            vec!["src/a.ts", "src/b.ts"]
+        );
+
+        let by_file = store
+            .nodes_by_file_paths(&["src/b.ts", "src/a.ts", "src/a.ts"])
+            .unwrap();
+        assert_eq!(by_file["src/a.ts"].len(), 2);
+        assert_eq!(by_file["src/b.ts"].len(), 1);
+
+        assert!(
+            store
+                .has_any_outgoing_edge_of_kinds(
+                    &["fn:a1", "fn:a2"],
+                    &[EdgeKind::Calls, EdgeKind::Instantiates]
+                )
+                .unwrap()
+        );
+        assert!(
+            !store
+                .has_any_outgoing_edge_of_kinds(
+                    &["fn:b1"],
+                    &[EdgeKind::Calls, EdgeKind::Instantiates]
+                )
+                .unwrap()
+        );
+
+        // `fn:a2` only has an internal incoming edge from `src/a.ts`.
+        assert!(
+            !store
+                .has_external_incoming_edge("src/a.ts", &["fn:a2"])
+                .unwrap()
+        );
+        // `fn:a1` has an external incoming edge from `src/b.ts`.
+        assert!(
+            store
+                .has_external_incoming_edge("src/a.ts", &["fn:a1", "fn:a2"])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn name_overload_stats_counts_and_detects_multi_file_without_temp_btree() {
+        let mut store = store("name-overload-stats");
+        store
+            .upsert_nodes(&[
+                node("fn:single", "solo", "src/a.rs"),
+                node("fn:same1", "dup_same", "src/a.rs"),
+                node("fn:same2", "dup_same", "src/a.rs"),
+                node("fn:multi1", "dup_multi", "src/a.rs"),
+                node("fn:multi2", "dup_multi", "src/b.rs"),
+            ])
+            .unwrap();
+
+        let stats = store
+            .name_overload_stats(["solo", "dup_same", "dup_multi", "missing", "solo"])
+            .unwrap();
+        assert_eq!(stats.get("solo"), Some(&(1, false)));
+        assert_eq!(stats.get("dup_same"), Some(&(2, false)));
+        assert_eq!(stats.get("dup_multi"), Some(&(2, true)));
+        assert!(!stats.contains_key("missing"));
+
+        let plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT name, COUNT(*), MIN(file_path) != MAX(file_path) \
+                 FROM nodes WHERE name IN (?,?) GROUP BY name",
+            )
+            .unwrap()
+            .query_map(params!["solo", "dup_multi"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|l| l.contains("idx_nodes_name")),
+            "expected idx_nodes_name, got {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|l| l.contains("TEMP B-TREE")),
+            "expected zero temp B-tree, got {plan:?}"
+        );
+    }
+
+    #[test]
+    fn same_file_name_overload_and_nodes_by_name_with_context_seek_indexes() {
+        let mut store = store("same-file-and-context");
+        let mut a1 = node("method:a1", "poll_write", "src/io.rs");
+        a1.qualified_name = "BoxImpl::poll_write".to_string();
+        let mut a2 = node("method:a2", "poll_write", "src/io.rs");
+        a2.qualified_name = "PinImpl::poll_write".to_string();
+        let mut a3 = node("method:a3", "poll_write", "src/io.rs");
+        a3.qualified_name = "PinImpl::poll_write".to_string();
+        let mut b1 = node("method:b1", "poll_write", "src/other.rs");
+        b1.qualified_name = "Other::poll_write".to_string();
+        let mut path_match = node("fn:widget-render", "render", "src/widget.rs");
+        path_match.qualified_name = "render".to_string();
+        let mut other_render = node("fn:other-render", "render", "src/other.rs");
+        other_render.qualified_name = "render".to_string();
+        store
+            .upsert_nodes(&[a1, a2, a3, b1, path_match, other_render])
+            .unwrap();
+
+        assert_eq!(
+            store
+                .same_file_name_overload("src/io.rs", "poll_write", "BoxImpl::poll_write")
+                .unwrap(),
+            (3, 1)
+        );
+        assert_eq!(
+            store
+                .same_file_name_overload("src/io.rs", "poll_write", "PinImpl::poll_write")
+                .unwrap(),
+            (3, 2)
+        );
+
+        let q_only = store
+            .nodes_by_name_with_context("poll_write", "PinImpl", false, &[], &[])
+            .unwrap();
+        assert_eq!(q_only.len(), 2);
+
+        let with_path = store
+            .nodes_by_name_with_context("render", "widget", true, &[], &[])
+            .unwrap();
+        assert_eq!(with_path.len(), 1);
+        assert_eq!(with_path[0].id, "fn:widget-render");
+
+        let ctx_plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT * FROM nodes WHERE name = ? AND instr(qualified_name, ?) > 0",
+            )
+            .unwrap()
+            .query_map(params!["poll_write", "PinImpl"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            ctx_plan.iter().any(|l| l.contains("idx_nodes_name")),
+            "expected idx_nodes_name seek, got {ctx_plan:?}"
+        );
     }
 
     #[test]
@@ -6773,5 +7974,211 @@ mod tests {
             !joined.contains("file_stats"),
             "file_health_candidates must not trigger correlated file_stats subqueries:\n{joined}"
         );
+    }
+
+    #[test]
+    fn file_paths_with_prefix_hits_covering_index_respects_boundary_and_treats_globs_literally() {
+        let store = store("file-paths-with-prefix");
+        let make = |path: &str, generated: bool| FileRecord {
+            path: path.to_string(),
+            content_hash: "h".to_string(),
+            language: Language::TypeScript,
+            size: 10,
+            modified_at: 100,
+            indexed_at: 200,
+            node_count: 1,
+            errors: Vec::new(),
+            generated,
+        };
+        for (path, generated) in [
+            ("apps/api/src/modules/analytics/z.ts", false),
+            ("apps/api/src/modules/analytics/a.ts", false),
+            ("apps/api/src/modules/analytics/gen.ts", true),
+            ("apps/api/src/modules/analytics-v2/other.ts", false),
+            ("apps/api/src/modules/analytics.ts", false),
+            ("special/100%_raw_dir/a*b.ts", false),
+            ("special/100X_raw_dir/nope.ts", false),
+            ("special/100%Yraw_dir/nope.ts", false),
+        ] {
+            store.upsert_file(&make(path, generated)).unwrap();
+        }
+
+        // Strict `/` boundary excludes sibling `analytics-v2/` and `analytics.ts`,
+        // and returns deterministic BINARY ascending order.
+        assert_eq!(
+            store
+                .file_paths_with_prefix("apps/api/src/modules/analytics/")
+                .unwrap(),
+            vec![
+                "apps/api/src/modules/analytics/a.ts",
+                "apps/api/src/modules/analytics/gen.ts",
+                "apps/api/src/modules/analytics/z.ts",
+            ]
+        );
+
+        // Glob metacharacters `%`, `_`, `*` are treated literally.
+        assert_eq!(
+            store
+                .file_paths_with_prefix("special/100%_raw_dir/")
+                .unwrap(),
+            vec!["special/100%_raw_dir/a*b.ts"]
+        );
+
+        // Empty prefix returns all paths in `all_file_paths` order.
+        assert_eq!(
+            store.file_paths_with_prefix("").unwrap(),
+            store.all_file_paths().unwrap()
+        );
+
+        // Partial-index `generated = 1` prefix query returns only flagged paths.
+        assert_eq!(
+            store
+                .generated_file_paths_with_prefix("apps/api/src/modules/analytics/")
+                .unwrap(),
+            HashSet::from(["apps/api/src/modules/analytics/gen.ts".to_string()])
+        );
+
+        // EXPLAIN QUERY PLAN: covering index `idx_l_files_path`, 0 temp B-tree, 0 `file_stats`.
+        let mut eqp = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {FILE_PATHS_WITH_PREFIX_SQL}"))
+            .unwrap();
+        let plan: Vec<String> = eqp
+            .query_map(["apps/api/src/modules/analytics/"], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let joined = plan.join("\n");
+        assert!(
+            joined.contains("COVERING INDEX idx_l_files_path"),
+            "file_paths_with_prefix must hit COVERING INDEX idx_l_files_path:\n{joined}"
+        );
+        assert!(
+            !joined.contains("TEMP B-TREE"),
+            "file_paths_with_prefix must not allocate a TEMP B-TREE sort:\n{joined}"
+        );
+        assert!(
+            !joined.contains("file_stats"),
+            "file_paths_with_prefix must not read file_stats:\n{joined}"
+        );
+
+        let mut gen_eqp = store
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {GENERATED_FILE_PATHS_WITH_PREFIX_SQL}"
+            ))
+            .unwrap();
+        let gen_plan: Vec<String> = gen_eqp
+            .query_map(["apps/api/src/modules/analytics/"], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let gen_joined = gen_plan.join("\n");
+        assert!(
+            gen_joined.contains("idx_files_generated"),
+            "generated_file_paths_with_prefix must hit idx_files_generated:\n{gen_joined}"
+        );
+    }
+
+    #[test]
+    fn file_paths_with_prefix_respects_child_layer_lens() {
+        let dir = std::env::temp_dir().join(format!(
+            "rem-graph-prefix-lens-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("rem-graph.db");
+
+        let make = |path: &str, generated: bool| FileRecord {
+            path: path.to_string(),
+            content_hash: "h".to_string(),
+            language: Language::TypeScript,
+            size: 10,
+            modified_at: 100,
+            indexed_at: 200,
+            node_count: 1,
+            errors: Vec::new(),
+            generated,
+        };
+
+        let child_layer = {
+            let root = Store::open(&db_path).unwrap();
+            root.upsert_file(&make("apps/api/keep.ts", false)).unwrap();
+            root.upsert_file(&make("apps/api/deleted_in_child.ts", false))
+                .unwrap();
+            root.upsert_file(&make("apps/api/gen_parent.ts", true))
+                .unwrap();
+            root.upsert_file(&make("apps/api-v2/other.ts", false))
+                .unwrap();
+            crate::lens::create_child_layer(
+                root.connection(),
+                "refs/heads/feature",
+                &dir.join("wt"),
+                1,
+            )
+            .unwrap()
+        };
+
+        {
+            let mut child =
+                Store::open_layer(&db_path, child_layer, crate::lens::LensMode::Sync).unwrap();
+            child
+                .delete_file_record("apps/api/deleted_in_child.ts")
+                .unwrap();
+            child
+                .upsert_file(&make("apps/api/added_in_child.ts", false))
+                .unwrap();
+            child
+                .upsert_file(&make("apps/api/gen_child.ts", true))
+                .unwrap();
+            assert!(child.finish_epoch(None).unwrap());
+        }
+
+        let root_read = Store::open_layer(&db_path, 1, crate::lens::LensMode::Read).unwrap();
+        assert_eq!(
+            root_read.file_paths_with_prefix("apps/api/").unwrap(),
+            vec![
+                "apps/api/deleted_in_child.ts",
+                "apps/api/gen_parent.ts",
+                "apps/api/keep.ts",
+            ]
+        );
+        assert_eq!(
+            root_read
+                .generated_file_paths_with_prefix("apps/api/")
+                .unwrap(),
+            HashSet::from(["apps/api/gen_parent.ts".to_string()])
+        );
+
+        let child_read =
+            Store::open_layer(&db_path, child_layer, crate::lens::LensMode::Read).unwrap();
+        assert_eq!(
+            child_read.file_paths_with_prefix("apps/api/").unwrap(),
+            vec![
+                "apps/api/added_in_child.ts",
+                "apps/api/gen_child.ts",
+                "apps/api/gen_parent.ts",
+                "apps/api/keep.ts",
+            ]
+        );
+        assert_eq!(
+            child_read
+                .generated_file_paths_with_prefix("apps/api/")
+                .unwrap(),
+            HashSet::from([
+                "apps/api/gen_child.ts".to_string(),
+                "apps/api/gen_parent.ts".to_string(),
+            ])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

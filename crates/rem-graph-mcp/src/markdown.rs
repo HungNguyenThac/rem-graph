@@ -16,8 +16,9 @@ use serde_json::Value;
 
 use crate::engine::{FILE_MODE_MAX_LINES, FileLineSelector};
 use crate::node::{
-    HINT_SYMBOL_CAP, format_clamped_slice_note, logical_line_count, number_source_lines_at, plural,
-    serve_slice, truncate_batch_output, truncate_chars_ellipsis, truncate_output,
+    HINT_SYMBOL_CAP, OutlineTrigger, format_clamped_slice_note, logical_line_count,
+    number_source_lines_at, parse_optional_bool, plural, serve_slice, truncate_batch_output,
+    truncate_chars_ellipsis, truncate_output,
 };
 use crate::protocol::ToolResult;
 
@@ -44,6 +45,9 @@ pub(crate) fn handle_markdown_file_view(
     selector: Option<FileLineSelector>,
     args: &Value,
 ) -> ToolResult {
+    if let Err(msg) = parse_optional_bool(args, "includeCode") {
+        return ToolResult::error(msg);
+    }
     match load_markdown(project_root, config, raw_path) {
         Ok((rel_path, content)) => {
             render_markdown_file_view(&rel_path, &content, settings, selector, args)
@@ -273,15 +277,19 @@ fn render_markdown_file_view(
     selector: Option<FileLineSelector>,
     args: &Value,
 ) -> ToolResult {
+    let include_code = match parse_optional_bool(args, "includeCode") {
+        Ok(value) => value,
+        Err(msg) => return ToolResult::error(msg),
+    };
     let large_file_limit = settings.large_file_lines;
     let explicit_offset = args.get("offset").and_then(Value::as_i64);
     let explicit_limit = args.get("limit").and_then(Value::as_i64);
-    let symbols_only = args
+    let explicit_symbols_only = args
         .get("symbolsOnly")
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let has_explicit_offset = explicit_offset.is_some() || selector.is_some();
+    let has_positive_offset = explicit_offset.is_some_and(|value| value >= 1) || selector.is_some();
     let offset = explicit_offset
         .map(|value| value.max(1) as usize)
         .or_else(|| selector.map(|s| s.start))
@@ -292,6 +300,16 @@ fn render_markdown_file_view(
                 .and_then(|end| i64::try_from(end.saturating_sub(s.start).saturating_add(1)).ok())
         })
     });
+    let has_positive_limit = limit.is_some_and(|value| value >= 1);
+    let include_code_outline =
+        include_code == Some(false) && !has_positive_offset && !has_positive_limit;
+    let symbols_only = explicit_symbols_only || include_code_outline;
+    let outline_trigger = match (explicit_symbols_only, include_code == Some(false)) {
+        (true, true) => OutlineTrigger::SymbolsOnlyAndIncludeCodeFalse,
+        (true, false) => OutlineTrigger::SymbolsOnly,
+        (false, true) if include_code_outline => OutlineTrigger::IncludeCodeFalse,
+        _ => OutlineTrigger::LargeFileAuto,
+    };
 
     let body = content.strip_prefix('\u{FEFF}').unwrap_or(content);
     let logical_lines = logical_line_count(body);
@@ -306,20 +324,20 @@ fn render_markdown_file_view(
             &sections,
             exceeds_large,
             settings.bounded_slice(large_file_limit),
-            true,
+            outline_trigger,
             FILE_MODE_MAX_LINES,
         );
         return ToolResult::text(truncate_output(&rendered));
     }
 
-    if !has_explicit_offset && limit.is_none() && exceeds_large && !sections.is_empty() {
+    if !has_positive_offset && !has_positive_limit && exceeds_large && !sections.is_empty() {
         let rendered = render_outline_response(
             &header,
             rel_path,
             &sections,
             true,
             settings.bounded_slice(large_file_limit),
-            false,
+            OutlineTrigger::LargeFileAuto,
             FILE_MODE_MAX_LINES,
         );
         return ToolResult::text(truncate_output(&rendered));
@@ -396,7 +414,7 @@ fn render_outline_response(
     sections: &[MdSection],
     exceeds_large: bool,
     large_file_limit: usize,
-    symbols_only: bool,
+    trigger: OutlineTrigger,
     max_outline_lines: usize,
 ) -> String {
     let mut out = vec![header.to_string(), String::new()];
@@ -411,7 +429,7 @@ fn render_outline_response(
         sections,
         exceeds_large,
         large_file_limit,
-        symbols_only,
+        trigger,
     ));
     out.join("\n")
 }
@@ -519,17 +537,35 @@ fn format_markdown_outline_guidance(
     sections: &[MdSection],
     exceeds_large: bool,
     large_file_limit: usize,
-    symbols_only: bool,
+    trigger: OutlineTrigger,
 ) -> String {
     let file_json = serde_json::to_string(rel_path).unwrap_or_else(|_| format!("\"{rel_path}\""));
     let hints = pick_hint_headings(sections, HINT_SYMBOL_CAP);
     if sections.is_empty() {
         return if exceeds_large {
-            format!(
-                "> Pass `offset`/`limit` (e.g. `offset: 1, limit: {large_file_limit}`) or `{rel_path}:start-end` to read a line slice."
-            )
+            match trigger {
+                OutlineTrigger::SymbolsOnly | OutlineTrigger::SymbolsOnlyAndIncludeCodeFalse => {
+                    format!(
+                        "> Pass `offset`/`limit` (e.g. `offset: 1, limit: {large_file_limit}`) or `{rel_path}:start-end` without `symbolsOnly` to read a line slice."
+                    )
+                }
+                OutlineTrigger::LargeFileAuto | OutlineTrigger::IncludeCodeFalse => format!(
+                    "> Pass `offset`/`limit` (e.g. `offset: 1, limit: {large_file_limit}`) or `{rel_path}:start-end` to read a line slice."
+                ),
+            }
         } else {
-            "> Drop `symbolsOnly` (or pass `offset`/`limit`) to read this file.".to_string()
+            match trigger {
+                OutlineTrigger::SymbolsOnly | OutlineTrigger::LargeFileAuto => {
+                    "> Drop `symbolsOnly` to read this file.".to_string()
+                }
+                OutlineTrigger::IncludeCodeFalse => {
+                    "> Omit `includeCode: false` (or pass `offset`/`limit`) to read this file."
+                        .to_string()
+                }
+                OutlineTrigger::SymbolsOnlyAndIncludeCodeFalse => {
+                    "> Drop `symbolsOnly` and `includeCode: false` to read this file.".to_string()
+                }
+            }
         };
     }
 
@@ -543,14 +579,22 @@ fn format_markdown_outline_guidance(
             .join(", ")
     };
 
-    if exceeds_large || !symbols_only {
+    if exceeds_large || trigger == OutlineTrigger::LargeFileAuto {
         format!(
             "> Call `rem_graph_node({{file: {file_json}, symbols: [{example}]}})` to read specific sections, or pass `offset`/`limit` (e.g. `offset: 1, limit: {large_file_limit}`) or `{rel_path}:start-end` for a line slice."
         )
     } else {
-        format!(
-            "> Call `rem_graph_node({{file: {file_json}, symbols: [{example}]}})` to read specific sections, or drop `symbolsOnly` to read the full file."
-        )
+        match trigger {
+            OutlineTrigger::SymbolsOnly | OutlineTrigger::LargeFileAuto => format!(
+                "> Call `rem_graph_node({{file: {file_json}, symbols: [{example}]}})` to read specific sections, or drop `symbolsOnly` to read the full file."
+            ),
+            OutlineTrigger::IncludeCodeFalse => format!(
+                "> Call `rem_graph_node({{file: {file_json}, symbols: [{example}]}})` to read specific sections, or omit `includeCode: false` (or pass `offset`/`limit`) to read the full file."
+            ),
+            OutlineTrigger::SymbolsOnlyAndIncludeCodeFalse => format!(
+                "> Call `rem_graph_node({{file: {file_json}, symbols: [{example}]}})` to read specific sections, or drop `symbolsOnly` and `includeCode: false` to read the full file."
+            ),
+        }
     }
 }
 
@@ -819,6 +863,95 @@ mod tests {
             .expect("prefix");
         assert_eq!(rendered_title.chars().count(), MAX_HEADING_TEXT_CHARS);
         assert!(rendered_title.ends_with('…'), "got: {rendered_title}");
+    }
+
+    #[test]
+    fn markdown_file_view_include_code_false_parity_and_validation() {
+        let doc = "# Intro\nalpha\n## Details\nbeta\n";
+        // Small Markdown file with `includeCode: false` returns outline + accurate guidance.
+        let outline_res = render_markdown_file_view(
+            "docs/small.md",
+            doc,
+            &node_cfg(200),
+            None,
+            &serde_json::json!({"includeCode": false}),
+        );
+        let txt = text_of(&outline_res);
+        assert!(txt.contains("L1–L4 (4 lines) # Intro"), "{txt}");
+        assert!(!txt.contains("2\talpha"), "must not dump body:\n{txt}");
+        assert!(txt.contains("omit `includeCode: false`"), "{txt}");
+
+        // Non-positive offset/limit does not bypass `includeCode: false`.
+        for bad_range in [
+            serde_json::json!({"includeCode": false, "offset": 0}),
+            serde_json::json!({"includeCode": false, "limit": 0}),
+        ] {
+            let res =
+                render_markdown_file_view("docs/small.md", doc, &node_cfg(200), None, &bad_range);
+            let txt = text_of(&res);
+            assert!(
+                txt.contains("L1–L4 (4 lines) # Intro") && !txt.contains("2\talpha"),
+                "non-positive range must not bypass includeCode=false: {txt}"
+            );
+        }
+
+        // Combined `symbolsOnly: true` + `includeCode: false` names both flags.
+        let both = render_markdown_file_view(
+            "docs/small.md",
+            doc,
+            &node_cfg(200),
+            None,
+            &serde_json::json!({"symbolsOnly": true, "includeCode": false}),
+        );
+        assert!(
+            text_of(&both).contains("drop `symbolsOnly` and `includeCode: false`"),
+            "{}",
+            text_of(&both)
+        );
+
+        // Headingless small Markdown with `includeCode: false` omits body and uses right guidance.
+        let plain = render_markdown_file_view(
+            "docs/plain.md",
+            "just text\nline 2\n",
+            &node_cfg(200),
+            None,
+            &serde_json::json!({"includeCode": false}),
+        );
+        let plain_txt = text_of(&plain);
+        assert!(
+            plain_txt.contains("_No headings in this file._"),
+            "{plain_txt}"
+        );
+        assert!(
+            plain_txt.contains("Omit `includeCode: false`"),
+            "{plain_txt}"
+        );
+
+        // Explicit positive `offset`/`limit` with `includeCode: false` serves the requested slice.
+        let slice = render_markdown_file_view(
+            "docs/small.md",
+            doc,
+            &node_cfg(200),
+            None,
+            &serde_json::json!({"includeCode": false, "offset": 2, "limit": 2}),
+        );
+        let slice_txt = text_of(&slice);
+        assert!(
+            slice_txt.contains("2\talpha") && slice_txt.contains("3\t## Details"),
+            "{slice_txt}"
+        );
+
+        // Non-boolean `includeCode` fails closed before disk I/O.
+        let bad_type = handle_markdown_file_view(
+            Path::new("/nonexistent-project-root"),
+            &Config::default(),
+            &node_cfg(200),
+            "docs/missing.md",
+            None,
+            &serde_json::json!({"includeCode": "false"}),
+        );
+        assert_eq!(bad_type.is_error, Some(true));
+        assert!(text_of(&bad_type).contains("includeCode must be a boolean"));
     }
 
     #[test]
