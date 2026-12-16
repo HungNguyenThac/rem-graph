@@ -391,33 +391,48 @@ log_retention_days = 7    # 清理 daemon.log 中超过 N 天的日志；0 表�
 
 ---
 
-## 基准测试 <a href="https://remgraph.xyz/docs/dev/benchmark-comparison"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/dev/benchmark-comparison%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="在 remgraph.xyz 阅读基准测试对比" /></a>
+## 基准测试 <a href="https://remgraph.xyz/zh/benchmarks"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/zh/benchmarks%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="在 remgraph.xyz 查看交互式基准测试" /></a>
 
-在同一个 **39,451 文件**生产级 monorepo（**20,039** 个已索引源码文件、**362K** 节点、**1.08M**
-边）上与 [sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust) 及
-[Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust) 的横向评测：
+在 Apple M4 Pro（12 核，48 GB 内存）上横跨 **4 个固定版本公开仓**（`fd`、`express`、`tokio`
+9.3 万行、`microsoft/TypeScript` 42.4 万行）与 1 个**未公开的 249 万行企业私有 Monorepo**（11,842
+个源码文件、273K 节点、842K 边），与 `no-mcp`（`glob` + `rg` + `read`）、**CodeGraph TS**（[colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)，`v1.6.7`）、**CodeGraph Rust**（[sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust)，`v0.57.1`）以及
+**Jakedismo**（[Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust)，`1.0.0`）横向实测。
 
-| 能力维度                               | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/zh/) | sunerpy/codegraph-rust                | Jakedismo/codegraph-rust               |
-| :------------------------------------- | :------------------------------------------------------------------------------------------------------ | :------------------------------------ | :------------------------------------- |
-| 架构设计                               | 确定性图谱 + 32 MB 静态 embedding + Layer-Lens                                                          | 确定性图谱，无语义模型                | SurrealDB 图谱 + embedding + LLM agent |
-| 是否依赖外部 LLM / API                 | **否**（100% 本地，纯 CPU）                                                                             | 否                                    | 是（Ollama、OpenAI、Anthropic 等）     |
-| 多 agent 并发访问                      | **是**（共享热 daemon + WAL + 进程内降级）                                                              | 单进程 CLI / 独立读取                 | 单客户端嵌入式锁                       |
-| 多 worktree 索引（`layer-lens`）       | **是**（**8.1 s · 3.0 MiB** / 工单；干净 `main` 中枢）                                                  | 否（每个 worktree 全量复制）          | 否                                     |
-| `callers` / `impact` 延迟（p50 / p95） | **9 ms / 23–26 ms**（**快 245×**）                                                                      | 2.2 s / 25.6 s                        | 非确定性（受 LLM 制约）                |
-| `search` / `node` / `callees`（p50）   | **8–9 ms**（**快 25×**）                                                                                | 215 ms                                | –                                      |
-| `explore` 延迟（p50）                  | **239 ms**（定位仅 `72 ms`）                                                                            | 1.8 s                                 | –                                      |
-| 自然语言定位（名称 / 文件召回率）      | **58% / 63%**（**82%** 命中 ≥1 目标文件）                                                               | 7% / 4%（5% 命中）                    | 需接入 LLM 提供商                      |
-| 项目领域词典（`terms`）                | **是**（已声明短语 **17% → 96%**）                                                                      | 否（10%）                             | 否                                     |
-| 业务流程（`flows`）                    | **是**（`touched`、`check`、`draft`；55/55 验证通过）                                                   | 否                                    | 否                                     |
-| 增量 `sync`（no-op / 1 / 50 文件）     | **0.65 s / 1.9 s / 12.9 s**                                                                             | 3.3 s / 7.7 s / 28.7 s                | –                                      |
-| 同步期峰值内存                         | **70–525 MiB**（**低 10×–80×**）                                                                        | 5.5–5.7 GiB                           | –                                      |
-| 冷全量索引（20,039 文件）              | **223 s** 耗时 / **477 s** CPU（**1.5 GiB** RSS）                                                       | 231 s 耗时 / 924 s CPU（1.9 GiB RSS） | 70 分钟内未完成                        |
-| Guard Hooks & 本地 Viewer UI           | **是**（3 个项目级 hook + 10 视图 loopback UI）                                                         | 否                                    | 否                                     |
+### 1. 真实 AI Agent Token 效率（`o200k_base`，隔离 MCP 沙盒，零工具泄漏）
 
-在确定性调用者图谱上，RemGraph 与 `sunerpy/codegraph-rust` 逐个 symbol 完全一致（全部 57 组对比调
-用者集合 Jaccard 均为 **1.000**，精确名称 hit@1 同为 **0.88**），同时响应**快达 245×**，冷索引
-CPU 消耗接近减半，同步期内存降低 **10×–80×**。完整评测方法与原始运行数据：
-[Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison)。
+| 评测套件                                                                | 指标                      | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/zh/benchmarks) | `no-mcp`（`rg`+`read`）  | CodeGraph TS（`v1.6.7`）  | CodeGraph Rust（`v0.57.1`） |
+| :---------------------------------------------------------------------- | :------------------------ | :---------------------------------------------------------------------------------------------------------------: | :----------------------: | :-----------------------: | :-------------------------: |
+| **私有 Monorepo（249 万行）**<br>_9 项任务：3 代码 · 3 领域 · 3 业务流_ | **通过率**                |                                                     **9 / 9**                                                     |          8 / 9           |           6 / 9           |            9 / 9            |
+|                                                                         | **总 API Token**          |                                             **78,281** _(**−61.2%**)_                                             |         201,603          |     267,352 _(3.4×)_      |      444,907 _(5.7×)_       |
+|                                                                         | **实际内容 Token**        |                                             **34,624** _(**−80.9%**)_                                             |         181,449          |     238,621 _(6.9×)_      |      372,504 _(10.8×)_      |
+|                                                                         | **业务流任务（3 项）**    |                                           **23,349 tok** _(**−82.3%**)_                                           |       131,957 tok        |        198,776 tok        |         273,563 tok         |
+|                                                                         | **原始上下文字符**        |                                                     **87.1K**                                                     |     235.0K _(2.7×)_      |      440.1K _(5.1×)_      |       584.6K _(6.7×)_       |
+| **公开仓 `tokio`（9.3 万行）**<br>_9 项任务：6 代码 · 3 领域_           | **通过率 / API Token**    |                                                 **9/9 · 63,017**                                                  |    9/9 · **52,158**¹     |       9/9 · 80,275        |        9/9 · 119,669        |
+|                                                                         | **内容 Token / 原始字符** |                                              **27,663 · 45.3K 字符**                                              |   46,465 · 40.2K 字符    |   65,852 · 194.4K 字符    |    81,233 · 176.2K 字符     |
+| **多文件调研审计**<br>_249 万行，10 分制核验_                           | **质量 / API Token**      |                                        **9.5/10 · 198,937**² _(100% 路径)_                                        | 7.5/10 · 232,881 _(88%)_ | 9.5/10 · 319,437 _(100%)_ |      6.5/10 · 206,747       |
+
+_¹ 在预训练已覆盖的公开仓（`tokio`）上，`no-mcp` 零 MCP Schema 开销（未缓存总计 `52.2K` vs `63.0K`），但 RemGraph 的实际内容 Token 仍**低 40.5%**（`27.7K` vs `46.5K`），轮次更少（`3` vs `4`）。切到未公开的 249 万行私有仓后，`no-mcp` 增长 **3.87×**，RemGraph 仅增长 **1.24×**。_
+_² `9.5/10`（`198,937` Token）测自 RemGraph `v0.63` + Terms/Flows/Guard Hooks；第 3 轮单次试跑详见 [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison)。_
+
+### 2. 索引耗时、查询延迟、峰值内存与能力对比
+
+| 维度                                      | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/zh/benchmarks) | CodeGraph TS（`v1.6.7`）           | CodeGraph Rust（`v0.57.1`）       | Jakedismo（`1.0.0`）             |
+| :---------------------------------------- | :---------------------------------------------------------------------------------------------------------------- | :--------------------------------- | :-------------------------------- | :------------------------------- |
+| **运行时与体积**                          | **原生 Rust · 61.3 MiB · 7.8 ms** 启动                                                                            | Node 22 + WASM · 233.4 MiB · 74 ms | 原生 Rust · 63.0 MiB · **7.1 ms** | 原生 Rust + SurrealKV · 62.6 MiB |
+| **是否依赖外部 LLM / API**                | **否**（100% 本机 CPU + 32 MB 离线词向量）                                                                        | 否                                 | 否                                | 是（查询依赖 LLM）               |
+| **MCP `tools/list` Schema（`o200k`）**    | **1,025 tok**（5 工具）/ 1,197（含 flow 6 工具）                                                                  | **465 tok**（1 工具）              | 1,378 tok（4 工具）               | 940 tok（4 工具）                |
+| **`callers` / `impact` p50（42.4 万行）** | **13.7 ms / 15.9 ms**（**11–12 MiB** RSS）                                                                        | 94.8 ms / 94.7 ms（65–67 MiB）     | 125.9 ms / 128.4 ms（173 MiB）    | 非确定性                         |
+| **`node` / `search` p50（42.4 万行）**    | **13.1 ms / 11.9 ms**                                                                                             | 118.9 ms / 93.0 ms                 | 29.3 ms / 29.1 ms                 | –                                |
+| **`explore` p50（`--skeleton`）**         | **136 ms**（42.4 万行）· **18.9 ms** 目录（249 万行）                                                             | 511 ms（338 MiB RSS）              | 204 ms（177 MiB RSS）             | –                                |
+| **冷索引 — `TypeScript`（42.4 万行）**    | **17.9 s**（AST）/ **22.0 s**（+语义，624 MiB）                                                                   | 86.0 s（1.84 GiB RSS）             | **14.8 s**（仅 AST，507 MiB）     | **超时（>180 s）**               |
+| **冷索引 — 249 万行（峰值内存 · 耗时）**  | **1.09 GiB** · 157–195 s _（+100% 语义）_                                                                         | 5.62 GiB · **60.1 s** _（仅 AST）_ | 1.53 GiB · 115.5 s _（仅 AST）_   | 未完成                           |
+| **增量 `sync`（42.4 万行：1 / 10 文件）** | **60–68 ms / 6.2 s**（522 MiB）                                                                                   | 173.7 s / **超时（>180 s）**       | 185 ms / 19.4 s（1.0 GiB）        | –                                |
+| **多 worktree（`layer-lens`）**           | **是**（**8.1 s · +3.0 MiB**，小 980×）                                                                           | 否（每个 worktree 全量复制）       | 否（每个 worktree 全量复制）      | 否                               |
+| **业务术语 `terms`、`flows` 与守护钩子**  | **是**（17% → 96% 命中，CI 检查，3 钩子）                                                                         | 否                                 | 否                                | 否                               |
+| **`callers` 图谱一致度（Jaccard）**       | **1.000** 对比 CodeGraph Rust（全部 4 个公开仓）                                                                  | 0.498–0.942                        | 1.000（参照基线）                 | –                                |
+
+交互式图表与分场景拆解：[remgraph.xyz/zh/benchmarks](https://remgraph.xyz/zh/benchmarks) ·
+完整评测方法与原始数据：[Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison)。
 
 ---
 

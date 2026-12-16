@@ -409,34 +409,51 @@ Hướng dẫn: [Giữ index luôn mới](https://remgraph.xyz/vi/docs/guide/kee
 
 ---
 
-## Benchmarks <a href="https://remgraph.xyz/docs/dev/benchmark-comparison"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/dev/benchmark-comparison%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Đọc Benchmark Comparison trên remgraph.xyz" /></a>
+## Benchmarks <a href="https://remgraph.xyz/vi/benchmarks"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/vi/benchmarks%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Xem Benchmark tương tác trên remgraph.xyz" /></a>
 
-Đo kiểm trên cùng một monorepo production **39,451 file** (**20,039** file mã nguồn được index,
-**362K** node, **1.08M** edge) so với [sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust)
-và [Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust):
+Đo kiểm trên Apple M4 Pro (12 nhân, 48 GB RAM) qua **4 kho mã mở** (`fd`, `express`, `tokio` 93K
+LOC, `microsoft/TypeScript` 424K LOC) và một **monorepo doanh nghiệp nội bộ 2.49M LOC** (11,842 file
+mã nguồn, 273K node, 842K cạnh — chưa xuất hiện trong dữ liệu pre-train), đối chiếu với `no-mcp`
+(`glob` + `rg` + `read`), **CodeGraph TS** ([colbymchenry/codegraph](https://github.com/colbymchenry/codegraph),
+`v1.6.7`), **CodeGraph Rust** ([sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust),
+`v0.57.1`) và **Jakedismo** ([Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust),
+`1.0.0`).
 
-| Hạng mục                                   | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/vi/) | sunerpy/codegraph-rust                     | Jakedismo/codegraph-rust                |
-| :----------------------------------------- | :------------------------------------------------------------------------------------------------------ | :----------------------------------------- | :-------------------------------------- |
-| Kiến trúc                                  | Graph xác định + embedding tĩnh 32 MB + Layer-Lens                                                      | Graph xác định, không có mô hình ngữ nghĩa | SurrealDB graph + embedding + LLM agent |
-| Yêu cầu LLM / API ngoài                    | **Không** (100% cục bộ, thuần CPU)                                                                      | Không                                      | Có (Ollama, OpenAI, Anthropic, …)       |
-| Truy cập multi-agent đồng thời             | **Có** (shared warm daemon + WAL + fallback)                                                            | CLI đơn tiến trình / reader tách rời       | Lock nhúng một client                   |
-| Index đa worktree (`layer-lens`)           | **Có** (**8.1 s · 3.0 MiB** / ticket; hub `main` sạch)                                                  | Không (copy toàn bộ mỗi worktree)          | Không                                   |
-| Độ trễ `callers` / `impact` (p50 / p95)    | **9 ms / 23–26 ms** (**nhanh hơn 245×**)                                                                | 2.2 s / 25.6 s                             | Không xác định (phụ thuộc LLM)          |
-| `search` / `node` / `callees` (p50)        | **8–9 ms** (**nhanh hơn 25×**)                                                                          | 215 ms                                     | –                                       |
-| Độ trễ `explore` (p50)                     | **239 ms** (`72 ms` định vị)                                                                            | 1.8 s                                      | –                                       |
-| Định vị bằng ngôn ngữ tự nhiên (name/file) | **58% / 63%** (**82%** trúng ≥1 file mục tiêu)                                                          | 7% / 4% (5% hit)                           | Cần nhà cung cấp LLM                    |
-| Từ vựng dự án (`terms`)                    | **Có** (**17% → 96%** trên cụm từ khai báo)                                                             | Không (10%)                                | Không                                   |
-| Luồng nghiệp vụ (`flows`)                  | **Có** (`touched`, `check`, `draft`; 55/55 xác thực)                                                    | Không                                      | Không                                   |
-| Incremental `sync` (no-op / 1 / 50 file)   | **0.65 s / 1.9 s / 12.9 s**                                                                             | 3.3 s / 7.7 s / 28.7 s                     | –                                       |
-| Peak RAM khi sync                          | **70–525 MiB** (**thấp hơn 10×–80×**)                                                                   | 5.5–5.7 GiB                                | –                                       |
-| Cold full index (20,039 file)              | **223 s** wall / **477 s** CPU (**1.5 GiB** RSS)                                                        | 231 s wall / 924 s CPU (1.9 GiB RSS)       | Không hoàn thành trong 70 phút          |
-| Guard Hooks & Local Viewer UI              | **Có** (3 hook cục bộ + Viewer UI 10 view trên loopback)                                                | Không                                      | Không                                   |
+### 1. Hiệu quả Token AI Agent thực tế (`o200k_base`, sandbox MCP cách ly, 0 rò rỉ tool)
 
-Trên đồ thị caller xác định, RemGraph khớp hoàn toàn với `sunerpy/codegraph-rust` tới từng symbol
-(Jaccard **1.000** trên cả 57 tập caller đối chiếu và cùng tỉ lệ exact-name hit@1 **0.88**) trong
-khi trả kết quả **nhanh hơn tới 245×**, giảm gần một nửa CPU lúc cold-index và dùng **ít hơn
-10×–80× RAM** khi sync. Phương pháp đầy đủ và số liệu thô:
-[Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison).
+| Bộ benchmark                                                              | Chỉ số                         | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/vi/benchmarks) |  `no-mcp` (`rg`+`read`)  |  CodeGraph TS (`v1.6.7`)  | CodeGraph Rust (`v0.57.1`) |
+| :------------------------------------------------------------------------ | :----------------------------- | :---------------------------------------------------------------------------------------------------------------: | :----------------------: | :-----------------------: | :------------------------: |
+| **Monorepo nội bộ (2.49M LOC)**<br>_9 tác vụ: 3 Code · 3 Domain · 3 Flow_ | **Tỉ lệ đạt**                  |                                                     **9 / 9**                                                     |          8 / 9           |           6 / 9           |           9 / 9            |
+|                                                                           | **Tổng API token**             |                                             **78,281** _(**−61.2%**)_                                             |         201,603          |     267,352 _(3.4×)_      |      444,907 _(5.7×)_      |
+|                                                                           | **Token nội dung thực**        |                                             **34,624** _(**−80.9%**)_                                             |         181,449          |     238,621 _(6.9×)_      |     372,504 _(10.8×)_      |
+|                                                                           | **3 tác vụ Business Flow**     |                                           **23,349 tok** _(**−82.3%**)_                                           |       131,957 tok        |        198,776 tok        |        273,563 tok         |
+|                                                                           | **Ngữ cảnh thô (ký tự)**       |                                                     **87.1K**                                                     |     235.0K _(2.7×)_      |      440.1K _(5.1×)_      |      584.6K _(6.7×)_       |
+| **`tokio` công khai (93K LOC)**<br>_9 tác vụ: 6 Code · 3 Domain_          | **Đạt / API token**            |                                                 **9/9 · 63,017**                                                  |    9/9 · **52,158**¹     |       9/9 · 80,275        |       9/9 · 119,669        |
+|                                                                           | **Token nội dung / Ký tự thô** |                                             **27,663 · 45.3K ký tự**                                              |   46,465 · 40.2K ký tự   |   65,852 · 194.4K ký tự   |   81,233 · 176.2K ký tự    |
+| **Rà soát mã nguồn đa file**<br>_2.49M LOC, thang 10 điểm_                | **Chất lượng / API token**     |                                     **9.5/10 · 198,937**² _(100% đường dẫn)_                                      | 7.5/10 · 232,881 _(88%)_ | 9.5/10 · 319,437 _(100%)_ |      6.5/10 · 206,747      |
+
+_¹ Trên repo mở quen thuộc (`tokio`), `no-mcp` không tốn MCP schema (`52.2K` vs `63.0K` tổng chưa cache), nhưng RemGraph vẫn gửi **ít hơn 40.5% token nội dung thực** (`27.7K` vs `46.5K`) trong ít turn hơn (`3` vs `4`). Sang monorepo nội bộ 2.49M LOC, `no-mcp` tăng **3.87×** trong khi RemGraph chỉ tăng **1.24×**._
+_² Điểm `9.5/10` ở mức `198,937` token đo trên RemGraph `v0.63` + Terms/Flows/Guard Hooks; xem chi tiết lần chạy Đợt 3 tại [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison)._
+
+### 2. Lập chỉ mục, Độ trễ truy vấn, RAM & Năng lực
+
+| Hạng mục                                          | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/vi/benchmarks) | CodeGraph TS (`v1.6.7`)            | CodeGraph Rust (`v0.57.1`)         | Jakedismo (`1.0.0`)         |
+| :------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------- | :--------------------------------- | :--------------------------------- | :-------------------------- |
+| **Runtime & dung lượng**                          | **Rust thuần · 61.3 MiB · 7.8 ms** khởi động                                                                      | Node 22 + WASM · 233.4 MiB · 74 ms | Rust thuần · 63.0 MiB · **7.1 ms** | Rust + SurrealKV · 62.6 MiB |
+| **Yêu cầu LLM / API ngoài**                       | **Không** (100% CPU cục bộ + embedding 32 MB)                                                                     | Không                              | Không                              | Có (truy vấn phụ thuộc LLM) |
+| **MCP `tools/list` schema (`o200k`)**             | **1,025 tok** (5 tool) / 1,197 (6 khi có flow)                                                                    | **465 tok** (1 tool)               | 1,378 tok (4 tool)                 | 940 tok (4 tool)            |
+| **Độ trễ `callers` / `impact` p50 (424K)**        | **13.7 ms / 15.9 ms** (**11–12 MiB** RSS)                                                                         | 94.8 ms / 94.7 ms (65–67 MiB)      | 125.9 ms / 128.4 ms (173 MiB)      | Phi tất định                |
+| **Độ trễ `node` / `search` p50 (424K)**           | **13.1 ms / 11.9 ms**                                                                                             | 118.9 ms / 93.0 ms                 | 29.3 ms / 29.1 ms                  | –                           |
+| **Độ trễ `explore` p50 (`--skeleton`)**           | **136 ms** (424K) · **18.9 ms** thư mục (2.49M)                                                                   | 511 ms (338 MiB RSS)               | 204 ms (177 MiB RSS)               | –                           |
+| **Cold index — `TypeScript` (424K LOC)**          | **17.9 s** (AST) / **22.0 s** (+sem, 624 MiB)                                                                     | 86.0 s (1.84 GiB RSS)              | **14.8 s** (chỉ AST, 507 MiB)      | **Quá giờ (>180 s)**        |
+| **Cold index — 2.49M LOC (Peak RAM · Thời gian)** | **1.09 GiB** · 157–195 s _(+100% semantic)_                                                                       | 5.62 GiB · **60.1 s** _(chỉ AST)_  | 1.53 GiB · 115.5 s _(chỉ AST)_     | Không hoàn thành            |
+| **Incremental `sync` (424K: 1 / 10 file)**        | **60–68 ms / 6.2 s** (522 MiB)                                                                                    | 173.7 s / **Quá giờ (>180 s)**     | 185 ms / 19.4 s (1.0 GiB)          | –                           |
+| **Đa worktree (`layer-lens`)**                    | **Có** (**8.1 s · +3.0 MiB**, nhỏ hơn 980×)                                                                       | Không (copy toàn bộ mỗi worktree)  | Không (copy toàn bộ mỗi worktree)  | Không                       |
+| **`terms`, `flows` & Guard Hooks**                | **Có** (17% → 96% hit, kiểm tra CI, 3 hook)                                                                       | Không                              | Không                              | Không                       |
+| **Độ khớp đồ thị `callers` (Jaccard)**            | **1.000** so với CodeGraph Rust (cả 4 repo mở)                                                                    | 0.498–0.942                        | 1.000 (chuẩn đối chiếu)            | –                           |
+
+Biểu đồ tương tác & phân tách tác vụ: [remgraph.xyz/vi/benchmarks](https://remgraph.xyz/vi/benchmarks) ·
+Phương pháp đầy đủ và dữ liệu gốc: [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison).
 
 ---
 
