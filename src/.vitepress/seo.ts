@@ -47,7 +47,7 @@ export const LOCALE_SEO: Record<
     ogLocale: "zh_CN",
     homeTitle: "RemGraph — 节省 61% AI Agent Token | 本机代码图谱与 Layer-Lens",
     description:
-      "为 AI coding agent 节省 61% API Token 成本（内容 Token 降 80.9%）并减少幻觉。本机 Rust 代码图谱，内置 Layer-Lens 多工作树、Terms、Flows 与 MCP。",
+      "为 AI coding agent 节省 61% API Token 成本（内容 Token 降 80.9%）。100% 本机 Rust 运行、零数据外泄，内置 Layer-Lens 多工作树、Terms、Flows 与 MCP。",
     ogImage: "/og/rem-graph-zh.png",
     ogImageAlt:
       "RemGraph：节省 61% AI Agent Token 的本机确定性代码图谱、Terms、Flows、多工作树 Layer-Lens 与 CLI/MCP 架构图",
@@ -57,7 +57,7 @@ export const LOCALE_SEO: Record<
     ogLocale: "en_US",
     homeTitle: "RemGraph — Cut AI Agent Tokens by 61% | Local Code Graph & Layer-Lens",
     description:
-      "Save 61% on AI coding agent API tokens (−80.9% content) and curb hallucinations. Local Rust code graph with Layer-Lens worktrees, Terms, Flows & MCP.",
+      "Save 61% on AI coding agent API tokens (−80.9% content). 100% local Rust code graph with zero data leaving your machine, Layer-Lens worktrees, Terms, Flows & MCP.",
     ogImage: "/og/rem-graph-en.png",
     ogImageAlt:
       "RemGraph: local Rust code graph cutting AI agent tokens by 61%, with Terms, Flows, branch-isolated Layer-Lens, and CLI/MCP diagram",
@@ -67,7 +67,7 @@ export const LOCALE_SEO: Record<
     ogLocale: "vi_VN",
     homeTitle: "RemGraph — Giảm 61% Token AI Agent | Đồ thị mã nguồn cục bộ & Layer-Lens",
     description:
-      "Tiết kiệm 61% chi phí API token cho AI coding agent (−80.9% token nội dung), hạn chế hallucination. Đồ thị mã nguồn Rust cục bộ với Layer-Lens, Terms, Flows & MCP.",
+      "Tiết kiệm 61% chi phí API token cho AI coding agent (−80.9% token nội dung). Chạy 100% cục bộ bằng Rust, không gửi bất kỳ dữ liệu nào ra ngoài, kèm Layer-Lens, Terms, Flows & MCP.",
     ogImage: "/og/rem-graph-vi.png",
     ogImageAlt:
       "RemGraph: đồ thị mã nguồn cục bộ giúp giảm 61% token AI agent, cùng Terms, Flows, Layer-Lens tách nhánh và sơ đồ CLI/MCP",

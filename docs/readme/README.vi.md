@@ -8,7 +8,7 @@
 
 **Code graph engine cục bộ cho AI coding agent và lập trình viên.**
 
-_Cắt giảm 61% chi phí API token, giữ context gọn sạch và hạn chế hallucination bằng đồ thị gọi hàm xác định, từ vựng đội ngũ và luồng nghiệp vụ đã kiểm chứng._<br />
+_Cắt giảm 61% chi phí API token và giữ context gọn sạch. Chạy 100% cục bộ không rò rỉ bất kỳ dữ liệu nào ra ngoài, dựa trên đồ thị gọi hàm xác định, từ vựng đội ngũ và luồng nghiệp vụ đã kiểm chứng._<br />
 _Một binary Rust duy nhất: truy vấn mili giây trên mọi Git branch, Layer-Lens worktree, embedding offline, Guard Hooks và RemGraph Viewer UI._
 
 <p>
@@ -89,18 +89,18 @@ template, mô hình embedding offline tuỳ chọn 32 MB, cùng MCP stdio/HTTP c
 Vì RemGraph xây dựng đồ thị mã nguồn bền vững kết hợp cùng `terms`, `flows` và `layer-lens`, công cụ
 này tham gia được vào nhiều quy trình kỹ thuật chứ không chỉ tìm kiếm code. Ở mọi kịch bản dưới đây,
 agent đọc đúng symbol và chuỗi gọi đã kiểm chứng thay vì đoán mò từ log grep dài: tiết kiệm token và
-chi phí API, giữ context gọn sạch, hạn chế hallucination, rút ngắn thời gian phát triển và giảm tải
-RAM/CPU trên máy.
+chi phí API, giữ context gọn sạch, chạy 100% cục bộ không rò rỉ bất kỳ dữ liệu nào ra ngoài, rút
+ngắn thời gian phát triển và giảm tải RAM/CPU trên máy.
 
-| Ứng dụng                                  | Cách RemGraph tham gia                                                                                                                                                                         | Lệnh & góc nhìn dùng                                        |
-| :---------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
-| **Coding với AI gọn context, ít ảo giác** | Đưa vào model khung cấu trúc gọn, caller chính xác và flow đã kiểm chứng thay vì đổ file nghìn dòng. Giảm 61.2% API token (−80.9% token nội dung), tiết kiệm chi phí và hạn chế hallucination. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
-| **Knowledge base theo từng feature**      | Phát hiện chính xác feature hoặc flow nào bị thay đổi trên commit/PR, rồi chỉ kích hoạt làm mới tài liệu cho đúng phạm vi đó thay vì dựng lại toàn bộ repo.                                    | `flows touched`, `impact`, `explore`                        |
-| **Review local & review PR nhanh, gọn**   | Kiểm tra phạm vi ảnh hưởng, caller trực tiếp và các luồng nghiệp vụ liên quan trong vài mili giây ngay trên máy hoặc trong CI — nhanh, tiết kiệm và an toàn hơn để LLM tự đoán diff.           | `callers`, `impact`, `flows touched --base origin/main`     |
-| **Thay thế công cụ agent memory**         | Lưu từ vựng đội ngũ trong `terms` và luồng nghiệp vụ trong `flows` để agent nắm ngay hành vi hệ thống từ lượt đầu, gắn chặt vào code thật thay vì bộ nhớ vector dễ lệch.                       | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
-| **Dọn dẹp dead code an toàn**             | Rà soát các symbol không được tham chiếu với bộ lọc loại trừ tường minh và kiểm tra lại caller trước khi xoá mã cũ.                                                                            | RemGraph Viewer UI (`#/dead-code`), `callers`, `impact`     |
-| **Di trú ngôn ngữ & chuyển sang Rust**    | Chuyển repo JS, Python hay Electron sang Rust hoặc ứng dụng native? Dựa vào 38 bộ phân tích ngôn ngữ, Architecture Map và `flows` để bám sát mọi điểm vào và ranh giới nghiệp vụ.              | `#/architecture`, `#/flow`, `flows`, 38 language extractors |
-| **Phát triển song song nhiều agent**      | Chạy đồng thời các agent code, review và tài liệu trên các layer `git worktree` cô lập (`8.1 s · 3.0 MiB` mỗi nhánh) dùng chung một daemon, không tốn hàng GB RAM nhân bản index.              | `init --parent`, `layers`, shared daemon                    |
+| Ứng dụng                                     | Cách RemGraph tham gia                                                                                                                                                                                     | Lệnh & góc nhìn dùng                                        |
+| :------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| **Coding với AI gọn context, không rò data** | Đưa vào model khung cấu trúc gọn, caller chính xác và flow đã kiểm chứng thay vì đổ file nghìn dòng. Giảm 61.2% API token (−80.9% token nội dung), tối ưu chi phí và chạy 100% cục bộ không rò rỉ dữ liệu. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
+| **Knowledge base theo từng feature**         | Phát hiện chính xác feature hoặc flow nào bị thay đổi trên commit/PR, rồi chỉ kích hoạt làm mới tài liệu cho đúng phạm vi đó thay vì dựng lại toàn bộ repo.                                                | `flows touched`, `impact`, `explore`                        |
+| **Review local & review PR nhanh, gọn**      | Kiểm tra phạm vi ảnh hưởng, caller trực tiếp và các luồng nghiệp vụ liên quan trong vài mili giây ngay trên máy hoặc trong CI — nhanh, tiết kiệm và an toàn hơn để LLM tự đoán diff.                       | `callers`, `impact`, `flows touched --base origin/main`     |
+| **Thay thế công cụ agent memory**            | Lưu từ vựng đội ngũ trong `terms` và luồng nghiệp vụ trong `flows` để agent nắm ngay hành vi hệ thống từ lượt đầu, gắn chặt vào code thật thay vì bộ nhớ vector dễ lệch.                                   | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
+| **Dọn dẹp dead code an toàn**                | Rà soát các symbol không được tham chiếu với bộ lọc loại trừ tường minh và kiểm tra lại caller trước khi xoá mã cũ.                                                                                        | RemGraph Viewer UI (`#/dead-code`), `callers`, `impact`     |
+| **Di trú ngôn ngữ & chuyển sang Rust**       | Chuyển repo JS, Python hay Electron sang Rust hoặc ứng dụng native? Dựa vào 38 bộ phân tích ngôn ngữ, Architecture Map và `flows` để bám sát mọi điểm vào và ranh giới nghiệp vụ.                          | `#/architecture`, `#/flow`, `flows`, 38 language extractors |
+| **Phát triển song song nhiều agent**         | Chạy đồng thời các agent code, review và tài liệu trên các layer `git worktree` cô lập (`8.1 s · 3.0 MiB` mỗi nhánh) dùng chung một daemon, không tốn hàng GB RAM nhân bản index.                          | `init --parent`, `layers`, shared daemon                    |
 
 > [!TIP]
 > **Dùng Business Flows như bộ nhớ xác định cho agent (và hướng mở rộng sắp tới):**

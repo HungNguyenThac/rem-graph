@@ -8,7 +8,7 @@
 
 **The local code graph engine for AI coding agents and developers.**
 
-_Cut API token costs by 61%, shrink noisy context, and curb hallucinations with deterministic call graphs, team terms, and verified business flows._<br />
+_Cut API token costs by 61% and keep agent context lean. Runs 100% locally with zero data leaving your machine, powered by deterministic call graphs, team terms, and verified business flows._<br />
 _One native Rust binary: millisecond queries across every Git branch, Layer-Lens worktrees, offline embeddings, Guard Hooks, and RemGraph Viewer UI._
 
 <p>
@@ -89,12 +89,12 @@ offline embedding model, and stdio/HTTP MCP for 15+ coding agents.
 Because RemGraph maintains a persistent code graph alongside `terms`, `flows`, and `layer-lens`, it
 fits into everyday workflows well beyond code search. Across every scenario below, agents read
 verified symbols and call paths instead of guessing from noisy grep dumps: cutting token bills,
-keeping context lean, curbing hallucinations, speeding up delivery, and lowering laptop RAM/CPU
-load.
+keeping context lean, staying 100% local with zero data leaks, speeding up delivery, and lowering
+laptop RAM/CPU load.
 
 | Use case                             | How RemGraph fits in                                                                                                                                                                            | Tools & views used                                          |
 | :----------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
-| **Lean-context AI coding**           | Send agents compact skeletons, exact callers, and verified flows instead of 1,000-line file dumps. Cuts API tokens by 61.2% (−80.9% content tokens), lowers API cost, and curbs hallucinations. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
+| **Lean-context AI coding**           | Send agents compact skeletons, exact callers, and verified flows instead of 1,000-line file dumps. Cuts API tokens by 61.2% (−80.9% content tokens) and runs 100% locally with zero data leaks. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
 | **Scoped feature knowledge base**    | Detect which feature or flow a commit touched and trigger doc/wiki refreshes only for that affected scope instead of regenerating the whole repo.                                               | `flows touched`, `impact`, `explore`                        |
 | **Fast local & PR code review**      | Check blast radius, exact callers, and touched business flows locally or in CI in milliseconds. Cheaper, faster, and safer than having an LLM guess side effects from a raw diff.               | `callers`, `impact`, `flows touched --base origin/main`     |
 | **Deterministic agent memory**       | Store team vocabulary in `terms` and end-to-end pipelines in `flows` so agents recall real system behavior from prompt one, anchored to live code instead of drifting vector memories.          | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
