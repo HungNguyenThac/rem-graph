@@ -91,7 +91,9 @@ export function buildHeroChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
               afterBody: (items) => {
                 const r = rows[items[0]?.dataIndex ?? 0];
                 return r
-                  ? [`${ui.totalLabel}: ${fmtNum(r.totalTokens)} ${ui.tokUnit} (${r.deltaLabel}) · ${r.passRate}`]
+                  ? [
+                      `${ui.totalLabel}: ${fmtNum(r.totalTokens)} ${ui.tokUnit} (${r.deltaLabel}) · ${r.passRate}`,
+                    ]
                   : [];
               },
             },

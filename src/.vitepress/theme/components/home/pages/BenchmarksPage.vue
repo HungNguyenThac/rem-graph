@@ -204,7 +204,11 @@ const rowCells = (row: (typeof copy.value.page.matrixRows)[number]): MatrixCell[
           :aria-label="copy.page.matrixHeading"
           class="rgh-cmp-table-wrap rgh-bm-matrix-shell">
           <table class="rgh-cmp-table rgh-bm-matrix-table">
-            <caption class="rgh-sr-only">{{ copy.page.matrixHeading }}</caption>
+            <caption class="rgh-sr-only">
+              {{
+                copy.page.matrixHeading
+              }}
+            </caption>
             <thead>
               <tr>
                 <th
@@ -228,8 +232,18 @@ const rowCells = (row: (typeof copy.value.page.matrixRows)[number]): MatrixCell[
                     cell.tone ? `rgh-bm-cell-${cell.tone}` : undefined,
                   ]">
                   <span class="rgh-bm-cell-inner">
-                    <span v-if="cell.tone === 'best'" class="rgh-bm-tone-mark is-best" aria-hidden="true">✓</span>
-                    <span v-else-if="cell.tone === 'worst'" class="rgh-bm-tone-mark is-worst" aria-hidden="true">▲</span>
+                    <span
+                      v-if="cell.tone === 'best'"
+                      class="rgh-bm-tone-mark is-best"
+                      aria-hidden="true"
+                      >✓</span
+                    >
+                    <span
+                      v-else-if="cell.tone === 'worst'"
+                      class="rgh-bm-tone-mark is-worst"
+                      aria-hidden="true"
+                      >▲</span
+                    >
                     <span>{{ cell.text }}</span>
                     <span v-if="cell.tone === 'best'" class="rgh-sr-only">
                       ({{ copy.ui.bestBadgeSr }})

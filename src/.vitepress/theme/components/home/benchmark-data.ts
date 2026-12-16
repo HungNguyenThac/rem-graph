@@ -1,6 +1,10 @@
 import type { HomeLocale } from "./data";
 
-export type BenchmarkChartId = "monorepo-tokens" | "pretraining-trap" | "latency-ram" | "suite-audit";
+export type BenchmarkChartId =
+  | "monorepo-tokens"
+  | "pretraining-trap"
+  | "latency-ram"
+  | "suite-audit";
 export type MatrixCellTone = "best" | "worst";
 
 export interface MatrixCell {
@@ -324,7 +328,8 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
       peakRssLabel: "Peak RSS (GiB)",
       qualityLabel: "Quality",
       verifiedPathsLabel: "Verified paths",
-      noJsFallback: "Enable JavaScript to view the interactive chart, or open the raw data table below.",
+      noJsFallback:
+        "Enable JavaScript to view the interactive chart, or open the raw data table below.",
       legendContent: "Actual content tokens (code & tool payloads)",
       legendOverhead: "System, MCP schema, history replay & thinking",
       bestBadgeSr: "Best in row",
@@ -457,8 +462,10 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
         takeaway:
           "RemGraph finishes 9/9 tasks in 78.3K API tokens: 61.2% less than grep+read, 70.7% less than CodeGraph TS, and 82.4% less than CodeGraph Rust, with 80.9% fewer content tokens.",
         corpus: "Private enterprise monorepo (2.49M LOC, 11,842 files, 273K nodes, 842K edges).",
-        setup: "gemini-4-hydrogen-low, o200k_base tokenizer, isolated git sandboxes with PreToolUse deny-all hook (0 built-in tool leaks).",
-        tradeoff: "RemGraph uses declared Terms + Flows for domain navigation; raw shell grep+read pays 0 MCP schema overhead yet still burns 2.58× more total tokens.",
+        setup:
+          "gemini-4-hydrogen-low, o200k_base tokenizer, isolated git sandboxes with PreToolUse deny-all hook (0 built-in tool leaks).",
+        tradeoff:
+          "RemGraph uses declared Terms + Flows for domain navigation; raw shell grep+read pays 0 MCP schema overhead yet still burns 2.58× more total tokens.",
       },
       "pretraining-trap": {
         label: "Public vs Private Trap",
@@ -468,9 +475,12 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
           "Slope comparison of total API tokens on public tokio (93K LOC, seen in pretraining) versus a private 2.49M LOC enterprise monorepo (zero memorization).",
         takeaway:
           "Across a 27× larger unseen codebase, RemGraph grows only 1.24× (63.0K → 78.3K, 9/9). Bare grep+read jumps 3.87× (52.2K → 201.6K, 8/9) and CodeGraph TS drops to 6/9 at 267.4K.",
-        corpus: "Public tokio (93K LOC, 9 tasks) vs private enterprise monorepo (2.49M LOC, 9 tasks).",
-        setup: "Identical harness, model, and tokenizer on both repositories so only codebase size and pretraining familiarity vary.",
-        tradeoff: "On memorized public tokio, grep+read pays 0 MCP schema tokens (52.2K vs 63.0K uncached total), yet RemGraph still sends 40.5% fewer content tokens (27.7K vs 46.5K).",
+        corpus:
+          "Public tokio (93K LOC, 9 tasks) vs private enterprise monorepo (2.49M LOC, 9 tasks).",
+        setup:
+          "Identical harness, model, and tokenizer on both repositories so only codebase size and pretraining familiarity vary.",
+        tradeoff:
+          "On memorized public tokio, grep+read pays 0 MCP schema tokens (52.2K vs 63.0K uncached total), yet RemGraph still sends 40.5% fewer content tokens (27.7K vs 46.5K).",
       },
       "latency-ram": {
         label: "Latency & Peak RAM",
@@ -480,9 +490,12 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
           "Median cold CLI query latency on TypeScript (424K LOC) alongside full cold-index peak resident memory on the 2.49M LOC monorepo.",
         takeaway:
           "RemGraph answers callers in 13.7 ms (9.2× faster than CodeGraph Rust, 6.9× faster than CodeGraph TS) and indexes 2.49M LOC with offline semantic embeddings in 1.09 GiB RAM, fitting safely on a 16 GB laptop alongside an IDE.",
-        corpus: "microsoft/TypeScript (424K LOC) for CLI latency; 2.49M LOC monorepo for peak cold-index RAM.",
-        setup: "Cold CLI process per call and /usr/bin/time -l peak RSS on isolated APFS clones (REM_GRAPH_NO_DAEMON=1).",
-        tradeoff: "CodeGraph TS (60.1 s) and CodeGraph Rust (115.5 s) finish 2.49M LOC cold-index wall time faster by skipping embeddings; RemGraph indexes AST + embeddings in 157–195 s, while 10-file incremental sync takes 6.2 s vs 19.4 s (CodeGraph Rust) and >180 s timeout (CodeGraph TS).",
+        corpus:
+          "microsoft/TypeScript (424K LOC) for CLI latency; 2.49M LOC monorepo for peak cold-index RAM.",
+        setup:
+          "Cold CLI process per call and /usr/bin/time -l peak RSS on isolated APFS clones (REM_GRAPH_NO_DAEMON=1).",
+        tradeoff:
+          "CodeGraph TS (60.1 s) and CodeGraph Rust (115.5 s) finish 2.49M LOC cold-index wall time faster by skipping embeddings; RemGraph indexes AST + embeddings in 157–195 s, while 10-file incremental sync takes 6.2 s vs 19.4 s (CodeGraph Rust) and >180 s timeout (CodeGraph TS).",
       },
       "suite-audit": {
         label: "Task Breakdown & Audit",
@@ -492,9 +505,12 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
           "Left: 2.49M LOC API token split across Code (3), Domain (3), and Business Flow (3) tasks. Right: multi-file codebase audit comparing API tokens and verified 10-point quality scores.",
         takeaway:
           "Savings widen sharply as tasks cross module boundaries: on Business Flows, RemGraph uses 23.3K tokens vs 132.0K (no-mcp), 198.8K (CodeGraph TS), and 273.6K (CodeGraph Rust). On the multi-file audit, RemGraph ties CodeGraph TS at 9.5/10 while spending 37.7% fewer tokens.",
-        corpus: "2.49M LOC private enterprise monorepo — 9 scoped tasks (Suite B) + 10-point multi-file research audit (Suite C).",
-        setup: "Same isolated MCP sandboxes (0 built-in leaks) on Suite B; standard coding-agent workflow with local file reads allowed on Suite C.",
-        tradeoff: "CodeGraph Rust finished the research audit in 206.7K tokens but scored 6.5/10 due to a false claim; CodeGraph TS matched 9.5/10 but consumed 319.4K tokens (178.3K raw chars).",
+        corpus:
+          "2.49M LOC private enterprise monorepo — 9 scoped tasks (Suite B) + 10-point multi-file research audit (Suite C).",
+        setup:
+          "Same isolated MCP sandboxes (0 built-in leaks) on Suite B; standard coding-agent workflow with local file reads allowed on Suite C.",
+        tradeoff:
+          "CodeGraph Rust finished the research audit in 206.7K tokens but scored 6.5/10 due to a false claim; CodeGraph TS matched 9.5/10 but consumed 319.4K tokens (178.3K raw chars).",
       },
     },
     monorepo: {
@@ -671,7 +687,8 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
       auditHeading: "Multi-File Research Audit (2.49M LOC)",
       auditSub: "Total API tokens (bars) + verified 10-point audit rubric score",
       auditBadge: "9.5/10 · 198.9K TOK",
-      auditAria: "Horizontal bar chart comparing multi-file research audit tokens and quality scores",
+      auditAria:
+        "Horizontal bar chart comparing multi-file research audit tokens and quality scores",
       armLabels: {
         remgraph: "RemGraph",
         noMcp: "no-mcp",
@@ -967,8 +984,10 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
         takeaway:
           "RemGraph hoàn thành 9/9 tác vụ với 78.3K API token: thấp hơn 61.2% so với grep+read, 70.7% so với CodeGraph TS và 82.4% so với CodeGraph Rust, đồng thời giảm 80.9% token nội dung.",
         corpus: "Monorepo doanh nghiệp nội bộ (2.49M LOC, 11,842 file, 273K node, 842K cạnh).",
-        setup: "gemini-4-hydrogen-low, tokenizer o200k_base, sandbox git cách ly kèm PreToolUse hook chặn tool mặc định (0 rò rỉ tool).",
-        tradeoff: "RemGraph tận dụng Terms + Flows khai báo theo nghiệp vụ; grep+read thuần không tốn MCP schema nhưng vẫn tiêu thụ tổng token gấp 2.58×.",
+        setup:
+          "gemini-4-hydrogen-low, tokenizer o200k_base, sandbox git cách ly kèm PreToolUse hook chặn tool mặc định (0 rò rỉ tool).",
+        tradeoff:
+          "RemGraph tận dụng Terms + Flows khai báo theo nghiệp vụ; grep+read thuần không tốn MCP schema nhưng vẫn tiêu thụ tổng token gấp 2.58×.",
       },
       "pretraining-trap": {
         label: "Bẫy Repo Pre-train",
@@ -979,8 +998,10 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
         takeaway:
           "Khi mã nguồn lớn gấp 27× và không nằm trong trí nhớ model, RemGraph chỉ tăng 1.24× (63.0K → 78.3K, 9/9). Trong khi đó grep+read tăng 3.87× (52.2K → 201.6K, còn 8/9) và CodeGraph TS tụt xuống 6/9 ở mức 267.4K.",
         corpus: "tokio công khai (93K LOC, 9 tác vụ) so với monorepo nội bộ (2.49M LOC, 9 tác vụ).",
-        setup: "Giữ nguyên harness, model và tokenizer trên cả hai kho mã để chỉ đo tác động của quy mô và mức độ quen thuộc pre-train.",
-        tradeoff: "Trên tokio công khai, grep+read không tốn MCP schema (52.2K vs 63.0K tổng chưa cache), nhưng RemGraph vẫn đọc ít hơn 40.5% token nội dung thực (27.7K vs 46.5K).",
+        setup:
+          "Giữ nguyên harness, model và tokenizer trên cả hai kho mã để chỉ đo tác động của quy mô và mức độ quen thuộc pre-train.",
+        tradeoff:
+          "Trên tokio công khai, grep+read không tốn MCP schema (52.2K vs 63.0K tổng chưa cache), nhưng RemGraph vẫn đọc ít hơn 40.5% token nội dung thực (27.7K vs 46.5K).",
       },
       "latency-ram": {
         label: "Độ trễ & Peak RAM",
@@ -990,9 +1011,12 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
           "Độ trễ trung vị (p50) lệnh CLI độc lập trên TypeScript (424K LOC) cùng mức RAM đỉnh (Peak RSS) khi cold-index toàn bộ monorepo 2.49M LOC.",
         takeaway:
           "RemGraph trả lời callers trong 13.7 ms (nhanh hơn CodeGraph Rust 9.2×, CodeGraph TS 6.9×) và index 2.49M LOC kèm semantic embedding ngoại tuyến chỉ tốn 1.09 GiB RAM, chạy gọn trên laptop 16 GB cùng IDE.",
-        corpus: "microsoft/TypeScript (424K LOC) cho độ trễ CLI; monorepo 2.49M LOC cho Peak RAM cold-index.",
-        setup: "Mỗi lệnh chạy tiến trình CLI độc lập, đo Peak RSS bằng /usr/bin/time -l trên bản sao APFS riêng (REM_GRAPH_NO_DAEMON=1).",
-        tradeoff: "CodeGraph TS (60.1 s) và CodeGraph Rust (115.5 s) xong thời gian thực chạy (wall time) nhanh hơn do bỏ qua semantic embedding; RemGraph index cả AST + embedding trong 157–195 s, còn sync tăng dần 10 file chỉ mất 6.2 s so với 19.4 s (CodeGraph Rust) và quá giờ >180 s (CodeGraph TS).",
+        corpus:
+          "microsoft/TypeScript (424K LOC) cho độ trễ CLI; monorepo 2.49M LOC cho Peak RAM cold-index.",
+        setup:
+          "Mỗi lệnh chạy tiến trình CLI độc lập, đo Peak RSS bằng /usr/bin/time -l trên bản sao APFS riêng (REM_GRAPH_NO_DAEMON=1).",
+        tradeoff:
+          "CodeGraph TS (60.1 s) và CodeGraph Rust (115.5 s) xong thời gian thực chạy (wall time) nhanh hơn do bỏ qua semantic embedding; RemGraph index cả AST + embedding trong 157–195 s, còn sync tăng dần 10 file chỉ mất 6.2 s so với 19.4 s (CodeGraph Rust) và quá giờ >180 s (CodeGraph TS).",
       },
       "suite-audit": {
         label: "Phân tách & Rà soát",
@@ -1002,9 +1026,12 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
           "Trái: phân tách API token trên 2.49M LOC theo 3 nhóm Code, Domain và Business Flow. Phải: bài rà soát mã nguồn đa file đối chiếu tổng API token và điểm chất lượng thang 10.",
         takeaway:
           "Mức tiết kiệm nới rộng mạnh khi tác vụ xuyên nhiều module: ở nhóm Business Flow, RemGraph chỉ dùng 23.3K token so với 132.0K (no-mcp), 198.8K (CodeGraph TS) và 273.6K (CodeGraph Rust). Ở bài rà soát đa file, RemGraph đồng hạng 9.5/10 với CodeGraph TS nhưng tiết kiệm hơn 37.7% token.",
-        corpus: "Monorepo nội bộ 2.49M LOC — 9 tác vụ chuyên biệt (Suite B) + bài rà soát đa file thang 10 điểm (Suite C).",
-        setup: "Sandbox MCP cách ly hoàn toàn ở Suite B; quy trình agent thực tế cho phép đọc file cục bộ ở Suite C.",
-        tradeoff: "CodeGraph Rust hoàn thành bài rà soát với 206.7K token nhưng chỉ đạt 6.5/10 do nhận định sai; CodeGraph TS đạt 9.5/10 nhưng tiêu tốn tới 319.4K token (178.3K ký tự thô).",
+        corpus:
+          "Monorepo nội bộ 2.49M LOC — 9 tác vụ chuyên biệt (Suite B) + bài rà soát đa file thang 10 điểm (Suite C).",
+        setup:
+          "Sandbox MCP cách ly hoàn toàn ở Suite B; quy trình agent thực tế cho phép đọc file cục bộ ở Suite C.",
+        tradeoff:
+          "CodeGraph Rust hoàn thành bài rà soát với 206.7K token nhưng chỉ đạt 6.5/10 do nhận định sai; CodeGraph TS đạt 9.5/10 nhưng tiêu tốn tới 319.4K token (178.3K ký tự thô).",
       },
     },
     monorepo: {
@@ -1477,8 +1504,10 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
         takeaway:
           "RemGraph 以 78.3K API Token 完成 9/9 任务：比 grep+read 省 61.2%，比 CodeGraph TS 省 70.7%，比 CodeGraph Rust 省 82.4%，且实际内容 Token 降低 80.9%。",
         corpus: "未公开企业私有 Monorepo（249 万行，11,842 源码文件，273K 节点，842K 边）。",
-        setup: "gemini-4-hydrogen-low、o200k_base 分词器、隔离 Git 沙盒 + PreToolUse 全拒绝钩子（零内置工具泄漏）。",
-        tradeoff: "RemGraph 结合声明式 Terms 与 Flows 进行业务导航；纯 grep+read 零 MCP Schema 开销，但总 Token 仍高出 2.58×。",
+        setup:
+          "gemini-4-hydrogen-low、o200k_base 分词器、隔离 Git 沙盒 + PreToolUse 全拒绝钩子（零内置工具泄漏）。",
+        tradeoff:
+          "RemGraph 结合声明式 Terms 与 Flows 进行业务导航；纯 grep+read 零 MCP Schema 开销，但总 Token 仍高出 2.58×。",
       },
       "pretraining-trap": {
         label: "预训练仓库陷阱",
@@ -1490,7 +1519,8 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
           "面对大 27 倍的全新私有代码库，RemGraph 仅增长 1.24×（63.0K → 78.3K，9/9）。纯 grep+read 增长 3.87×（52.2K → 201.6K，降至 8/9），CodeGraph TS 跌至 6/9 且消耗 267.4K。",
         corpus: "公开仓 tokio（9.3 万行，9 项任务）对比私有企业仓（249 万行，9 项任务）。",
         setup: "两座仓库使用完全一致的沙盒、模型与分词器，仅变化代码规模与预训练熟悉度。",
-        tradeoff: "在已记忆的公开 tokio 上，grep+read 零 MCP Schema 开销（未缓存总计 52.2K vs 63.0K），但 RemGraph 的实际内容 Token 仍低 40.5%（27.7K vs 46.5K）。",
+        tradeoff:
+          "在已记忆的公开 tokio 上，grep+read 零 MCP Schema 开销（未缓存总计 52.2K vs 63.0K），但 RemGraph 的实际内容 Token 仍低 40.5%（27.7K vs 46.5K）。",
       },
       "latency-ram": {
         label: "延迟与峰值内存",
@@ -1501,8 +1531,10 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
         takeaway:
           "RemGraph 的 callers 查询仅需 13.7 ms（比 CodeGraph Rust 快 9.2×，比 CodeGraph TS 快 6.9×），在 249 万行仓开启全量离线语义索引时峰值内存仅 1.09 GiB，在 16 GB 笔记本上与 IDE 并行依然宽裕。",
         corpus: "TypeScript（42.4 万行）测 CLI 延迟；249 万行私有仓测冷索引峰值内存。",
-        setup: "每次调用独立 CLI 进程，并在独立 APFS 克隆上通过 /usr/bin/time -l 测量 Peak RSS（REM_GRAPH_NO_DAEMON=1）。",
-        tradeoff: "CodeGraph TS（60.1 s）与 CodeGraph Rust（115.5 s）在 249 万行仓冷索引墙钟耗时更快，因为它们不生成语义向量；RemGraph 全量 AST + 语义耗时 157–195 s，但 10 文件增量 sync 仅需 6.2 s（CodeGraph Rust 19.4 s，CodeGraph TS 超时 >180 s）。",
+        setup:
+          "每次调用独立 CLI 进程，并在独立 APFS 克隆上通过 /usr/bin/time -l 测量 Peak RSS（REM_GRAPH_NO_DAEMON=1）。",
+        tradeoff:
+          "CodeGraph TS（60.1 s）与 CodeGraph Rust（115.5 s）在 249 万行仓冷索引墙钟耗时更快，因为它们不生成语义向量；RemGraph 全量 AST + 语义耗时 157–195 s，但 10 文件增量 sync 仅需 6.2 s（CodeGraph Rust 19.4 s，CodeGraph TS 超时 >180 s）。",
       },
       "suite-audit": {
         label: "分场景与多文件审计",
@@ -1514,7 +1546,8 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
           "跨模块任务越复杂，优势越明显：业务流任务中 RemGraph 仅用 23.3K Token，对比 no-mcp 132.0K、CodeGraph TS 198.8K 与 CodeGraph Rust 273.6K。多文件调研审计中 RemGraph 与 CodeGraph TS 并列 9.5/10，但少花 37.7% Token。",
         corpus: "249 万行私有仓——9 项定向任务（Suite B）+ 10 分制多文件深度调研审计（Suite C）。",
         setup: "Suite B 采用完全隔离 MCP 沙盒；Suite C 采用常规编码助手工作流（允许本地读文件）。",
-        tradeoff: "CodeGraph Rust 以 206.7K Token 完成调研但因误判仅得 6.5/10；CodeGraph TS 同样达到 9.5/10，但消耗了 319.4K Token（178.3K 原始字符）。",
+        tradeoff:
+          "CodeGraph Rust 以 206.7K Token 完成调研但因误判仅得 6.5/10；CodeGraph TS 同样达到 9.5/10，但消耗了 319.4K Token（178.3K 原始字符）。",
       },
     },
     monorepo: {
@@ -1741,8 +1774,7 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
     anatomy: {
       pill: "TOKEN 效率工程拆解",
       heading: "AI 编码助手把 Token 浪费在哪里，以及 RemGraph 如何逐一止损",
-      intro:
-        "编码助手极少在最终回复上烧掉预算，真正的账单来自多轮工具循环里的 4 个结构性漏水点。",
+      intro: "编码助手极少在最终回复上烧掉预算，真正的账单来自多轮工具循环里的 4 个结构性漏水点。",
       tablistLabel: "Token 漏水点与 RemGraph 工程机制",
       items: [
         {

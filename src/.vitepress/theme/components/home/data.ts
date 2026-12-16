@@ -1414,7 +1414,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "competitive-benchmarks",
           tab: "省 61% Token",
-          quoteBefore: "“在未出现在预训练语料中的 249 万行私有 Monorepo 上，RemGraph 完成 9/9 任务仅消耗 ",
+          quoteBefore:
+            "“在未出现在预训练语料中的 249 万行私有 Monorepo 上，RemGraph 完成 9/9 任务仅消耗 ",
           quoteHighlight:
             "78.3K API Token，比 grep+read 省 61.2%，比 CodeGraph TS 省 70.7%，比 CodeGraph Rust 省 82.4%。",
           quoteAfter: "”",

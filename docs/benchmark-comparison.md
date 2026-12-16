@@ -9,13 +9,13 @@ harness and baseline status live in [`benchmark.md`](benchmark.md) and
 
 ### Subjects and environment
 
-| Tool | Version | Runtime & notes |
-| --- | --- | --- |
-| **RemGraph** | `v0.63.0` / `1a13f2e` | Native Rust (`61.3 MiB`), tree-sitter AST + SQLite/FTS5 + offline 32 MB static embeddings |
-| **`no-mcp`** | local `glob` + `rg` + `read` | Built-in shell baseline, 0 MCP schema tokens |
-| **CodeGraph TS** (`colbymchenry/codegraph`) | `v1.6.7` | Node 22 + WASM tree-sitter (`233.4 MiB`), AST-only |
-| **CodeGraph Rust** (`sunerpy/codegraph-rust`) | `v0.57.1` | Native Rust (`63.0 MiB`), AST-only |
-| **`Jakedismo`** (`Jakedismo/codegraph-rust`) | `1.0.0` | Native Rust + SurrealKV (`62.6 MiB`), LLM-bound query tools |
+| Tool                                          | Version                      | Runtime & notes                                                                           |
+| --------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------- |
+| **RemGraph**                                  | `v0.63.0` / `1a13f2e`        | Native Rust (`61.3 MiB`), tree-sitter AST + SQLite/FTS5 + offline 32 MB static embeddings |
+| **`no-mcp`**                                  | local `glob` + `rg` + `read` | Built-in shell baseline, 0 MCP schema tokens                                              |
+| **CodeGraph TS** (`colbymchenry/codegraph`)   | `v1.6.7`                     | Node 22 + WASM tree-sitter (`233.4 MiB`), AST-only                                        |
+| **CodeGraph Rust** (`sunerpy/codegraph-rust`) | `v0.57.1`                    | Native Rust (`63.0 MiB`), AST-only                                                        |
+| **`Jakedismo`** (`Jakedismo/codegraph-rust`)  | `1.0.0`                      | Native Rust + SurrealKV (`62.6 MiB`), LLM-bound query tools                               |
 
 - **Hardware:** Apple M4 Pro (12 cores, 48 GB RAM, macOS 15.7, APFS volume).
 - **Public corpora (4 pinned repos):** `fd`, `express`, `tokio` (93K LOC), and `microsoft/TypeScript` (424K LOC).
@@ -25,21 +25,21 @@ harness and baseline status live in [`benchmark.md`](benchmark.md) and
 
 ### Consolidated 3-round results
 
-| Dimension | RemGraph (`v0.63` / `1a13f2e`) | `no-mcp` (`rg`+`read`) | CodeGraph TS (`v1.6.7`) | CodeGraph Rust (`v0.57.1`) | `Jakedismo` (`1.0.0`) |
-| --- | --- | --- | --- | --- | --- |
-| **Private 2.49M LOC · Pass & API tokens (9 tasks)** | **9/9 · 78,281 (−61.2%)** *(OOTB: 8/9 · 167,373)* | 8/9 · 201,603 | 6/9 · 267,352 | 9/9 · 444,907 | N/A (LLM-bound) |
-| **Private 2.49M LOC · Actual content tokens** | **34,624 (−80.9%)** | 181,449 | 238,621 | 372,504 | — |
-| **Private 2.49M LOC · 3 Business-flow tasks** | **23,349 tok (−57.8% vs v0.63)** | 131,957 tok | 198,776 tok | 273,563 tok | — |
-| **Private 2.49M LOC · Raw context chars** | **87.1K chars (−62.9%)** | 235.0K chars | 440.1K chars | 584.6K chars | — |
-| **Public `tokio` 93K LOC · Pass & API tokens (9 tasks)** | **9/9 · 63,017** *(27.7K content)* | 9/9 · **52,158**¹ *(46.5K content)* | 9/9 · 80,275 | 9/9 · 119,669 | — |
-| **Multi-file research audit (2.49M LOC)** | **9.5/10 · 198,937**² *(100% paths)* | 7.5/10 · 232,881 *(88%)* | 9.5/10 · 319,437 *(100%)* | 6.5/10 · 206,747 | — |
-| **`callers` / `impact` p50 (`TypeScript` 424K LOC)** | **13.7 ms / 15.9 ms** *(11–12 MiB; p95 20.5 ms)* | — | 94.8 ms / 94.7 ms *(65–67 MiB)* | 125.9 ms / 128.4 ms *(173 MiB)* | Non-deterministic |
-| **`explore --skeleton` p50 (`TypeScript` 424K LOC)** | **136.0 ms** *(42.6 MiB)* | — | 510.8 ms *(338.1 MiB)* | 203.8 ms *(176.6 MiB)* | — |
-| **Cold index · `TypeScript` 424K LOC** | **17.9 s** AST / **22.0 s** +sem *(624 MiB)* | N/A | 86.0 s *(1.84 GiB)* | **14.8 s** AST-only *(507 MiB)* | Timeout (>180 s) |
-| **Cold index · 2.49M LOC (Peak RAM · Wall)** | **1.09 GiB** *(+sem · 157–195 s)*³ | N/A | 5.62 GiB *(AST-only · 60.1 s)* | 1.53 GiB *(AST-only · 115.5 s)* | Did not finish |
-| **Incremental `sync` · `TypeScript` (1 / 10 files)** | **60–68 ms / 6.2 s** *(522 MiB)* | N/A | 173.7 s / Timeout (>180 s) | 185 ms / 19.4 s *(1.0 GiB)* | — |
-| **MCP `tools/list` schema (`o200k`) & Worktrees** | **1,025 tok** (5 tools) / **1,197** (6 w/ flows) · Layer-Lens +3 MiB | 0 tok | **465 tok** (1 tool) · No layers | 1,378 tok (4 tools) · No layers | 940 tok (4 tools) · No layers |
-| **`callers` parity (Jaccard vs CodeGraph Rust)** | **1.000** *(all 4 public repos)* | — | 0.498–0.942 | 1.000 *(reference)* | — |
+| Dimension                                                | RemGraph (`v0.63` / `1a13f2e`)                                       | `no-mcp` (`rg`+`read`)              | CodeGraph TS (`v1.6.7`)          | CodeGraph Rust (`v0.57.1`)      | `Jakedismo` (`1.0.0`)         |
+| -------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------- | -------------------------------- | ------------------------------- | ----------------------------- |
+| **Private 2.49M LOC · Pass & API tokens (9 tasks)**      | **9/9 · 78,281 (−61.2%)** _(OOTB: 8/9 · 167,373)_                    | 8/9 · 201,603                       | 6/9 · 267,352                    | 9/9 · 444,907                   | N/A (LLM-bound)               |
+| **Private 2.49M LOC · Actual content tokens**            | **34,624 (−80.9%)**                                                  | 181,449                             | 238,621                          | 372,504                         | —                             |
+| **Private 2.49M LOC · 3 Business-flow tasks**            | **23,349 tok (−57.8% vs v0.63)**                                     | 131,957 tok                         | 198,776 tok                      | 273,563 tok                     | —                             |
+| **Private 2.49M LOC · Raw context chars**                | **87.1K chars (−62.9%)**                                             | 235.0K chars                        | 440.1K chars                     | 584.6K chars                    | —                             |
+| **Public `tokio` 93K LOC · Pass & API tokens (9 tasks)** | **9/9 · 63,017** _(27.7K content)_                                   | 9/9 · **52,158**¹ _(46.5K content)_ | 9/9 · 80,275                     | 9/9 · 119,669                   | —                             |
+| **Multi-file research audit (2.49M LOC)**                | **9.5/10 · 198,937**² _(100% paths)_                                 | 7.5/10 · 232,881 _(88%)_            | 9.5/10 · 319,437 _(100%)_        | 6.5/10 · 206,747                | —                             |
+| **`callers` / `impact` p50 (`TypeScript` 424K LOC)**     | **13.7 ms / 15.9 ms** _(11–12 MiB; p95 20.5 ms)_                     | —                                   | 94.8 ms / 94.7 ms _(65–67 MiB)_  | 125.9 ms / 128.4 ms _(173 MiB)_ | Non-deterministic             |
+| **`explore --skeleton` p50 (`TypeScript` 424K LOC)**     | **136.0 ms** _(42.6 MiB)_                                            | —                                   | 510.8 ms _(338.1 MiB)_           | 203.8 ms _(176.6 MiB)_          | —                             |
+| **Cold index · `TypeScript` 424K LOC**                   | **17.9 s** AST / **22.0 s** +sem _(624 MiB)_                         | N/A                                 | 86.0 s _(1.84 GiB)_              | **14.8 s** AST-only _(507 MiB)_ | Timeout (>180 s)              |
+| **Cold index · 2.49M LOC (Peak RAM · Wall)**             | **1.09 GiB** *(+sem · 157–195 s)*³                                   | N/A                                 | 5.62 GiB _(AST-only · 60.1 s)_   | 1.53 GiB _(AST-only · 115.5 s)_ | Did not finish                |
+| **Incremental `sync` · `TypeScript` (1 / 10 files)**     | **60–68 ms / 6.2 s** _(522 MiB)_                                     | N/A                                 | 173.7 s / Timeout (>180 s)       | 185 ms / 19.4 s _(1.0 GiB)_     | —                             |
+| **MCP `tools/list` schema (`o200k`) & Worktrees**        | **1,025 tok** (5 tools) / **1,197** (6 w/ flows) · Layer-Lens +3 MiB | 0 tok                               | **465 tok** (1 tool) · No layers | 1,378 tok (4 tools) · No layers | 940 tok (4 tools) · No layers |
+| **`callers` parity (Jaccard vs CodeGraph Rust)**         | **1.000** _(all 4 public repos)_                                     | —                                   | 0.498–0.942                      | 1.000 _(reference)_             | —                             |
 
 ### Disclosed trade-offs & footnotes
 

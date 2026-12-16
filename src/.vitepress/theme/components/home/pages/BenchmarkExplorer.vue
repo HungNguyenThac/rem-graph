@@ -290,7 +290,11 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
             :aria-label="copy.explorer.tableRegionLabel"
             class="rgh-bm-table-wrap">
             <table v-if="activeTab === 'monorepo-tokens'" class="rgh-bm-table">
-              <caption class="rgh-sr-only">{{ activeMeta.title }}</caption>
+              <caption class="rgh-sr-only">
+                {{
+                  activeMeta.title
+                }}
+              </caption>
               <thead>
                 <tr>
                   <th v-for="col in copy.monorepo.columns" :key="col" scope="col">{{ col }}</th>
@@ -308,7 +312,11 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
             </table>
 
             <table v-else-if="activeTab === 'pretraining-trap'" class="rgh-bm-table">
-              <caption class="rgh-sr-only">{{ activeMeta.title }}</caption>
+              <caption class="rgh-sr-only">
+                {{
+                  activeMeta.title
+                }}
+              </caption>
               <thead>
                 <tr>
                   <th v-for="col in copy.pretraining.columns" :key="col" scope="col">{{ col }}</th>
@@ -325,7 +333,11 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
             </table>
 
             <table v-else-if="activeTab === 'latency-ram'" class="rgh-bm-table">
-              <caption class="rgh-sr-only">{{ activeMeta.title }}</caption>
+              <caption class="rgh-sr-only">
+                {{
+                  activeMeta.title
+                }}
+              </caption>
               <thead>
                 <tr>
                   <th v-for="col in copy.latencyRam.columns" :key="col" scope="col">{{ col }}</th>
@@ -354,7 +366,11 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
             </table>
 
             <table v-else class="rgh-bm-table">
-              <caption class="rgh-sr-only">{{ activeMeta.title }}</caption>
+              <caption class="rgh-sr-only">
+                {{
+                  activeMeta.title
+                }}
+              </caption>
               <thead>
                 <tr>
                   <th v-for="col in copy.suiteAudit.tableColumns" :key="col" scope="col">
