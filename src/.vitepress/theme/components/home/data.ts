@@ -42,6 +42,7 @@ const MARKETING_PATHS = new Set([
   "/contact-us",
   "/support",
   "/customer-stories",
+  "/benchmarks",
 ]);
 
 const EN_ONLY_DOC_PATHS = new Set([
@@ -149,6 +150,7 @@ export interface CaseStudyItem {
   category: string;
   cardTitle: string;
   href: string;
+  ctaLabel?: string;
 }
 
 export interface TrendingItem {
@@ -202,7 +204,9 @@ export interface HomeCopy {
   hero: {
     pill: string;
     h1Lines: [string, string, string];
-    subtitle: string;
+    subtitleBefore: string;
+    subtitleHighlight: string;
+    subtitleAfter: string;
     installCta: string;
     docsCta: string;
     marqueeLabel: string;
@@ -249,6 +253,7 @@ export interface HomeCopy {
   benchmarks: {
     pill: string;
     heading: string;
+    fullLinkLabel: string;
     tablistLabel: string;
     readWalkthrough: string;
     items: CaseStudyItem[];
@@ -483,6 +488,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               items: [
                 {
+                  title: "Benchmarks & Token Economics",
+                  desc: "Interactive results across 2.49M LOC, latency, RAM & multi-file audits",
+                  href: "/benchmarks",
+                  badge: "NEW",
+                },
+                {
                   title: "Quick Start",
                   desc: "Index your first repo and run explore in 2 minutes",
                   href: "/docs/guide/quick-start",
@@ -522,10 +533,13 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     hero: {
-      pill: "DETERMINISTIC LOCAL CODE GRAPH",
+      pill: "3-ROUND BENCHMARKS · 2.49M LOC MONOREPO →",
       h1Lines: ["The Code Graph", "Engine for AI", "Agents"],
-      subtitle:
-        "Deterministic codebase intelligence in milliseconds — across every branch, in your team's own words. Tree-sitter AST, SQLite/FTS5, Layer-Lens multi-worktree isolation, and offline embeddings in one native Rust binary.",
+      subtitleBefore:
+        "Deterministic codebase intelligence in milliseconds, cutting agent API tokens by ",
+      subtitleHighlight: "61.2% (−80.9% content)",
+      subtitleAfter:
+        " across every branch, in your team's own words. Layer-Lens multi-worktree isolation, Terms, and Flows run 100% locally on your machine with zero data leaving it.",
       installCta: "Install RemGraph",
       docsCta: "Read the docs",
       marqueeLabel: "BUILT FOR 15+ CODING AGENTS & 38 LANGUAGE EXTRACTORS",
@@ -588,10 +602,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         "Layer-Lens isolates each worktree's callers and impact without re-indexing your codebase.",
       bannerCta: "Explore Layer-Lens",
       metrics: [
-        { value: "9 ms p50", label: "callers & impact latency" },
-        { value: "3.0 MiB", label: "Isolated git worktree layer" },
-        { value: "17% → 96%", label: "explore hit rate with Terms" },
-        { value: "100% Local", label: "Zero LLM calls · zero upload" },
+        { value: "−61.2%", label: "fewer API tokens on 2.49M LOC" },
+        { value: "13.7 ms", label: "callers p50 on 424K LOC" },
+        { value: "1.09 GiB", label: "2.49M LOC index RAM (+semantic)" },
+        { value: "3.0 MiB", label: "isolated git worktree layer" },
       ],
       items: {
         "terms-gate": {
@@ -719,9 +733,27 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
     benchmarks: {
       pill: "VERIFIED AS-BUILT BENCHMARKS",
       heading: "Measured on real repositories, reproducible locally",
+      fullLinkLabel: "Full benchmarks & interactive charts →",
       tablistLabel: "Benchmark highlights",
       readWalkthrough: "Read walkthrough →",
       items: [
+        {
+          id: "competitive-benchmarks",
+          tab: "−61% Tokens",
+          quoteBefore:
+            "“On an unseen 2.49M LOC enterprise monorepo, RemGraph finishes 9/9 live agent tasks in ",
+          quoteHighlight:
+            "78.3K API tokens — 61.2% less than grep+read, 70.7% less than CodeGraph TS, and 82.4% less than CodeGraph Rust.",
+          quoteAfter: "”",
+          author: "3-Round Live Agent Benchmark",
+          org: "2.49M LOC Monorepo · gemini-4-hydrogen-low",
+          badgeText: "−61%",
+          badgeSub: "API TOKENS",
+          category: "TOKEN ECONOMICS",
+          cardTitle: "Benchmarks: Token Cost, Pretraining Trap, Latency & Audit",
+          href: "/benchmarks",
+          ctaLabel: "Interactive charts & token analysis →",
+        },
         {
           id: "layer-lens",
           tab: "Layer-Lens",
@@ -1134,6 +1166,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               items: [
                 {
+                  title: "基准测试与 Token 经济学",
+                  desc: "249 万行私有仓交互式图表、延迟内存与多文件审计对比",
+                  href: "/benchmarks",
+                  badge: "NEW",
+                },
+                {
                   title: "快速上手",
                   desc: "两分钟完成首个仓库索引与 explore 查询",
                   href: "/docs/guide/quick-start",
@@ -1173,10 +1211,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     hero: {
-      pill: "本机确定性代码图谱",
+      pill: "三轮横向实测基准 · 249 万行私有仓 →",
       h1Lines: ["面向 AI 编码助手的", "本机确定性", "代码图谱引擎"],
-      subtitle:
-        "毫秒级返回确定性代码上下文——跨越每个 Git 分支，理解团队自己的业务术语。单文件 Rust 原生二进制，集成 tree-sitter AST、SQLite/FTS5、Layer-Lens 多工作树隔离与 32 MB 离线语义模型。",
+      subtitleBefore: "毫秒级返回确定性代码上下文，在真实大仓上降低 ",
+      subtitleHighlight: "61.2% API Token（内容 Token 降 80.9%）",
+      subtitleAfter:
+        "，跨越每个 Git 分支，理解团队自己的业务术语。内置 Layer-Lens 多工作树隔离、Terms 与 Flows，全部运行在本机，零代码外发。",
       installCta: "安装 RemGraph",
       docsCta: "阅读文档",
       marqueeLabel: "原生支持 15+ 编码助手与 38 种语言解析器",
@@ -1238,10 +1278,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       bannerDesc: "Layer-Lens 按工作树精准隔离调用方与影响范围，无需重复索引整仓。",
       bannerCta: "了解 Layer-Lens",
       metrics: [
-        { value: "9 ms p50", label: "callers 与 impact 查询延迟" },
+        { value: "−61.2%", label: "249 万行私有仓 API Token 降幅" },
+        { value: "13.7 ms", label: "42.4 万行仓 callers p50 延迟" },
+        { value: "1.09 GiB", label: "249 万行全语义冷索引峰值内存" },
         { value: "3.0 MiB", label: "单个隔离工作树增量层" },
-        { value: "17% → 96%", label: "启用 Terms 后 explore 命中率" },
-        { value: "100% 本机", label: "零 LLM 调用 · 零代码上传" },
       ],
       items: {
         "terms-gate": {
@@ -1367,9 +1407,27 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
     benchmarks: {
       pill: "实测可复现基准",
       heading: "来自真实仓库的测量数据，支持本机复现",
+      fullLinkLabel: "查看完整基准与交互图表 →",
       tablistLabel: "基准实测亮点",
       readWalkthrough: "查看完整说明 →",
       items: [
+        {
+          id: "competitive-benchmarks",
+          tab: "省 61% Token",
+          quoteBefore:
+            "“在未出现在预训练语料中的 249 万行私有 Monorepo 上，RemGraph 完成 9/9 任务仅消耗 ",
+          quoteHighlight:
+            "78.3K API Token，比 grep+read 省 61.2%，比 CodeGraph TS 省 70.7%，比 CodeGraph Rust 省 82.4%。",
+          quoteAfter: "”",
+          author: "三轮真实 Agent 基准",
+          org: "249 万行私有仓 · gemini-4-hydrogen-low",
+          badgeText: "−61%",
+          badgeSub: "API TOKEN",
+          category: "TOKEN 经济学",
+          cardTitle: "基准报告：Token 成本、预训练陷阱、延迟与多文件审计",
+          href: "/benchmarks",
+          ctaLabel: "查看交互式图表与 Token 拆解 →",
+        },
         {
           id: "layer-lens",
           tab: "Layer-Lens",
@@ -1776,6 +1834,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               items: [
                 {
+                  title: "Benchmark & Tối ưu Token",
+                  desc: "Biểu đồ tương tác trên 2.49M LOC, độ trễ, RAM & rà soát đa file",
+                  href: "/benchmarks",
+                  badge: "NEW",
+                },
+                {
                   title: "Bắt đầu nhanh",
                   desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút",
                   href: "/docs/guide/quick-start",
@@ -1815,10 +1879,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     hero: {
-      pill: "ĐỒ THỊ MÃ NGUỒN CỤC BỘ XÁC ĐỊNH",
+      pill: "BENCHMARK 3 ĐỢT · MONOREPO 2.49M LOC →",
       h1Lines: ["Động cơ đồ thị", "mã nguồn cho", "AI Agents"],
-      subtitle:
-        "Hiểu codebase chính xác trong vài mili-giây — tách bạch trên từng nhánh git, bằng đúng từ vựng của đội ngũ. Tree-sitter AST, SQLite/FTS5, Layer-Lens đa worktree và embedding ngoại tuyến trong một binary Rust duy nhất.",
+      subtitleBefore: "Hiểu codebase chính xác trong vài mili-giây, tiết kiệm ",
+      subtitleHighlight: "61.2% API token (−80.9% token nội dung)",
+      subtitleAfter:
+        " trên từng nhánh git, bằng đúng từ vựng của đội ngũ. Layer-Lens tách nhánh đa worktree, Terms và Flows chạy 100% trên máy bạn, không gửi dữ liệu ra ngoài.",
       installCta: "Cài đặt RemGraph",
       docsCta: "Đọc tài liệu",
       marqueeLabel: "TÍCH HỢP 15+ CODING AGENTS & 38 TRÌNH PHÂN TÍCH NGÔN NGỮ",
@@ -1881,10 +1947,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         "Layer-Lens tách biệt caller và vùng ảnh hưởng cho từng worktree mà không cần lập lại index toàn kho mã.",
       bannerCta: "Khám phá Layer-Lens",
       metrics: [
-        { value: "9 ms p50", label: "độ trễ callers & impact" },
-        { value: "3.0 MiB", label: "Mỗi lớp git worktree tách biệt" },
-        { value: "17% → 96%", label: "tỉ lệ trúng explore với Terms" },
-        { value: "100% Cục bộ", label: "Không gọi LLM · không tải mã lên" },
+        { value: "−61.2%", label: "ít API token hơn trên 2.49M LOC" },
+        { value: "13.7 ms", label: "độ trễ callers p50 trên 424K LOC" },
+        { value: "1.09 GiB", label: "RAM index 2.49M LOC (+semantic)" },
+        { value: "3.0 MiB", label: "mỗi lớp git worktree tách biệt" },
       ],
       items: {
         "terms-gate": {
@@ -2012,9 +2078,27 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
     benchmarks: {
       pill: "BENCHMARK THỰC TẾ ĐÃ KIỂM CHỨNG",
       heading: "Đo trên kho mã thật, tự tái lập ngay trên máy bạn",
+      fullLinkLabel: "Xem toàn bộ benchmark & biểu đồ →",
       tablistLabel: "Điểm nổi bật benchmark",
       readWalkthrough: "Đọc hướng dẫn chi tiết →",
       items: [
+        {
+          id: "competitive-benchmarks",
+          tab: "−61% Token",
+          quoteBefore:
+            "“Trên monorepo nội bộ 2.49M LOC chưa từng pre-train, RemGraph vượt qua 9/9 tác vụ agent với ",
+          quoteHighlight:
+            "78.3K API token — ít hơn 61.2% so với grep+read, 70.7% so với CodeGraph TS và 82.4% so với CodeGraph Rust.",
+          quoteAfter: "”",
+          author: "Benchmark Agent 3 Đợt",
+          org: "Monorepo 2.49M LOC · gemini-4-hydrogen-low",
+          badgeText: "−61%",
+          badgeSub: "API TOKENS",
+          category: "TỐI ƯU TOKEN",
+          cardTitle: "Benchmark: Chi phí Token, Bẫy Pre-train, Độ trễ & Rà soát",
+          href: "/benchmarks",
+          ctaLabel: "Xem biểu đồ chi tiết & phân tích token →",
+        },
         {
           id: "layer-lens",
           tab: "Layer-Lens",

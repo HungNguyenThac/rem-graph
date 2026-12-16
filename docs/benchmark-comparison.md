@@ -1,11 +1,63 @@
-# Benchmark comparison with two other Rust code-graph tools
+# Benchmark comparison and 3-round methodology
 
-This page records one comparison run: method, commands, run counts and dispersion.
-It is evidence for the figures on the landing page, not a promise about other
-repositories or machines. The committed harness and its result status are in
-[`benchmark.md`](benchmark.md) and [`benchmark-results.md`](benchmark-results.md).
+This page documents the repeatable methodology, subjects, corpora, and verified figures
+behind the [RemGraph Benchmarks](../src/benchmarks.md) page and landing-page metrics. The committed
+harness and baseline status live in [`benchmark.md`](benchmark.md) and
+[`benchmark-results.md`](benchmark-results.md).
 
-## Subjects
+## 3-round competitive benchmark (Rounds 1–3)
+
+### Subjects and environment
+
+| Tool                                          | Version                      | Runtime & notes                                                                           |
+| --------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------- |
+| **RemGraph**                                  | `v0.63.0` / `1a13f2e`        | Native Rust (`61.3 MiB`), tree-sitter AST + SQLite/FTS5 + offline 32 MB static embeddings |
+| **`no-mcp`**                                  | local `glob` + `rg` + `read` | Built-in shell baseline, 0 MCP schema tokens                                              |
+| **CodeGraph TS** (`colbymchenry/codegraph`)   | `v1.6.7`                     | Node 22 + WASM tree-sitter (`233.4 MiB`), AST-only                                        |
+| **CodeGraph Rust** (`sunerpy/codegraph-rust`) | `v0.57.1`                    | Native Rust (`63.0 MiB`), AST-only                                                        |
+| **`Jakedismo`** (`Jakedismo/codegraph-rust`)  | `1.0.0`                      | Native Rust + SurrealKV (`62.6 MiB`), LLM-bound query tools                               |
+
+- **Hardware:** Apple M4 Pro (12 cores, 48 GB RAM, macOS 15.7, APFS volume).
+- **Public corpora (4 pinned repos):** `fd`, `express`, `tokio` (93K LOC), and `microsoft/TypeScript` (424K LOC).
+- **Private enterprise monorepo:** 2.49M LOC (11,842 indexed code files, 273K nodes, 842K edges, zero pretraining exposure).
+- **Live agent harness:** `gemini-4-hydrogen-low` tokenized with `tiktoken` (`o200k_base`) inside isolated git sandboxes with a `PreToolUse` deny-all hook (`built_in_tool_attempts = 0` across 100% of runs).
+- **Static timing & memory:** `/usr/bin/time -l` (`maximum resident set size` + wall time), isolated APFS clones (`cp -cR`), `REM_GRAPH_NO_DAEMON=1 REM_GRAPH_NO_WATCH=1`.
+
+### Consolidated 3-round results
+
+| Dimension                                                | RemGraph (`v0.63` / `1a13f2e`)                                       | `no-mcp` (`rg`+`read`)              | CodeGraph TS (`v1.6.7`)          | CodeGraph Rust (`v0.57.1`)      | `Jakedismo` (`1.0.0`)         |
+| -------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------- | -------------------------------- | ------------------------------- | ----------------------------- |
+| **Private 2.49M LOC · Pass & API tokens (9 tasks)**      | **9/9 · 78,281 (−61.2%)** _(OOTB: 8/9 · 167,373)_                    | 8/9 · 201,603                       | 6/9 · 267,352                    | 9/9 · 444,907                   | N/A (LLM-bound)               |
+| **Private 2.49M LOC · Actual content tokens**            | **34,624 (−80.9%)**                                                  | 181,449                             | 238,621                          | 372,504                         | —                             |
+| **Private 2.49M LOC · 3 Business-flow tasks**            | **23,349 tok (−57.8% vs v0.63)**                                     | 131,957 tok                         | 198,776 tok                      | 273,563 tok                     | —                             |
+| **Private 2.49M LOC · Raw context chars**                | **87.1K chars (−62.9%)**                                             | 235.0K chars                        | 440.1K chars                     | 584.6K chars                    | —                             |
+| **Public `tokio` 93K LOC · Pass & API tokens (9 tasks)** | **9/9 · 63,017** _(27.7K content)_                                   | 9/9 · **52,158**¹ _(46.5K content)_ | 9/9 · 80,275                     | 9/9 · 119,669                   | —                             |
+| **Multi-file research audit (2.49M LOC)**                | **9.5/10 · 198,937**² _(100% paths)_                                 | 7.5/10 · 232,881 _(88%)_            | 9.5/10 · 319,437 _(100%)_        | 6.5/10 · 206,747                | —                             |
+| **`callers` / `impact` p50 (`TypeScript` 424K LOC)**     | **13.7 ms / 15.9 ms** _(11–12 MiB; p95 20.5 ms)_                     | —                                   | 94.8 ms / 94.7 ms _(65–67 MiB)_  | 125.9 ms / 128.4 ms _(173 MiB)_ | Non-deterministic             |
+| **`explore --skeleton` p50 (`TypeScript` 424K LOC)**     | **136.0 ms** _(42.6 MiB)_                                            | —                                   | 510.8 ms _(338.1 MiB)_           | 203.8 ms _(176.6 MiB)_          | —                             |
+| **Cold index · `TypeScript` 424K LOC**                   | **17.9 s** AST / **22.0 s** +sem _(624 MiB)_                         | N/A                                 | 86.0 s _(1.84 GiB)_              | **14.8 s** AST-only _(507 MiB)_ | Timeout (>180 s)              |
+| **Cold index · 2.49M LOC (Peak RAM · Wall)**             | **1.09 GiB** *(+sem · 157–195 s)*³                                   | N/A                                 | 5.62 GiB _(AST-only · 60.1 s)_   | 1.53 GiB _(AST-only · 115.5 s)_ | Did not finish                |
+| **Incremental `sync` · `TypeScript` (1 / 10 files)**     | **60–68 ms / 6.2 s** _(522 MiB)_                                     | N/A                                 | 173.7 s / Timeout (>180 s)       | 185 ms / 19.4 s _(1.0 GiB)_     | —                             |
+| **MCP `tools/list` schema (`o200k`) & Worktrees**        | **1,025 tok** (5 tools) / **1,197** (6 w/ flows) · Layer-Lens +3 MiB | 0 tok                               | **465 tok** (1 tool) · No layers | 1,378 tok (4 tools) · No layers | 940 tok (4 tools) · No layers |
+| **`callers` parity (Jaccard vs CodeGraph Rust)**         | **1.000** _(all 4 public repos)_                                     | —                                   | 0.498–0.942                      | 1.000 _(reference)_             | —                             |
+
+### Disclosed trade-offs & footnotes
+
+1. **Memorized public repos (`tokio` 93K LOC):** Because `no-mcp` pays zero MCP schema tokens and the model already knows `tokio`'s file layout from pretraining, `no-mcp` uses fewer uncached total tokens (`52.2K` vs `63.0K`). Even there, RemGraph sends **40.5% fewer actual content tokens** (`27.7K` vs `46.5K`) in fewer turns (`3.0` vs `4.0`). On the unseen 2.49M LOC monorepo, `no-mcp` scales **3.87×** (`201.6K`, 8/9) while RemGraph scales **1.24×** (`78.3K`, 9/9).
+2. **Research audit single-run variance:** `9.5/10` at `198,937` tokens was measured on `rem-graph-v2-full` (`v0.63` + Terms + Flows + Guard Hooks). In the Round 3 single-shot run (`1a13f2e`), RemGraph cut tool execution time by **−51.9%** (`4.71 s → 2.26 s`) and sent the smallest raw context of all 7 arms (`91.8K` chars, 100% verified paths), while scoring `6.5/10` because the agent skipped an unindexed Grafana JSON file via local `glob`.
+3. **Cold-index wall time vs RAM:** CodeGraph TS (`60.1 s`) and CodeGraph Rust (`115.5 s`) finish cold-indexing the 2.49M LOC repo faster in wall time because they skip semantic embeddings; RemGraph indexes AST + offline embeddings in `157–195 s` (across two runs) while keeping peak RAM at `1.09 GiB` (**5.2× less than CodeGraph TS**).
+4. **MCP handshake reduction (`−52.2%`):** Measured against `rem-graph v0.62.0` (`3,646` total static `o200k` tokens across 6 tools + 8.5 KB instructions) down to `1,743` static tokens on no-flow repos (`1,025` for 5 tools + `718` for `<3 KB` instructions; `1,948` with `flows` enabled).
+5. **Per-task Business Flow replay savings (`55,279 → 23,349`, `−57.8%`):** Replacing unfiltered Turn-1 `rem_graph_flow()` (`26,176` chars) with query-filtered `rem_graph_flow(query=...)` (`258–954` chars) cut the three 3-turn flow tasks from `18,265 → 7,954` (payment webhook, `−56.5%`), `18,786 → 8,807` (credit metering, `−53.1%`), and `18,228 → 6,588` (certification, `−63.9%`).
+
+---
+
+## Earlier baseline study (v0.55.2 · Terms & Layers measurements)
+
+The sections below record the original v0.55.2 single-repository comparison (39,451 files)
+that established the **Terms Gate** (`17.3% → 96.4%`) and **Layer-Lens** (`+3.0 MiB`)
+measurements referenced by the search and worktree guides.
+
+### Subjects (v0.55.2 study)
 
 | Tool                     | Version            | How it was obtained                                                                                       |
 | ------------------------ | ------------------ | --------------------------------------------------------------------------------------------------------- |

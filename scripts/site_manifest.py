@@ -108,6 +108,7 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "UseCasePage",
         "UseCasesListPage",
         "ComparePage",
+        "BenchmarksPage",
         "BlogHubPage",
         "ContactPage",
     }

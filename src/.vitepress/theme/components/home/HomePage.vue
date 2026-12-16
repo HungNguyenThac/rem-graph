@@ -251,10 +251,10 @@ onUnmounted(() => {
 
       <div class="rgh-container rgh-hero-inner">
         <div class="rgh-hero-copy">
-          <div class="rgh-pill-light">
+          <a :href="link('/benchmarks')" class="rgh-pill-light rgh-pill-link">
             <span class="rgh-pill-dot" aria-hidden="true" />
             <span>{{ copy.hero.pill }}</span>
-          </div>
+          </a>
 
           <h1 class="rgh-h1">
             {{ copy.hero.h1Lines[0] }}<br />
@@ -263,7 +263,11 @@ onUnmounted(() => {
           </h1>
 
           <p class="rgh-hero-sub">
-            {{ copy.hero.subtitle }}
+            {{ copy.hero.subtitleBefore
+            }}<a :href="link('/benchmarks')" class="rgh-hero-bench-link">{{
+              copy.hero.subtitleHighlight
+            }}</a
+            >{{ copy.hero.subtitleAfter }}
           </p>
 
           <div class="rgh-btn-row">
@@ -435,10 +439,17 @@ onUnmounted(() => {
     </section>
 
     <!-- 5. Verified Benchmarks & Reproducible Proofs -->
-    <section class="rgh-cs-sec">
+    <section id="benchmarks" class="rgh-cs-sec">
       <div class="rgh-container">
-        <div class="rgh-mono rgh-cs-pill js-reveal-up">{{ copy.benchmarks.pill }}</div>
-        <h2 class="rgh-cs-heading js-reveal-up">{{ copy.benchmarks.heading }}</h2>
+        <div class="rgh-cs-head-row js-reveal-up">
+          <div>
+            <div class="rgh-mono rgh-cs-pill">{{ copy.benchmarks.pill }}</div>
+            <h2 class="rgh-cs-heading">{{ copy.benchmarks.heading }}</h2>
+          </div>
+          <a :href="link('/benchmarks')" class="rgh-inline-link rgh-cs-all-link">
+            {{ copy.benchmarks.fullLinkLabel }}
+          </a>
+        </div>
 
         <div class="rgh-cs-box">
           <div class="rgh-cs-dark">
@@ -477,6 +488,12 @@ onUnmounted(() => {
                 <div class="rgh-cs-meta">
                   <div class="rgh-cs-author">{{ activeCase.author }}</div>
                   <div class="rgh-cs-org">{{ activeCase.org }}</div>
+                  <a
+                    v-if="activeCase.ctaLabel"
+                    :href="link(activeCase.href)"
+                    class="rgh-cs-bm-inline-link">
+                    {{ activeCase.ctaLabel }}
+                  </a>
                 </div>
               </div>
 
