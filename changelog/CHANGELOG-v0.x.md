@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.65.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.64.0...v0.65.0) (2026-12-16)
+
+
+### Features
+
+* **core:** add weighted multi-field Flows::filter with diacritic folding ([63974a0](https://github.com/HungNguyenThac/rem-graph/commit/63974a08d0142d5d0a2e19f06ed0c185b5a6020a))
+* **explore,cli:** add directory prefix fast-path for rem_graph_explore ([1b47484](https://github.com/HungNguyenThac/rem-graph/commit/1b47484aafc6e280ffcb0772237a599cae73c4cd))
+* **explore:** flip ExploreDefaultMode default to Skeleton with cross-transport parity tests (6c) ([65a3a54](https://github.com/HungNguyenThac/rem-graph/commit/65a3a54fd29f89a2fa4304997f3dfd1a9c46ffa8))
+* **flows,mcp:** hide rem_graph_flow dynamically, pre-tokenize phrases, and cache schemas ([280ff23](https://github.com/HungNguyenThac/rem-graph/commit/280ff236cb43f1c01734bc1737ae134d9998aa65))
+* **flows:** compress default list, add query filter, and batch step resolution ([0f252e0](https://github.com/HungNguyenThac/rem-graph/commit/0f252e0983490835a957153d353fc64faa3c14ff))
+* **graph:** add Class#method normalization and shared B-Tree qualified lookup ([81abf8a](https://github.com/HungNguyenThac/rem-graph/commit/81abf8a12f207800af531307f527d75422463cae))
+* **hooks,installer:** harden markdown head-probe guard, allow dir explore, and warn on legacy duplicate hooks ([817384f](https://github.com/HungNguyenThac/rem-graph/commit/817384ff9a7fbd175d7ea87204d688c4e00badca))
+* **node,cli:** render ProvenFresh TypeAlias RHS, align includeCode=false, and add pin-first Class#method lookup ([247a351](https://github.com/HungNguyenThac/rem-graph/commit/247a3519869b7a3071506cb3a357c2508749f084))
+* **search,graph,mcp:** add qualified B-Tree seek, batched traversal, and overload-safe Turn 1/2 queries ([f8ffb96](https://github.com/HungNguyenThac/rem-graph/commit/f8ffb965ddfc81e509246d594b03adb9a35c290d))
+* **site:** add interactive EN/VI/ZH /benchmarks page and 3-round methodology ([46eeb85](https://github.com/HungNguyenThac/rem-graph/commit/46eeb85faa984a3a679f33dfb7bace00caa0898d))
+* **site:** add interactive EN/VI/ZH /benchmarks page and homepage integration ([7ad7b1e](https://github.com/HungNguyenThac/rem-graph/commit/7ad7b1ea03e75d5c0f2215290f88f86c7a1c23e1))
+* token efficiency across search, graph, flows, MCP, and hooks ([174a849](https://github.com/HungNguyenThac/rem-graph/commit/174a84939b53b1b402687c50c9037116c5499766))
+
+
+### Bug Fixes
+
+* **daemon,flows,mcp:** isolate daemon explore mode, tighten DSA hot paths, and close mutation gaps ([9795a7b](https://github.com/HungNguyenThac/rem-graph/commit/9795a7bbd494e992ab67f46820251314284d24eb))
+* **explore,graph:** harden prompt-hook mode detection, caller batch sort, and test isolation ([adc0b58](https://github.com/HungNguyenThac/rem-graph/commit/adc0b58352bfaf2bc3c6b8470965a0c9ee82feb0))
+* **explore:** fix rust cfg(test) char-literal lexer and make skeleton spans lazy ([193b7c0](https://github.com/HungNguyenThac/rem-graph/commit/193b7c0659b0ae97ecb7d5914aece9b922d3c8fb))
+* **flows,mcp:** enforce published-index gate, encapsulate flow phrases, and bound flow probes ([4106126](https://github.com/HungNguyenThac/rem-graph/commit/4106126972f673b7ffbed46477450ed2fac2b68f))
+* **hooks,docs,tests:** close dot-segment canonical bypass, fix mcp.md code span, and kill cursor/local-settings test gaps ([0820617](https://github.com/HungNguyenThac/rem-graph/commit/0820617296943cca2c7f67e98c7a89eb6982eed7))
+* **mcp,explore:** harden file-view line precedence, drop redundant batch lookup, and diversify skeleton hints ([c18428f](https://github.com/HungNguyenThac/rem-graph/commit/c18428ff8c56aace9c35f61a89e378fbf9c00f7d))
+* **mcp:** assert tool _meta parity, isolate schema budget test, and restore markdown/limit hints ([ea591af](https://github.com/HungNguyenThac/rem-graph/commit/ea591af7a92f02ca033eb71c87cef1c1e9eb3761))
+* **mcp:** harden same-file overload hints, deterministic ordering, and batch dedup ([57402eb](https://github.com/HungNguyenThac/rem-graph/commit/57402ebe23f9a43f767e62cda9fdbfbf1903e52c))
+* **mcp:** treat line as 1-based offset fallback in code file view ([ad0621e](https://github.com/HungNguyenThac/rem-graph/commit/ad0621e0d4ff0a65fc0d23d2dc40af7313afa72c))
+
+
+### Performance Improvements
+
+* **mcp:** compress instructions (&lt;=3KB) & 5-tool schema (&lt;=4.6KB) and refresh MCP goldens ([aaa0009](https://github.com/HungNguyenThac/rem-graph/commit/aaa000967b87ce5b0808ed45c81d99a8d9a921ec))
+* **store,graph:** push down qualified context filter and harden fuzzy DP bounds ([313dd60](https://github.com/HungNguyenThac/rem-graph/commit/313dd60a40555ba355106f78dab15da93c8609c2))
+* **store:** add 4-column node_places_by_names projection query ([7457255](https://github.com/HungNguyenThac/rem-graph/commit/7457255152d79ba3bf41b7139c02f9b798fc5693))
+* **store:** add bounded pin-first file, keyed node, and scoped fuzzy queries ([79c7d83](https://github.com/HungNguyenThac/rem-graph/commit/79c7d839bc28b3ac8321093c384a34a6ad6a6c87))
+* **store:** add covering-index file_paths_with_prefix and generated prefix queries ([f330945](https://github.com/HungNguyenThac/rem-graph/commit/f3309458fcfb27c6c1f14344be40ad8023be5404))
+
 ## [0.64.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.63.1...v0.64.0) (2026-12-14)
 
 
