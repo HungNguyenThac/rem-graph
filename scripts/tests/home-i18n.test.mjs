@@ -44,6 +44,7 @@ const MARKETING_SLUGS = [
   "/contact-us",
   "/support",
   "/customer-stories",
+  "/benchmarks",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for zh and vi while preserving en", () => {
