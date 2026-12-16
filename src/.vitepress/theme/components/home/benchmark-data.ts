@@ -298,7 +298,7 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
     pill: "3-ROUND COMPETITIVE BENCHMARK",
     heading: "Cut agent token cost by 61%. Keep monorepo RAM under 1.1 GiB.",
     subheading:
-      "Benchmarked against grep+read, CodeGraph TS, and CodeGraph Rust on four public repos and an unseen 2.49M LOC private monorepo. Every live run executes in an isolated MCP sandbox on Apple M4 Pro with zero built-in tool leaks.",
+      "Benchmarked against grep+read, CodeGraph TS, and CodeGraph Rust on four public repos and an unseen 2.49M LOC private monorepo. Every live run executes in an isolated MCP sandbox with zero built-in tool leaks.",
     heroVisual: {
       kicker: "UNSEEN 2.49M LOC MONOREPO · 9 AGENT TASKS",
       winBadge: "−61.2%",
@@ -352,8 +352,7 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
       ],
       matrixEyebrow: "VERIFIED 3-ROUND MATRIX",
       matrixHeading: "Complete 3-round benchmark matrix",
-      matrixSub:
-        "Every number cross-checked against raw JSON outputs on Apple M4 Pro (12 cores, 48 GB RAM, macOS 15.7).",
+      matrixSub: "Every number cross-checked against raw JSON benchmark outputs.",
       matrixScrollHint: "← Swipe table horizontally to compare all tools →",
       matrixLegendBest: "Best / lowest cost in row",
       matrixLegendWorst: "Highest cost / slowest / failed in row",
@@ -821,7 +820,7 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
     pill: "BENCHMARK ĐỐI ĐẦU 3 ĐỢT",
     heading: "Giảm 61% chi phí token agent. Giữ RAM monorepo dưới 1.1 GiB.",
     subheading:
-      "Đối chiếu trực tiếp với grep+read, CodeGraph TS và CodeGraph Rust trên 4 kho mã mở và một monorepo doanh nghiệp nội bộ 2.49M LOC. Mọi phiên chạy đều thực hiện trên Apple M4 Pro trong sandbox MCP cách ly hoàn toàn, không rò rỉ tool tích hợp.",
+      "Đối chiếu trực tiếp với grep+read, CodeGraph TS và CodeGraph Rust trên 4 kho mã mở và một monorepo doanh nghiệp nội bộ 2.49M LOC. Mọi phiên chạy đều thực hiện trong sandbox MCP cách ly hoàn toàn, không rò rỉ tool tích hợp.",
     heroVisual: {
       kicker: "MONOREPO NỘI BỘ 2.49M LOC · 9 TÁC VỤ AGENT",
       winBadge: "−61.2%",
@@ -874,8 +873,7 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
       ],
       matrixEyebrow: "MA TRẬN ĐỐI CHIẾU 3 ĐỢT",
       matrixHeading: "Bảng tổng hợp đầy đủ 3 đợt benchmark",
-      matrixSub:
-        "Toàn bộ số liệu đối chiếu từ JSON gốc trên Apple M4 Pro (12 nhân, 48 GB RAM, macOS 15.7).",
+      matrixSub: "Toàn bộ số liệu đối chiếu trực tiếp từ JSON kết quả đo gốc.",
       matrixScrollHint: "← Vuốt ngang bảng để so sánh toàn bộ công cụ →",
       matrixLegendBest: "Tốt nhất / thấp nhất theo hàng",
       matrixLegendWorst: "Cao nhất / chậm nhất / lỗi theo hàng",
@@ -1341,7 +1339,7 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
     pill: "三轮横向实测基准",
     heading: "真实代码库节省 61% Agent Token，百万行索引内存低于 1.1 GiB。",
     subheading:
-      "在 4 个公开仓与未公开的 249 万行企业私有 Monorepo 上，与 grep+read、CodeGraph TS 和 CodeGraph Rust 横向实测。全部实时任务均在 Apple M4 Pro 的完全隔离 MCP 沙盒中运行，零内置工具泄漏。",
+      "在 4 个公开仓与未公开的 249 万行企业私有 Monorepo 上，与 grep+read、CodeGraph TS 和 CodeGraph Rust 横向实测。全部实时任务均在完全隔离的 MCP 沙盒中运行，零内置工具泄漏。",
     heroVisual: {
       kicker: "未公开 249 万行私有仓 · 9 项 AGENT 任务",
       winBadge: "−61.2%",
@@ -1394,8 +1392,7 @@ export const BENCHMARK_COPY: Record<HomeLocale, BenchmarkSectionCopy> = {
       ],
       matrixEyebrow: "三轮横向实测矩阵",
       matrixHeading: "三轮横向评测完整矩阵",
-      matrixSub:
-        "全部指标均与 Apple M4 Pro（12 核，48 GB 内存，macOS 15.7）原始 JSON 数据逐项核对。",
+      matrixSub: "全部指标均与原始 JSON 实测数据逐项核对。",
       matrixScrollHint: "← 左右滑动表格对比全部工具 →",
       matrixLegendBest: "该行最优 / 最低消耗",
       matrixLegendWorst: "该行最高消耗 / 最慢 / 失败",
