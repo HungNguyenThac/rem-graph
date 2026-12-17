@@ -30,7 +30,7 @@ Chart.register(
 );
 
 export interface ValueLabelSpec {
-  mode: "stacked-end" | "bar-end" | "column-top" | "line-point" | "slope";
+  mode: "stacked-end" | "bar-end" | "diverging-bar" | "column-top" | "line-point" | "slope";
   format: (value: number, datasetIndex: number, dataIndex: number, allVisible?: boolean) => string;
   primaryRowIndex?: number;
   slopeLeftFormat?: (value: number, datasetIndex: number) => string;
@@ -119,6 +119,43 @@ const buildValueLabelPlugin = (spec?: ValueLabelSpec): Plugin<"bar" | "line"> =>
         ctx.textAlign = "left";
         ctx.fillText(text, maxX + 8, y);
       }
+    } else if (spec.mode === "diverging-bar") {
+      const xScale = chart.scales.x;
+      if (xScale) {
+        const zeroX = xScale.getPixelForValue(0);
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.36)";
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(zeroX, chartArea.top);
+        ctx.lineTo(zeroX, chartArea.bottom);
+        ctx.stroke();
+        ctx.restore();
+      }
+      chart.data.datasets.forEach((ds, dsIdx) => {
+        if (!chart.isDatasetVisible(dsIdx)) return;
+        const meta = chart.getDatasetMeta(dsIdx);
+        meta.data.forEach((el, i) => {
+          const raw = ds.data[i];
+          if (raw === null || raw === undefined) return;
+          const val = Number(raw);
+          const isPrimary =
+            dsIdx === 0 && (spec.primaryRowIndex === undefined || i === spec.primaryRowIndex);
+          if (isPrimary) ctx.fillStyle = "#34d399";
+          else if (val < 0) ctx.fillStyle = "#94a3b8";
+          else if (val === 0) ctx.fillStyle = "#e4e4e7";
+          else ctx.fillStyle = "#fda4af";
+          const text = spec.format(val, dsIdx, i, true);
+          if (val < 0) {
+            ctx.textAlign = "right";
+            ctx.fillText(text, el.x - 8, el.y);
+          } else {
+            ctx.textAlign = "left";
+            ctx.fillText(text, el.x + 8, el.y);
+          }
+        });
+      });
     } else if (spec.mode === "bar-end") {
       chart.data.datasets.forEach((ds, dsIdx) => {
         if (!chart.isDatasetVisible(dsIdx)) return;

@@ -1,56 +1,86 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import type { HomeLocale } from "../data";
-import type { BenchmarkChartId, BenchmarkSectionCopy } from "../benchmark-data";
+import {
+  PILLAR1_DATA,
+  PILLAR2_DATA,
+  type BenchmarkChartId,
+  type BenchmarkModelId,
+  type BenchmarkSectionCopy,
+} from "../benchmark-data";
 import BenchmarkChartCanvas from "./BenchmarkChartCanvas.vue";
 import {
-  buildLatencyChart,
-  buildMonorepoChart,
-  buildPretrainingChart,
-  buildRamChart,
-  buildResearchAuditChart,
-  buildSuiteBreakdownChart,
+  buildAccuracyChart,
+  buildAgentTokensChart,
+  buildPeakRamChart,
+  buildRepoChart,
+  buildSchemaChart,
   fmtNum,
 } from "./benchmark-charts";
 
 const props = defineProps<{
   copy: BenchmarkSectionCopy;
   locale: HomeLocale;
+  modelId: BenchmarkModelId;
 }>();
 
+const emit = defineEmits<{
+  "update:modelId": [model: BenchmarkModelId];
+}>();
+
+const MODEL_ORDER: readonly BenchmarkModelId[] = ["hydrogen-high", "neon-medium"];
 const TAB_ORDER: readonly BenchmarkChartId[] = [
-  "monorepo-tokens",
-  "pretraining-trap",
-  "latency-ram",
-  "suite-audit",
+  "agent-tokens",
+  "repo-breakdown",
+  "system-schema",
+  "accuracy",
 ];
 
-const activeTab = ref<BenchmarkChartId>("monorepo-tokens");
+const activeTab = ref<BenchmarkChartId>("agent-tokens");
 const showTable = ref(false);
+const modelTabRefs = ref<Array<HTMLButtonElement | null>>([]);
 const tabRefs = ref<Array<HTMLButtonElement | null>>([]);
 
+const activeModel = computed(() => props.copy.models[props.modelId]);
 const activeMeta = computed(() => props.copy.tabs[activeTab.value]);
-const monorepoChart = computed(() => buildMonorepoChart(props.copy));
-const pretrainingChart = computed(() => buildPretrainingChart(props.copy));
-const latencyChart = computed(() => buildLatencyChart(props.copy));
-const ramChart = computed(() => buildRamChart(props.copy));
-const suiteChart = computed(() => buildSuiteBreakdownChart(props.copy));
-const auditChart = computed(() => buildResearchAuditChart(props.copy));
 
-const ramByOrder = computed(() => {
-  const [rg, cgRust, cgTs] = props.copy.latencyRam.ramBars;
-  return { rg, cgTs, cgRust };
-});
+const agentChart = computed(() => buildAgentTokensChart(props.copy, props.modelId));
+const scultaChart = computed(() =>
+  buildRepoChart(
+    activeModel.value.sculta,
+    props.copy,
+    props.modelId === "hydrogen-high" ? -60 : -100,
+    props.modelId === "hydrogen-high" ? 80 : 100,
+  ),
+);
+const enterpriseChart = computed(() =>
+  buildRepoChart(
+    activeModel.value.enterprise,
+    props.copy,
+    props.modelId === "hydrogen-high" ? -80 : -100,
+    props.modelId === "hydrogen-high" ? 40 : 100,
+  ),
+);
+const ramChart = computed(() => buildPeakRamChart(props.copy));
+const schemaChart = computed(() => buildSchemaChart(props.copy));
+const accScultaChart = computed(() => buildAccuracyChart("sculta", props.copy));
+const accEnterpriseChart = computed(() => buildAccuracyChart("enterprise", props.copy));
 
-const auditByArm = computed(() => {
-  const map = new Map(props.copy.suiteAudit.auditRows.map((r) => [r.id, r]));
-  return {
-    rg: map.get("rg"),
-    noMcp: map.get("no-mcp"),
-    cgTs: map.get("cg-ts"),
-    cgRust: map.get("cg-rust"),
-  };
-});
+const setModelTabRef = (el: unknown, idx: number) => {
+  modelTabRefs.value[idx] = el instanceof HTMLButtonElement ? el : null;
+};
+
+const onModelKeydown = (e: KeyboardEvent, idx: number) => {
+  let nextIdx: number | null = null;
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") nextIdx = (idx + 1) % MODEL_ORDER.length;
+  else if (e.key === "Home") nextIdx = 0;
+  else if (e.key === "End") nextIdx = MODEL_ORDER.length - 1;
+  if (nextIdx !== null) {
+    e.preventDefault();
+    emit("update:modelId", MODEL_ORDER[nextIdx]);
+    modelTabRefs.value[nextIdx]?.focus();
+  }
+};
 
 const setTabRef = (el: unknown, idx: number) => {
   tabRefs.value[idx] = el instanceof HTMLButtonElement ? el : null;
@@ -73,6 +103,8 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
     selectTab(TAB_ORDER[nextIdx], nextIdx, true);
   }
 };
+
+const fmtOpt = (n: number | null, digits = 2) => (n === null ? "—" : n.toFixed(digits));
 </script>
 
 <template>
@@ -88,7 +120,40 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
         </h2>
       </div>
 
-      <!-- Homepage HomeWorkloads-aligned Dark Panel -->
+      <!-- Primary 2-Tab Model Switcher: Hydrogen High vs Neon Medium -->
+      <div role="tablist" :aria-label="copy.modelTabs.label" class="rgh-bm-model-tabs">
+        <button
+          id="rgh-bm-model-hydrogen-high"
+          :ref="(el) => setModelTabRef(el, 0)"
+          role="tab"
+          type="button"
+          :aria-selected="props.modelId === 'hydrogen-high' ? 'true' : 'false'"
+          :tabindex="props.modelId === 'hydrogen-high' ? 0 : -1"
+          class="rgh-bm-model-tab"
+          :class="{ 'is-active': props.modelId === 'hydrogen-high' }"
+          @click="emit('update:modelId', 'hydrogen-high')"
+          @keydown="onModelKeydown($event, 0)">
+          <span class="rgh-bm-model-tab-title">{{ copy.modelTabs.hydrogenLabel }}</span>
+          <span class="rgh-mono rgh-bm-model-tab-sub">{{ copy.modelTabs.hydrogenSub }}</span>
+        </button>
+
+        <button
+          id="rgh-bm-model-neon-medium"
+          :ref="(el) => setModelTabRef(el, 1)"
+          role="tab"
+          type="button"
+          :aria-selected="props.modelId === 'neon-medium' ? 'true' : 'false'"
+          :tabindex="props.modelId === 'neon-medium' ? 0 : -1"
+          class="rgh-bm-model-tab"
+          :class="{ 'is-active': props.modelId === 'neon-medium' }"
+          @click="emit('update:modelId', 'neon-medium')"
+          @keydown="onModelKeydown($event, 1)">
+          <span class="rgh-bm-model-tab-title">{{ copy.modelTabs.neonLabel }}</span>
+          <span class="rgh-mono rgh-bm-model-tab-sub">{{ copy.modelTabs.neonSub }}</span>
+        </button>
+      </div>
+
+      <!-- Dark Interactive Explorer Panel -->
       <div class="rgh-workloads-panel">
         <div role="tablist" :aria-label="copy.explorer.tablistLabel" class="rgh-tablist">
           <button
@@ -116,145 +181,143 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
           role="tabpanel"
           :aria-labelledby="`rgh-bm-tab-${activeTab}`"
           tabindex="0">
-          <!-- Stage matching .rgh-stage -->
           <div class="rgh-stage rgh-bm-stage">
-            <!-- Tab 1: 2.49M LOC Stacked Horizontal Bar (4 core arms) -->
-            <figure v-if="activeTab === 'monorepo-tokens'" class="rgh-bm-figure">
+            <!-- Dimension 1: Total Agent Tokens (12 tasks) -->
+            <figure v-if="activeTab === 'agent-tokens'" class="rgh-bm-figure">
               <BenchmarkChartCanvas
-                :key="`mono-${props.locale}`"
-                :config="monorepoChart.config"
-                :value-labels="monorepoChart.valueLabels"
+                :key="`agent-${props.locale}-${props.modelId}`"
+                :config="agentChart.config"
+                :value-labels="agentChart.valueLabels"
                 :aria-label="activeMeta.title"
                 aria-describedby="rgh-bm-takeaway"
                 :fallback-text="copy.ui.noJsFallback"
-                :height="290"
-                :min-width="540" />
+                :height="320"
+                :min-width="560" />
               <figcaption class="rgh-bm-caption">{{ activeMeta.caption }}</figcaption>
             </figure>
 
-            <!-- Tab 2: Slope LineChart — Public tokio -> Private Monorepo -->
-            <figure v-else-if="activeTab === 'pretraining-trap'" class="rgh-bm-figure">
-              <BenchmarkChartCanvas
-                :key="`pre-${props.locale}`"
-                :config="pretrainingChart.config"
-                :value-labels="pretrainingChart.valueLabels"
-                :aria-label="activeMeta.title"
-                aria-describedby="rgh-bm-takeaway"
-                :fallback-text="copy.ui.noJsFallback"
-                :height="340"
-                :min-width="590" />
-
-              <div class="rgh-bm-editorial-note">
-                <h3 class="rgh-bm-trap-title">{{ copy.pretraining.calloutTitle }}</h3>
-                <p class="rgh-bm-trap-body">{{ copy.pretraining.calloutBody }}</p>
-                <ul class="rgh-bm-trap-points">
-                  <li v-for="pt in copy.pretraining.calloutPoints" :key="pt.label">
-                    <strong>{{ pt.label }}:</strong> {{ pt.text }}
-                  </li>
-                </ul>
-              </div>
-              <figcaption class="rgh-bm-caption">{{ activeMeta.caption }}</figcaption>
-            </figure>
-
-            <!-- Tab 3: Dual Bar Charts — Latency & Peak RAM -->
-            <figure v-else-if="activeTab === 'latency-ram'" class="rgh-bm-figure">
+            <!-- Dimension 2: Repo Breakdown (sculta vs anhduong-academy) -->
+            <figure v-else-if="activeTab === 'repo-breakdown'" class="rgh-bm-figure">
               <div class="rgh-bm-dual-grid">
                 <div class="rgh-bm-subcard">
-                  <h3 class="rgh-bm-subcard-title">{{ copy.latencyRam.latencyHeading }}</h3>
-                  <p class="rgh-bm-subcard-sub">{{ copy.latencyRam.latencySub }}</p>
+                  <h3 class="rgh-bm-subcard-title">{{ copy.ui.scultaHeading }}</h3>
+                  <p class="rgh-bm-subcard-sub">{{ copy.ui.scultaSub }}</p>
                   <div class="rgh-bm-subcard-canvas">
                     <BenchmarkChartCanvas
-                      :key="`lat-${props.locale}`"
-                      :config="latencyChart.config"
-                      :value-labels="latencyChart.valueLabels"
-                      :aria-label="copy.latencyRam.latencyHeading"
+                      :key="`sculta-${props.locale}-${props.modelId}`"
+                      :config="scultaChart.config"
+                      :value-labels="scultaChart.valueLabels"
+                      :aria-label="copy.ui.scultaHeading"
                       aria-describedby="rgh-bm-takeaway"
                       :fallback-text="copy.ui.noJsFallback"
                       :height="270"
-                      :min-width="400" />
+                      :min-width="380" />
                   </div>
                 </div>
 
                 <div class="rgh-bm-subcard">
-                  <h3 class="rgh-bm-subcard-title">{{ copy.latencyRam.ramHeading }}</h3>
-                  <p class="rgh-bm-subcard-sub">{{ copy.latencyRam.ramSub }}</p>
+                  <h3 class="rgh-bm-subcard-title">{{ copy.ui.enterpriseHeading }}</h3>
+                  <p class="rgh-bm-subcard-sub">{{ copy.ui.enterpriseSub }}</p>
+                  <div class="rgh-bm-subcard-canvas">
+                    <BenchmarkChartCanvas
+                      :key="`enterprise-${props.locale}-${props.modelId}`"
+                      :config="enterpriseChart.config"
+                      :value-labels="enterpriseChart.valueLabels"
+                      :aria-label="copy.ui.enterpriseHeading"
+                      aria-describedby="rgh-bm-takeaway"
+                      :fallback-text="copy.ui.noJsFallback"
+                      :height="270"
+                      :min-width="380" />
+                  </div>
+                </div>
+              </div>
+              <figcaption class="rgh-bm-caption">{{ activeMeta.caption }}</figcaption>
+            </figure>
+
+            <!-- Dimension 3: Pillar 1 — System Performance & MCP Schema -->
+            <figure v-else-if="activeTab === 'system-schema'" class="rgh-bm-figure">
+              <div class="rgh-bm-dual-grid">
+                <div class="rgh-bm-subcard">
+                  <h3 class="rgh-bm-subcard-title">{{ copy.ui.ramHeading }}</h3>
+                  <p class="rgh-bm-subcard-sub">{{ copy.ui.ramSub }}</p>
                   <div class="rgh-bm-subcard-canvas">
                     <BenchmarkChartCanvas
                       :key="`ram-${props.locale}`"
                       :config="ramChart.config"
                       :value-labels="ramChart.valueLabels"
-                      :aria-label="copy.latencyRam.ramHeading"
+                      :aria-label="copy.ui.ramHeading"
                       aria-describedby="rgh-bm-takeaway"
                       :fallback-text="copy.ui.noJsFallback"
-                      :height="230"
-                      :min-width="400" />
+                      :height="260"
+                      :min-width="380" />
                   </div>
-                  <p class="rgh-bm-inline-note">{{ copy.latencyRam.jakedismoNote }}</p>
+                </div>
+
+                <div class="rgh-bm-subcard">
+                  <h3 class="rgh-bm-subcard-title">{{ copy.ui.schemaHeading }}</h3>
+                  <p class="rgh-bm-subcard-sub">{{ copy.ui.schemaSub }}</p>
+                  <div class="rgh-bm-subcard-canvas">
+                    <BenchmarkChartCanvas
+                      :key="`schema-${props.locale}`"
+                      :config="schemaChart.config"
+                      :value-labels="schemaChart.valueLabels"
+                      :aria-label="copy.ui.schemaHeading"
+                      aria-describedby="rgh-bm-takeaway"
+                      :fallback-text="copy.ui.noJsFallback"
+                      :height="260"
+                      :min-width="380" />
+                  </div>
                 </div>
               </div>
               <figcaption class="rgh-bm-caption">{{ activeMeta.caption }}</figcaption>
             </figure>
 
-            <!-- Tab 4: Task Category Breakdown & Multi-File Research Audit -->
+            <!-- Dimension 4: Pillar 2 — Graph & Retrieval Accuracy -->
             <figure v-else class="rgh-bm-figure">
               <div class="rgh-bm-dual-grid">
                 <div class="rgh-bm-subcard">
-                  <div class="rgh-bm-replay-head">
-                    <div>
-                      <h3 class="rgh-bm-subcard-title">{{ copy.suiteAudit.suiteHeading }}</h3>
-                      <p class="rgh-bm-subcard-sub">{{ copy.suiteAudit.suiteSub }}</p>
-                    </div>
-                    <span class="rgh-mono rgh-bm-replay-num is-flat">
-                      {{ copy.suiteAudit.suiteBadge }}
-                    </span>
-                  </div>
+                  <h3 class="rgh-bm-subcard-title">{{ copy.ui.accuracyScultaHeading }}</h3>
+                  <p class="rgh-bm-subcard-sub">{{ copy.ui.accuracyScultaSub }}</p>
                   <div class="rgh-bm-subcard-canvas">
                     <BenchmarkChartCanvas
-                      :key="`suite-${props.locale}`"
-                      :config="suiteChart.config"
-                      :value-labels="suiteChart.valueLabels"
-                      :aria-label="copy.suiteAudit.suiteAria"
+                      :key="`acc-sculta-${props.locale}`"
+                      :config="accScultaChart.config"
+                      :value-labels="accScultaChart.valueLabels"
+                      :aria-label="copy.ui.accuracyScultaHeading"
                       aria-describedby="rgh-bm-takeaway"
                       :fallback-text="copy.ui.noJsFallback"
-                      :height="280"
-                      :min-width="400" />
+                      :height="290"
+                      :min-width="380" />
                   </div>
                 </div>
 
                 <div class="rgh-bm-subcard">
-                  <div class="rgh-bm-replay-head">
-                    <div>
-                      <h3 class="rgh-bm-subcard-title">{{ copy.suiteAudit.auditHeading }}</h3>
-                      <p class="rgh-bm-subcard-sub">{{ copy.suiteAudit.auditSub }}</p>
-                    </div>
-                    <span class="rgh-mono rgh-bm-replay-num is-flat">
-                      {{ copy.suiteAudit.auditBadge }}
-                    </span>
-                  </div>
+                  <h3 class="rgh-bm-subcard-title">{{ copy.ui.accuracyEnterpriseHeading }}</h3>
+                  <p class="rgh-bm-subcard-sub">{{ copy.ui.accuracyEnterpriseSub }}</p>
                   <div class="rgh-bm-subcard-canvas">
                     <BenchmarkChartCanvas
-                      :key="`audit-${props.locale}`"
-                      :config="auditChart.config"
-                      :value-labels="auditChart.valueLabels"
-                      :aria-label="copy.suiteAudit.auditAria"
+                      :key="`acc-enterprise-${props.locale}`"
+                      :config="accEnterpriseChart.config"
+                      :value-labels="accEnterpriseChart.valueLabels"
+                      :aria-label="copy.ui.accuracyEnterpriseHeading"
                       aria-describedby="rgh-bm-takeaway"
                       :fallback-text="copy.ui.noJsFallback"
-                      :height="250"
-                      :min-width="400" />
+                      :height="290"
+                      :min-width="380" />
                   </div>
                 </div>
               </div>
-
-              <p class="rgh-bm-inline-note">{{ copy.suiteAudit.note }}</p>
               <figcaption class="rgh-bm-caption">{{ activeMeta.caption }}</figcaption>
             </figure>
           </div>
 
-          <!-- 2-Column Details matching HomeWorkloads .rgh-workload-details -->
+          <!-- 2-Column Details -->
           <div class="rgh-workload-details">
             <div>
               <h3 class="rgh-workload-title">{{ activeMeta.title }}</h3>
-              <p id="rgh-bm-takeaway" class="rgh-workload-desc">{{ activeMeta.takeaway }}</p>
+              <p id="rgh-bm-takeaway" class="rgh-workload-desc">
+                {{ activeMeta.takeaway[props.modelId] }}
+              </p>
               <button
                 type="button"
                 class="rgh-bm-table-toggle"
@@ -281,7 +344,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
             </div>
           </div>
 
-          <!-- Collapsible 100% Localized Raw Data Table -->
+          <!-- Collapsible Raw Data Table -->
           <div
             v-if="showTable"
             id="rgh-bm-data-table"
@@ -289,7 +352,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
             tabindex="0"
             :aria-label="copy.explorer.tableRegionLabel"
             class="rgh-bm-table-wrap">
-            <table v-if="activeTab === 'monorepo-tokens'" class="rgh-bm-table">
+            <table v-if="activeTab === 'agent-tokens'" class="rgh-bm-table">
               <caption class="rgh-sr-only">
                 {{
                   activeMeta.title
@@ -297,21 +360,22 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
               </caption>
               <thead>
                 <tr>
-                  <th v-for="col in copy.monorepo.columns" :key="col" scope="col">{{ col }}</th>
+                  <th v-for="col in copy.ui.agentCols" :key="col" scope="col">{{ col }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in copy.monorepo.rows" :key="`tbl-${row.id}`">
+                <tr v-for="row in activeModel.totals" :key="`atbl-${row.id}`">
                   <th scope="row">{{ row.label }}</th>
-                  <td>{{ row.passRate }}</td>
-                  <td class="rgh-mono">{{ fmtNum(row.totalTokens) }} ({{ row.deltaLabel }})</td>
-                  <td class="rgh-mono">{{ fmtNum(row.contentTokens) }}</td>
-                  <td class="rgh-mono">{{ row.rawCharsLabel }}</td>
+                  <td class="rgh-mono">{{ row.passRate }}</td>
+                  <td class="rgh-mono">{{ fmtNum(row.totalTokens) }} ({{ row.deltaVsNoMcp }})</td>
+                  <td class="rgh-mono">{{ fmtNum(row.uncachedTokens) }}</td>
+                  <td class="rgh-mono">{{ row.avgTurns.toFixed(2) }}</td>
+                  <td class="rgh-mono">{{ row.wallSec.toFixed(1) }}s</td>
                 </tr>
               </tbody>
             </table>
 
-            <table v-else-if="activeTab === 'pretraining-trap'" class="rgh-bm-table">
+            <table v-else-if="activeTab === 'repo-breakdown'" class="rgh-bm-table">
               <caption class="rgh-sr-only">
                 {{
                   activeMeta.title
@@ -319,20 +383,30 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
               </caption>
               <thead>
                 <tr>
-                  <th v-for="col in copy.pretraining.columns" :key="col" scope="col">{{ col }}</th>
+                  <th v-for="col in copy.ui.repoCols" :key="col" scope="col">{{ col }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in copy.pretraining.rows" :key="`ptbl-${row.id}`">
-                  <th scope="row">{{ row.label }}</th>
-                  <td class="rgh-mono">{{ fmtNum(row.publicTokens) }} ({{ row.publicPass }})</td>
-                  <td class="rgh-mono">{{ fmtNum(row.privateTokens) }} ({{ row.privatePass }})</td>
-                  <td class="rgh-mono">{{ row.multiplierLabel }}</td>
+                <tr v-for="row in activeModel.sculta" :key="`rs-${row.id}`">
+                  <th scope="row">sculta · {{ row.shortLabel }}</th>
+                  <td class="rgh-mono">{{ row.passRate }}</td>
+                  <td class="rgh-mono">{{ fmtNum(row.fullTokens) }} ({{ row.deltaVsNoMcp }})</td>
+                  <td class="rgh-mono">{{ fmtNum(row.uncachedTokens) }}</td>
+                  <td class="rgh-mono">{{ row.avgTurns.toFixed(2) }} · {{ row.adoptionPct }}</td>
+                  <td class="rgh-mono">{{ row.wallSec.toFixed(1) }}s</td>
+                </tr>
+                <tr v-for="row in activeModel.enterprise" :key="`re-${row.id}`">
+                  <th scope="row">enterprise-private · {{ row.shortLabel }}</th>
+                  <td class="rgh-mono">{{ row.passRate }}</td>
+                  <td class="rgh-mono">{{ fmtNum(row.fullTokens) }} ({{ row.deltaVsNoMcp }})</td>
+                  <td class="rgh-mono">{{ fmtNum(row.uncachedTokens) }}</td>
+                  <td class="rgh-mono">{{ row.avgTurns.toFixed(2) }} · {{ row.adoptionPct }}</td>
+                  <td class="rgh-mono">{{ row.wallSec.toFixed(1) }}s</td>
                 </tr>
               </tbody>
             </table>
 
-            <table v-else-if="activeTab === 'latency-ram'" class="rgh-bm-table">
+            <table v-else-if="activeTab === 'system-schema'" class="rgh-bm-table">
               <caption class="rgh-sr-only">
                 {{
                   activeMeta.title
@@ -340,27 +414,21 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
               </caption>
               <thead>
                 <tr>
-                  <th v-for="col in copy.latencyRam.columns" :key="col" scope="col">{{ col }}</th>
+                  <th v-for="col in copy.ui.pillar1Cols" :key="col" scope="col">{{ col }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in copy.latencyRam.latencyRows" :key="`ltbl-${row.id}`">
-                  <th scope="row">{{ row.tableLabel }}</th>
+                <tr v-for="row in PILLAR1_DATA" :key="`p1-${row.id}`">
+                  <th scope="row">{{ row.label }}</th>
+                  <td class="rgh-mono">{{ row.scultaColdSec }}s / {{ row.scultaIncMs }}ms</td>
+                  <td class="rgh-mono">{{ row.scultaRamMb }}MB / {{ row.scultaDiskMb }}MB</td>
                   <td class="rgh-mono">
-                    {{ row.rgMs.toFixed(1) }} ms · {{ row.rgRssMib.toFixed(1) }} MiB
+                    {{ row.enterpriseColdSec }}s / {{ row.enterpriseIncMs }}ms
                   </td>
                   <td class="rgh-mono">
-                    {{ row.cgTsMs.toFixed(1) }} ms · {{ row.cgTsRssMib.toFixed(1) }} MiB
+                    {{ row.enterpriseRamMb }}MB / {{ row.enterpriseDiskMb }}MB
                   </td>
-                  <td class="rgh-mono">
-                    {{ row.cgRustMs.toFixed(1) }} ms · {{ row.cgRustRssMib.toFixed(1) }} MiB
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">{{ copy.latencyRam.ramTableRowLabel }}</th>
-                  <td class="rgh-mono">{{ ramByOrder.rg?.tableValue }}</td>
-                  <td class="rgh-mono">{{ ramByOrder.cgTs?.tableValue }}</td>
-                  <td class="rgh-mono">{{ ramByOrder.cgRust?.tableValue }}</td>
+                  <td class="rgh-mono">{{ fmtNum(row.schemaTokens) }} ({{ row.toolCount }})</td>
                 </tr>
               </tbody>
             </table>
@@ -373,36 +441,35 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
               </caption>
               <thead>
                 <tr>
-                  <th v-for="col in copy.suiteAudit.tableColumns" :key="col" scope="col">
-                    {{ col }}
-                  </th>
+                  <th v-for="col in copy.ui.pillar2Cols" :key="col" scope="col">{{ col }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="cat in copy.suiteAudit.categories" :key="`stbl-${cat.id}`">
-                  <th scope="row">{{ cat.label }}</th>
-                  <td class="rgh-mono">{{ fmtNum(cat.rgTokens) }} {{ copy.ui.tokUnit }}</td>
-                  <td class="rgh-mono">{{ fmtNum(cat.noMcpTokens) }} {{ copy.ui.tokUnit }}</td>
-                  <td class="rgh-mono">{{ fmtNum(cat.cgTsTokens) }} {{ copy.ui.tokUnit }}</td>
-                  <td class="rgh-mono">{{ fmtNum(cat.cgRustTokens) }} {{ copy.ui.tokUnit }}</td>
-                </tr>
-                <tr>
-                  <th scope="row">{{ copy.suiteAudit.auditTableRowLabel }}</th>
+                <tr v-for="row in PILLAR2_DATA" :key="`p2-${row.id}`">
+                  <th scope="row">{{ row.label }}</th>
                   <td class="rgh-mono">
-                    {{ auditByArm.rg?.qualityLabel }} ·
-                    {{ fmtNum(auditByArm.rg?.apiTokens ?? 0) }}
+                    {{ fmtOpt(row.scultaPrecision) }} / {{ fmtOpt(row.scultaRecall) }} /
+                    {{ fmtOpt(row.scultaF1) }}
                   </td>
                   <td class="rgh-mono">
-                    {{ auditByArm.noMcp?.qualityLabel }} ·
-                    {{ fmtNum(auditByArm.noMcp?.apiTokens ?? 0) }}
+                    {{ row.scultaDriftPct === null ? "—" : `${row.scultaDriftPct.toFixed(1)}%` }}
                   </td>
                   <td class="rgh-mono">
-                    {{ auditByArm.cgTs?.qualityLabel }} ·
-                    {{ fmtNum(auditByArm.cgTs?.apiTokens ?? 0) }}
+                    {{ row.scultaRecall5.toFixed(2) }} / {{ row.scultaRecall10.toFixed(2) }}
                   </td>
                   <td class="rgh-mono">
-                    {{ auditByArm.cgRust?.qualityLabel }} ·
-                    {{ fmtNum(auditByArm.cgRust?.apiTokens ?? 0) }}
+                    {{ fmtOpt(row.enterprisePrecision) }} / {{ fmtOpt(row.enterpriseRecall) }} /
+                    {{ fmtOpt(row.enterpriseF1) }}
+                  </td>
+                  <td class="rgh-mono">
+                    {{
+                      row.enterpriseDriftPct === null
+                        ? "—"
+                        : `${row.enterpriseDriftPct.toFixed(1)}%`
+                    }}
+                  </td>
+                  <td class="rgh-mono">
+                    {{ row.enterpriseRecall5.toFixed(2) }} / {{ row.enterpriseRecall10.toFixed(2) }}
                   </td>
                 </tr>
               </tbody>
@@ -411,11 +478,11 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
         </div>
       </div>
 
-      <!-- Homepage HomeWorkloads-aligned Spectrum Metrics Strip -->
+      <!-- Spectrum KPI Strip (updates with active model tab) -->
       <div class="rgh-metrics-wrap">
         <div class="rgh-spectrum" />
         <div class="rgh-metrics">
-          <div v-for="stat in copy.page.stats" :key="stat.value">
+          <div v-for="stat in activeModel.stats" :key="`${props.modelId}-${stat.value}`">
             <div class="rgh-metric-val">{{ stat.value }}</div>
             <div class="rgh-metric-lbl">{{ stat.label }}</div>
           </div>
