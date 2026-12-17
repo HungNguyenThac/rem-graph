@@ -578,6 +578,8 @@ mod tests {
         let engine = RemGraphEngine {
             store,
             index_dir,
+            canonical_root: base.canonicalize().unwrap_or_else(|_| base.clone()),
+            request_watch_health: RefCell::new(None),
             project_root: base.clone(),
             config: Arc::new(Config::default()),
             deprioritize: Arc::new(DeprioritizeMatcher::default()),

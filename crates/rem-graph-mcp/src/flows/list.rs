@@ -299,17 +299,10 @@ pub(crate) fn render_flow_list(
     truncate_output(&lines.join("\n"))
 }
 
-/// Render an auto-inlined top-1 flow skeleton from `rem_graph_flow(query: ...)`,
-/// followed by a bounded list of other matching flows (at most
-/// [`FLOW_INLINE_OTHER_CAP`]) and bounded `⚠` problem warnings.
-///
-/// Reserves exact bytes for the trailing sections BEFORE capping `top_rendered`
-/// with [`cut_to_byte_budget`], guaranteeing total output stays strictly within
-/// [`MAX_OUTPUT_LENGTH`] without ever clipping `Other matching flows` or `⚠`
-/// warnings.
-pub(crate) fn render_flow_inline(
+/// Build the trailing sections (`Other matching flows` + bounded `⚠` problem
+/// warnings) appended beneath an auto-inlined top-1 flow.
+pub(crate) fn render_flow_inline_tail(
     flows: &Flows,
-    top_rendered: &str,
     others: &[&Flow],
     other_statuses: &[Vec<Status>],
     total_other_matches: usize,
@@ -336,19 +329,31 @@ pub(crate) fn render_flow_inline(
         tail_lines.push(String::new());
         tail_lines.extend(problem_lines);
     }
+    tail_lines.join("\n")
+}
 
-    if tail_lines.is_empty() {
-        return cut_to_byte_budget(
-            top_rendered,
-            MAX_OUTPUT_LENGTH,
-            "\n\n... (output truncated)",
-        );
+/// Exact byte budget remaining for the auto-inlined top-1 flow body (including
+/// any optional verification footer) once `tail` is reserved within
+/// [`MAX_OUTPUT_LENGTH`].
+pub(crate) fn flow_inline_body_budget(tail: &str) -> usize {
+    if tail.is_empty() {
+        MAX_OUTPUT_LENGTH
+    } else {
+        MAX_OUTPUT_LENGTH.saturating_sub(1 + tail.len())
     }
-    let tail = tail_lines.join("\n");
-    let tail_bytes = 1 + tail.len();
-    let body_budget = MAX_OUTPUT_LENGTH.saturating_sub(tail_bytes);
+}
+
+/// Join an auto-inlined top-1 flow body with its pre-rendered `tail`, cutting
+/// `top_rendered` strictly within [`flow_inline_body_budget`] so `Other
+/// matching flows` and `⚠` warnings are never clipped.
+pub(crate) fn render_flow_inline_with_tail(top_rendered: &str, tail: &str) -> String {
+    let body_budget = flow_inline_body_budget(tail);
     let body = cut_to_byte_budget(top_rendered, body_budget, "\n\n... (output truncated)");
-    truncate_output(&format!("{body}\n{tail}"))
+    if tail.is_empty() {
+        body
+    } else {
+        truncate_output(&format!("{body}\n{tail}"))
+    }
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@
       "content": [
         {
           "type": "text",
-          "text": "## Callers of add (2 found)\n\n- runDemo (function) - src/app.ts:3\n- increment (method) - src/math.ts:8"
+          "text": "## Callers of add (2 found)\n\n- runDemo (function) - src/app.ts:3\n- increment (method) - src/math.ts:8\n\n[index: snapshot (no live watcher) · 3 files · 2 direct callers, 0 import-only excluded — complete in current index; do not re-query with includeImports or rg unless checking dynamic/string dispatch or unsynced edits.]"
         }
       ]
     }

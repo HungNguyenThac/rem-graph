@@ -33,6 +33,7 @@ use rem_graph_graph::segments::extract_segment_search_words;
 use rem_graph_store::Store;
 use serde_json::Value;
 
+mod completeness;
 mod explore_dir;
 mod explore_skeleton;
 mod node_batch;
@@ -177,6 +178,13 @@ const SIG_EDGE_KINDS: [EdgeKind; 3] = [EdgeKind::References, EdgeKind::TypeOf, E
 pub struct RemGraphEngine {
     store: Store,
     project_root: PathBuf,
+    /// Canonicalized `project_root` computed once on open so per-request
+    /// watcher health lookups never repeat `fs::canonicalize()`.
+    canonical_root: PathBuf,
+    /// Request-local watcher health snapshot populated once at the start of
+    /// [`Self::execute`] so banners, drift refusal, and completeness footers
+    /// cannot disagree under concurrent watcher state transitions.
+    request_watch_health: RefCell<Option<rem_graph_watch::WatchHealth>>,
     /// The ADDRESSED project's own immutable config, loaded per request from its
     /// resolved current index root. A server that answers for many projects (a
     /// global HTTP process) therefore honors each project's own settings without
@@ -236,9 +244,14 @@ impl RemGraphEngine {
         let deprioritize = Arc::new(DeprioritizeMatcher::load_for_paths(&paths, &config));
         let store =
             Store::open_for_read(&paths, Instant::now() + Self::READ_LEASE_TIMEOUT, || false)?;
+        let canonical_root = project_root
+            .canonicalize()
+            .unwrap_or_else(|_| project_root.to_path_buf());
         Ok(Self {
             store,
             project_root: project_root.to_path_buf(),
+            canonical_root,
+            request_watch_health: RefCell::new(None),
             config,
             deprioritize,
             source_probes: RefCell::new(HashMap::new()),
@@ -837,7 +850,8 @@ impl RemGraphEngine {
         self.answer_flows.borrow_mut().take();
         self.terms_cache.borrow_mut().take();
         self.headed_flows.borrow_mut().clear();
-        let health = rem_graph_watch::watch_health(&self.project_root);
+        let health = rem_graph_watch::watch_health_canonical(&self.canonical_root);
+        *self.request_watch_health.borrow_mut() = health.clone();
         let result = match tool_name {
             "rem_graph_search" => self.handle_search(args),
             "rem_graph_callers" => self.handle_callers(args),
@@ -915,12 +929,22 @@ impl RemGraphEngine {
             };
             let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, flow)?;
             self.mark_answer_files(resolutions.iter().flat_map(|r| &r.nodes));
-            return Ok(ToolResult::text(truncate_output(&crate::flows::render(
+            let mut rendered = crate::flows::render(flow, &resolutions, view, &[]);
+            let watch_health = self.request_watch_health.borrow();
+            if let Some(footer) = completeness::flow_verified_footer(
+                &self.store,
+                &self.project_root,
+                self.config.indexing.max_file_size,
+                watch_health.as_ref(),
                 flow,
                 &resolutions,
                 view,
-                &[],
-            ))));
+                rendered.len(),
+                MAX_OUTPUT_LENGTH,
+            ) {
+                rendered.push_str(&footer);
+            }
+            return Ok(ToolResult::text(truncate_output(&rendered)));
         }
 
         let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
@@ -945,6 +969,7 @@ impl RemGraphEngine {
                 let top = scored[0].flow;
                 let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, top)?;
                 self.mark_answer_files(resolutions.iter().flat_map(|r| &r.nodes));
+                let mut effective_view = view;
                 let mut rendered = crate::flows::render(top, &resolutions, view, &[]);
                 // Auto-downgrade oversized implicit `full` inline skeletons to
                 // `outline` so large flows stay under typical inline harness
@@ -953,6 +978,7 @@ impl RemGraphEngine {
                     && view == crate::flows::View::Full
                     && rendered.len() > rem_graph_core::config::DEFAULT_NODE_INLINE_MAX_CHARS
                 {
+                    effective_view = crate::flows::View::Outline;
                     rendered =
                         crate::flows::render(top, &resolutions, crate::flows::View::Outline, &[]);
                 }
@@ -970,13 +996,30 @@ impl RemGraphEngine {
                         &others,
                     )?
                 };
-                return Ok(ToolResult::text(crate::flows::render_flow_inline(
+                let tail = crate::flows::render_flow_inline_tail(
                     &flows,
-                    &rendered,
                     &others,
                     &other_statuses,
                     scored.len() - 1,
-                )));
+                );
+                let body_budget = crate::flows::flow_inline_body_budget(&tail);
+                let watch_health = self.request_watch_health.borrow();
+                if let Some(footer) = completeness::flow_verified_footer(
+                    &self.store,
+                    &self.project_root,
+                    self.config.indexing.max_file_size,
+                    watch_health.as_ref(),
+                    top,
+                    &resolutions,
+                    effective_view,
+                    rendered.len(),
+                    body_budget,
+                ) {
+                    rendered.push_str(&footer);
+                }
+                return Ok(ToolResult::text(
+                    crate::flows::render_flow_inline_with_tail(&rendered, &tail),
+                ));
             }
             let selected: Vec<&rem_graph_core::flows::Flow> =
                 scored.iter().map(|hit| hit.flow).collect();
@@ -1296,52 +1339,64 @@ impl RemGraphEngine {
             actual: Vec<Node>,
             import_only: Vec<Node>,
             import_only_files: usize,
+            import_only_file_paths: Vec<String>,
         }
-        let collect = |roots: &[Node]| -> anyhow::Result<PartitionedRelated> {
-            let root_ids: Vec<&str> = roots.iter().map(|n| n.id.as_str()).collect();
-            if matches!(dir, CallDir::Callees) {
-                let mut related = Vec::new();
-                let mut seen = HashSet::new();
-                let by_root = traverser.get_direct_callees_batch(&root_ids)?;
-                for id in &root_ids {
-                    if let Some(entries) = by_root.get(*id) {
-                        for entry in entries {
-                            if seen.insert(entry.node.id.as_str()) {
-                                related.push(entry.node.clone());
+        let collect =
+            |roots: &[Node], keep_import_paths: bool| -> anyhow::Result<PartitionedRelated> {
+                let root_ids: Vec<&str> = roots.iter().map(|n| n.id.as_str()).collect();
+                if matches!(dir, CallDir::Callees) {
+                    let mut related = Vec::new();
+                    let mut seen = HashSet::new();
+                    let by_root = traverser.get_direct_callees_batch(&root_ids)?;
+                    for id in &root_ids {
+                        if let Some(entries) = by_root.get(*id) {
+                            for entry in entries {
+                                if seen.insert(entry.node.id.as_str()) {
+                                    related.push(entry.node.clone());
+                                }
                             }
                         }
                     }
+                    self.mark_answer_files(&related);
+                    return Ok(PartitionedRelated {
+                        actual: related,
+                        import_only: Vec::new(),
+                        import_only_files: 0,
+                        import_only_file_paths: Vec::new(),
+                    });
                 }
-                self.mark_answer_files(&related);
-                return Ok(PartitionedRelated {
-                    actual: related,
-                    import_only: Vec::new(),
-                    import_only_files: 0,
-                });
-            }
-            let part = traverser.get_direct_callers_partitioned(
-                &root_ids,
-                include_imports,
-                Some(limit),
-            )?;
-            let import_only_files = part.import_only_file_paths.len();
-            // Mark BOTH actual callers and import-only files so paused-sync
-            // drift detection still catches edits to importing files.
-            {
-                let mut answer_files = self.answer_files.borrow_mut();
-                for node in &part.actual {
-                    answer_files.insert(node.file_path.clone());
-                }
-                for path in part.import_only_file_paths {
-                    answer_files.insert(path);
-                }
-            }
-            Ok(PartitionedRelated {
-                actual: part.actual,
-                import_only: part.import_only,
-                import_only_files,
-            })
-        };
+                let part = traverser.get_direct_callers_partitioned(
+                    &root_ids,
+                    include_imports,
+                    Some(limit),
+                )?;
+                let import_only_files = part.import_only_file_paths.len();
+                // Mark BOTH actual callers and import-only files so paused-sync
+                // drift detection still catches edits to importing files.
+                let import_only_file_paths = {
+                    let mut answer_files = self.answer_files.borrow_mut();
+                    for node in &part.actual {
+                        answer_files.insert(node.file_path.clone());
+                    }
+                    if keep_import_paths {
+                        for path in &part.import_only_file_paths {
+                            answer_files.insert(path.clone());
+                        }
+                        part.import_only_file_paths
+                    } else {
+                        for path in part.import_only_file_paths {
+                            answer_files.insert(path);
+                        }
+                        Vec::new()
+                    }
+                };
+                Ok(PartitionedRelated {
+                    actual: part.actual,
+                    import_only: part.import_only,
+                    import_only_files,
+                    import_only_file_paths,
+                })
+            };
         let format_import_only_note = |count: usize| -> String {
             if count == 0 {
                 String::new()
@@ -1396,8 +1451,10 @@ impl RemGraphEngine {
             CallDir::Callees => "Callees",
         };
 
+        let watch_health = self.request_watch_health.borrow();
+
         if grouped.groups.len() == 1 {
-            let part = collect(&grouped.groups[0])?;
+            let part = collect(&grouped.groups[0], false)?;
             let note = if file_filter.is_some() && !grouped.filtered_out {
                 ""
             } else {
@@ -1409,10 +1466,24 @@ impl RemGraphEngine {
                 } else {
                     format_import_only_note(part.import_only_files)
                 };
-                return Ok(ToolResult::not_found_text(format!(
+                let mut formatted = format!(
                     "No {label} found for \"{symbol}\"{imp_note}{note}{filter_note}{}",
                     godot.annotation(true)
-                )));
+                );
+                if let Some(footer) = completeness::callers_completeness_footer(
+                    &self.store,
+                    watch_health.as_ref(),
+                    dir,
+                    include_imports,
+                    0,
+                    part.import_only_files,
+                    false,
+                    &godot,
+                    formatted.len(),
+                ) {
+                    formatted.push_str(&footer);
+                }
+                return Ok(ToolResult::not_found_text(formatted));
             }
             if part.actual.is_empty() && include_imports && !part.import_only.is_empty() {
                 let head = format!(
@@ -1420,10 +1491,23 @@ impl RemGraphEngine {
                     part.import_only.len()
                 );
                 let imp_sec = format_import_only_section("### Import-only", &part.import_only);
-                let formatted = format!(
+                let mut formatted = format!(
                     "{head}\n{imp_sec}{note}{filter_note}{}",
                     godot.annotation(true)
                 );
+                if let Some(footer) = completeness::callers_completeness_footer(
+                    &self.store,
+                    watch_health.as_ref(),
+                    dir,
+                    include_imports,
+                    0,
+                    part.import_only_files,
+                    part.import_only.len() > limit,
+                    &godot,
+                    formatted.len(),
+                ) {
+                    formatted.push_str(&footer);
+                }
                 return Ok(ToolResult::text(truncate_output(&formatted)));
             }
             let shown = part.actual.len().min(limit);
@@ -1443,7 +1527,7 @@ impl RemGraphEngine {
             } else {
                 String::new()
             };
-            let formatted = format!(
+            let mut formatted = format!(
                 "{}{}{}{}{}{}",
                 format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown]),
                 cut.as_deref().unwrap_or_default(),
@@ -1452,6 +1536,21 @@ impl RemGraphEngine {
                 filter_note,
                 godot.annotation(false)
             );
+            let truncated_by_limit =
+                part.actual.len() > limit || (include_imports && part.import_only.len() > limit);
+            if let Some(footer) = completeness::callers_completeness_footer(
+                &self.store,
+                watch_health.as_ref(),
+                dir,
+                include_imports,
+                part.actual.len(),
+                part.import_only_files,
+                truncated_by_limit,
+                &godot,
+                formatted.len(),
+            ) {
+                formatted.push_str(&footer);
+            }
             return Ok(ToolResult::text(truncate_output(&formatted)));
         }
 
@@ -1460,6 +1559,13 @@ impl RemGraphEngine {
             grouped.groups.len()
         )];
         let mut any_actual = false;
+        let mut any_truncated = false;
+        let track_footer = matches!(dir, CallDir::Callers)
+            && !godot.is_dynamically_reachable()
+            && godot.dynamic_unresolved.is_empty()
+            && completeness::is_index_healthy_for_completeness(&self.store, watch_health.as_ref());
+        let mut unique_actual_ids: HashSet<String> = HashSet::new();
+        let mut unique_import_only_files: HashSet<String> = HashSet::new();
         for group in &grouped.groups {
             let head = &group[0];
             let location = if head.start_line == 0 {
@@ -1475,7 +1581,17 @@ impl RemGraphEngine {
                 head.file_path,
                 location
             ));
-            let part = collect(group)?;
+            let keep_import_paths = track_footer && !any_truncated;
+            let part = collect(group, keep_import_paths)?;
+            if part.actual.len() > limit || (include_imports && part.import_only.len() > limit) {
+                any_truncated = true;
+            }
+            if track_footer && !any_truncated {
+                for node in &part.actual {
+                    unique_actual_ids.insert(node.id.clone());
+                }
+                unique_import_only_files.extend(part.import_only_file_paths);
+            }
             if part.actual.is_empty() && (!include_imports || part.import_only.is_empty()) {
                 lines.push(format!("- (no {label})"));
                 if !include_imports && part.import_only_files > 0 {
@@ -1525,12 +1641,28 @@ impl RemGraphEngine {
                 ));
             }
         }
-        let formatted = format!(
+        let mut formatted = format!(
             "{}{}{}",
             lines.join("\n"),
             filter_note,
             godot.annotation(!any_actual)
         );
+        if track_footer
+            && !any_truncated
+            && let Some(footer) = completeness::callers_completeness_footer(
+                &self.store,
+                watch_health.as_ref(),
+                dir,
+                include_imports,
+                unique_actual_ids.len(),
+                unique_import_only_files.len(),
+                false,
+                &godot,
+                formatted.len(),
+            )
+        {
+            formatted.push_str(&footer);
+        }
         Ok(ToolResult::text(truncate_output(&formatted)))
     }
 
@@ -4583,7 +4715,7 @@ impl RemGraphEngine {
             &self.index_dir,
         );
         let snapshot = McpStatusSnapshot::read(&self.store, &loaded)?;
-        let health = rem_graph_watch::watch_health(&self.project_root);
+        let health = self.request_watch_health.borrow();
         render_mcp_status(&self.project_root, snapshot, &loaded, health.as_ref())
     }
 
@@ -7959,10 +8091,13 @@ mod tests {
         let db = base.join(".rem-graph").join("rem-graph.db");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         let store = Store::open(&db).unwrap();
+        let canonical_root = base.canonicalize().unwrap_or_else(|_| base.clone());
         RemGraphEngine {
             store,
             index_dir: db.parent().unwrap().to_path_buf(),
             project_root: base,
+            canonical_root,
+            request_watch_health: RefCell::new(None),
             config: Arc::new(Config::default()),
             deprioritize: Arc::new(DeprioritizeMatcher::default()),
             source_probes: RefCell::new(HashMap::new()),
@@ -10224,6 +10359,616 @@ mod tests {
         );
         assert_eq!(bad.is_error, Some(true));
         assert!(text_of(&bad).contains("includeImports must be a boolean"));
+    }
+
+    #[test]
+    fn callers_completeness_footer_respects_freshness_truncation_and_dedup() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "src/lib.ts",
+            "export function target() {}\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/a.ts",
+            "import { target } from './lib'; export function callA() { target(); }\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/b.ts",
+            "import { target } from './lib'; export function callB() { target(); }\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/imp.ts",
+            "import { target } from './lib';\n",
+            Language::TypeScript,
+            1,
+        );
+
+        let t1 = node_lang(
+            "target",
+            "target",
+            "src/lib.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let t2 = node_lang(
+            "target",
+            "Class::target",
+            "src/lib.ts",
+            5,
+            5,
+            NodeKind::Method,
+            Language::TypeScript,
+        );
+        let ca = node_lang(
+            "callA",
+            "callA",
+            "src/a.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let cb = node_lang(
+            "callB",
+            "callB",
+            "src/b.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let imp = node_lang(
+            "imp.ts",
+            "imp.ts",
+            "src/imp.ts",
+            1,
+            1,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(
+            &mut engine,
+            &[t1.clone(), t2.clone(), ca.clone(), cb.clone(), imp.clone()],
+        );
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&ca.id, &t1.id, EdgeKind::Calls),
+                mk_edge(&cb.id, &t1.id, EdgeKind::Calls),
+                mk_edge(&ca.id, &t2.id, EdgeKind::Calls),
+                mk_edge(&imp.id, &t2.id, EdgeKind::Imports),
+            ],
+        );
+
+        // Healthy watcher + multi-definition deduplicates shared `callA` (2 direct callers,
+        // 1 import-only file excluded) AND still certifies direct-caller completeness.
+        let _healthy = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Healthy,
+        );
+        let multi = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "target"}),
+        ));
+        assert!(
+            multi.contains("[index: fresh · 4 files · 2 direct callers, 1 import-only file excluded — direct callers complete across workspace; do not re-query with rg unless checking dynamic/string dispatch (pass includeImports: true only for import-only files).]"),
+            "{multi}"
+        );
+
+        // includeImports: true reports explicit file unit and completeness.
+        let multi_inc = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "target", "includeImports": true}),
+        ));
+        assert!(
+            multi_inc.contains("[index: fresh · 4 files · 2 direct callers, 1 import-only file included — complete across workspace; do not re-query with rg unless checking dynamic/string dispatch.]"),
+            "{multi_inc}"
+        );
+
+        // Regression: multi-def where `src/a.ts` calls def1 AND only imports def2 must NOT
+        // contradict the body's `> 1 import-only file omitted` note with `0 import-only excluded`.
+        let d1 = node_lang(
+            "overlap",
+            "A::overlap",
+            "src/lib.ts",
+            20,
+            20,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let d2 = node_lang(
+            "overlap",
+            "B::overlap",
+            "src/lib.ts",
+            30,
+            30,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let a_file = node_lang(
+            "a.ts",
+            "a.ts",
+            "src/a.ts",
+            1,
+            1,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, &[d1.clone(), d2.clone(), a_file.clone()]);
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&ca.id, &d1.id, EdgeKind::Calls),
+                mk_edge(&a_file.id, &d2.id, EdgeKind::Imports),
+            ],
+        );
+        let overlap_default = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "overlap"}),
+        ));
+        assert!(
+            overlap_default.contains("1 import-only file omitted")
+                && overlap_default.contains("1 direct caller, 1 import-only file excluded"),
+            "body and footer must agree on import-only count:\n{overlap_default}"
+        );
+        let overlap_inc = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "overlap", "includeImports": true}),
+        ));
+        assert!(
+            overlap_inc.contains("#### Import-only (1 found)")
+                && overlap_inc.contains("1 direct caller, 1 import-only file included"),
+            "body and footer must agree when includeImports=true:\n{overlap_inc}"
+        );
+
+        // Truncated by limit -> footer suppressed (both actual and import-only truncation).
+        let lim = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "target", "limit": 1}),
+        ));
+        assert!(
+            !lim.contains("[index:"),
+            "truncated callers must omit footer:\n{lim}"
+        );
+
+        // 0 direct callers + 0 import-only -> not_found still carries completeness footer.
+        let t_unused = node_lang(
+            "unused",
+            "unused",
+            "src/lib.ts",
+            40,
+            40,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&t_unused));
+        let unused = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "unused"}),
+        ));
+        assert!(
+            unused.contains("[index: fresh · 4 files · 0 direct callers, 0 import-only excluded — complete across workspace; do not re-query with includeImports or rg unless checking dynamic/string dispatch.]"),
+            "{unused}"
+        );
+
+        // 0 direct callers + 2 import-only: includeImports=true emits footer; limit=1 omits it.
+        let t_imponly = node_lang(
+            "imponly",
+            "imponly",
+            "src/lib.ts",
+            50,
+            50,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let b_file = node_lang(
+            "b.ts",
+            "b.ts",
+            "src/b.ts",
+            1,
+            1,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, &[t_imponly.clone(), b_file.clone()]);
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&imp.id, &t_imponly.id, EdgeKind::Imports),
+                mk_edge(&b_file.id, &t_imponly.id, EdgeKind::Imports),
+            ],
+        );
+        let imponly_inc = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "imponly", "includeImports": true}),
+        ));
+        assert!(
+            imponly_inc.contains("[index: fresh · 4 files · 0 direct callers, 2 import-only files included — complete across workspace; do not re-query with rg unless checking dynamic/string dispatch.]"),
+            "{imponly_inc}"
+        );
+        let imponly_lim = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "imponly", "includeImports": true, "limit": 1}),
+        ));
+        assert!(
+            !imponly_lim.contains("[index:"),
+            "truncated import-only callers must omit footer:\n{imponly_lim}"
+        );
+
+        // Healthy single definition with 0 import-only -> full workspace completeness claim.
+        let t_clean = node_lang(
+            "solo",
+            "solo",
+            "src/lib.ts",
+            10,
+            10,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&t_clean));
+        put_edges(
+            &mut engine,
+            &[mk_edge(&ca.id, &t_clean.id, EdgeKind::Calls)],
+        );
+        let clean =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(
+            clean.contains("[index: fresh · 4 files · 1 direct caller, 0 import-only excluded — complete across workspace; do not re-query with includeImports or rg unless checking dynamic/string dispatch.]"),
+            "{clean}"
+        );
+
+        // Callees never gets callers completeness footer (single or multi-def).
+        let callees =
+            text_of(&engine.execute("rem_graph_callees", &serde_json::json!({"symbol": "callA"})));
+        assert!(!callees.contains("[index:"), "{callees}");
+
+        // Incomplete resolution -> footer suppressed.
+        engine.store.set_resolution_incomplete().unwrap();
+        let inc =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(!inc.contains("[index:"), "{inc}");
+        engine.store.clear_resolution_incomplete().unwrap();
+
+        // Recovering and Disabled watchers -> footer suppressed.
+        drop(_healthy);
+        let _rec = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Recovering {
+                reason: "lag".into(),
+            },
+        );
+        let rec =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(!rec.contains("[index:"), "{rec}");
+        drop(_rec);
+
+        let _dis = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Disabled {
+                reason: "off".into(),
+            },
+        );
+        let dis =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(!dis.contains("[index:"), "{dis}");
+    }
+
+    #[test]
+    fn flow_verified_footer_respects_outline_drift_health_and_file_steps() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "src/ingest.ts",
+            "export function ingest() {}\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "cfg/pipeline.yaml",
+            "ok: true\n",
+            Language::Yaml,
+            1,
+        );
+        put_nodes(
+            &mut engine,
+            &[node("ingest", "src/ingest.ts", 1, 1, NodeKind::Function)],
+        );
+        std::fs::create_dir_all(engine.project_root.join("cfg")).unwrap();
+        // Non-indexable config file (`.toml` -> Language::Unknown) is allowed on disk.
+        std::fs::write(engine.project_root.join("cfg/settings.toml"), "ok = true\n").unwrap();
+
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ingest-flow.json"),
+            serde_json::json!({
+                "id": "ingest-flow",
+                "title": "Ingest Pipeline",
+                "description": "Ingest data.",
+                "phrases": ["ingest pipeline"],
+                "steps": [
+                    {"role": "logic", "symbol": "ingest"},
+                    {"role": "config", "file": "cfg/pipeline.yaml"},
+                    {"role": "config", "file": "cfg/settings.toml"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let expected_footer = "[flow verified: 3/3 steps resolved against current index (0 stale). File paths & symbol names above are exact — call rem_graph_node only if you need implementation details inside a step.]";
+        let by_id =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(by_id.contains(expected_footer), "{by_id}");
+        // Verification must reuse a scratch buffer instead of retaining file text in source_probes.
+        assert!(
+            engine.source_probes.borrow().is_empty(),
+            "rem_graph_flow must not retain full file Arc<str> copies in source_probes"
+        );
+
+        let by_query = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"query": "ingest pipeline"}),
+        ));
+        assert!(by_query.contains(expected_footer), "{by_query}");
+
+        // Outline view omits the footer.
+        let outline = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"id": "ingest-flow", "detail": "outline"}),
+        ));
+        assert!(!outline.contains("[flow verified:"), "{outline}");
+
+        // Unindexed file-only step of a supported language fails closed.
+        std::fs::write(
+            engine.project_root.join("cfg/unindexed.yaml"),
+            "unsynced: true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("unindexed-step.json"),
+            serde_json::json!({
+                "id": "unindexed-step",
+                "title": "Unindexed Step",
+                "description": "Has unsynced yaml step.",
+                "steps": [
+                    {"role": "logic", "symbol": "ingest"},
+                    {"role": "config", "file": "cfg/unindexed.yaml"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let unindexed = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"id": "unindexed-step"}),
+        ));
+        assert!(
+            !unindexed.contains("[flow verified:"),
+            "unindexed supported-language file step must omit footer:\n{unindexed}"
+        );
+
+        // Missing, Moved, and Ambiguous statuses each suppress the footer.
+        put_indexed_source(
+            &engine,
+            "src/dup.ts",
+            "export function dup() {}\n",
+            Language::TypeScript,
+            1,
+        );
+        put_nodes(
+            &mut engine,
+            &[
+                node("dup", "src/ingest.ts", 10, 10, NodeKind::Function),
+                node("dup", "src/dup.ts", 1, 1, NodeKind::Function),
+            ],
+        );
+        for (fid, step) in [
+            (
+                "broken-missing",
+                serde_json::json!({"role": "logic", "symbol": "ghost"}),
+            ),
+            (
+                "broken-moved",
+                serde_json::json!({"role": "logic", "symbol": "ingest", "file": "src/old.ts"}),
+            ),
+            (
+                "broken-ambiguous",
+                serde_json::json!({"role": "logic", "symbol": "dup"}),
+            ),
+        ] {
+            std::fs::write(
+                dir.join(format!("{fid}.json")),
+                serde_json::json!({
+                    "id": fid,
+                    "title": fid,
+                    "description": "status test",
+                    "steps": [step]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let res = text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": fid})));
+            assert!(
+                !res.contains("[flow verified:"),
+                "{fid} must omit verified footer:\n{res}"
+            );
+        }
+
+        // Auto-downgraded query (oversized Full -> Outline) omits footer.
+        let big_steps: Vec<serde_json::Value> = (0..60)
+            .map(|i| {
+                serde_json::json!({
+                    "role": "logic",
+                    "symbol": "ingest",
+                    "note": format!("Step {i} {}", "n".repeat(180))
+                })
+            })
+            .collect();
+        std::fs::write(
+            dir.join("downgrade-flow.json"),
+            serde_json::json!({
+                "id": "downgrade-flow",
+                "title": "Downgrade Flow",
+                "description": "Triggers inline downgrade.",
+                "phrases": ["downgrade trigger"],
+                "steps": big_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let downgraded = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"query": "downgrade trigger"}),
+        ));
+        assert!(
+            downgraded.contains("Outline: notes, signatures and source details are left out")
+                && !downgraded.contains("[flow verified:"),
+            "auto-downgraded outline flow must omit verified footer:\n{downgraded}"
+        );
+
+        // Boundary regression: query auto-inline whose rendered body fits `body_budget`
+        // WITHOUT the footer (but exceeds `body_budget` WITH the footer) must NOT be falsely
+        // truncated or lose its last step when sibling flows / warnings reserve tail bytes.
+        std::fs::write(
+            dir.join("sibling-budget.json"),
+            serde_json::json!({
+                "id": "sibling-budget",
+                "title": "Boundary Tail Sibling Flow",
+                "description": "Sibling to reserve tail bytes.",
+                "phrases": ["boundary tail"],
+                "steps": [{"role": "logic", "symbol": "ingest"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut budget_steps: Vec<serde_json::Value> = (0..18)
+            .map(|i| {
+                serde_json::json!({
+                    "role": "logic",
+                    "symbol": "ingest",
+                    "note": format!("step-{i:02} {}", "a".repeat(2_650))
+                })
+            })
+            .collect();
+        budget_steps.push(serde_json::json!({
+            "role": "logic",
+            "symbol": "ingest",
+            "note": "FINAL_STEP_MARKER"
+        }));
+        std::fs::write(
+            dir.join("boundary-budget.json"),
+            serde_json::json!({
+                "id": "boundary-budget",
+                "title": "Boundary Tail Exact Match",
+                "description": "Exact match near body_budget.",
+                "phrases": ["boundary tail exact match"],
+                "steps": budget_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Size the last padding step so rendered body fits body_budget without footer,
+        // while body + footer > body_budget.
+        let probe_flow =
+            rem_graph_core::flows::Flows::load(None, &engine.project_root, &engine.index_dir, None)
+                .unwrap();
+        let top_f = probe_flow.get("boundary-budget").unwrap();
+        let sib_f = probe_flow.get("sibling-budget").unwrap();
+        let tail = crate::flows::render_flow_inline_tail(
+            &probe_flow,
+            &[sib_f],
+            &[vec![crate::flows::Status::Ok]],
+            1,
+        );
+        let body_budget = crate::flows::flow_inline_body_budget(&tail);
+        let base_res =
+            crate::flows::resolve_flow(&engine.store, &engine.project_root, top_f).unwrap();
+        let base_len = crate::flows::render(top_f, &base_res, crate::flows::View::Full, &[]).len();
+        let pad = body_budget.saturating_sub(base_len).saturating_sub(40);
+        budget_steps[17] = serde_json::json!({
+            "role": "logic",
+            "symbol": "ingest",
+            "note": format!("step-17 {}", "a".repeat(2_650 + pad))
+        });
+        std::fs::write(
+            dir.join("boundary-budget.json"),
+            serde_json::json!({
+                "id": "boundary-budget",
+                "title": "Boundary Tail Exact Match",
+                "description": "Exact match near body_budget.",
+                "phrases": ["boundary tail exact match"],
+                "steps": budget_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let boundary_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"query": "boundary tail exact match", "detail": "full"}),
+        ));
+        assert!(
+            boundary_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && boundary_txt.contains("FINAL_STEP_MARKER")
+                && !boundary_txt.contains("... (output truncated)")
+                && !boundary_txt.contains("[flow verified:")
+                && boundary_txt.contains("### Other matching flows"),
+            "footer must respect render_flow_inline body_budget without truncating body: len={}\n{}",
+            boundary_txt.len(),
+            &boundary_txt[boundary_txt.len().saturating_sub(400)..]
+        );
+
+        // Incomplete resolution suppresses the footer.
+        engine.store.set_resolution_incomplete().unwrap();
+        let inc =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(!inc.contains("[flow verified:"), "{inc}");
+        engine.store.clear_resolution_incomplete().unwrap();
+
+        // Disabled watcher suppresses the footer.
+        let _dis = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Disabled {
+                reason: "off".into(),
+            },
+        );
+        let dis =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(!dis.contains("[flow verified:"), "{dis}");
+        drop(_dis);
+
+        // On-disk drift on an indexed file-only step (`cfg/pipeline.yaml`) suppresses the footer.
+        std::fs::write(engine.project_root.join("cfg/pipeline.yaml"), "ok: false\n").unwrap();
+        let drifted_file_step =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(
+            !drifted_file_step.contains("[flow verified:"),
+            "drifted indexed file-only step must omit footer:\n{drifted_file_step}"
+        );
+        std::fs::write(engine.project_root.join("cfg/pipeline.yaml"), "ok: true\n").unwrap();
+
+        // On-disk drift on an indexed symbol step file (`src/ingest.ts`) suppresses the footer.
+        std::fs::write(
+            engine.project_root.join("src/ingest.ts"),
+            "export function ingest() { return 1; }\n",
+        )
+        .unwrap();
+        let drifted =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(!drifted.contains("[flow verified:"), "{drifted}");
     }
 
     #[test]

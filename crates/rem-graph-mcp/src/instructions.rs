@@ -125,21 +125,21 @@ fn render_supported_languages() -> &'static str {
 /// The body of the server instructions, before tool filtering.
 const SERVER_INSTRUCTIONS_BODY: &str = r#"# RemGraph — code intelligence over an indexed knowledge graph
 
-SQLite AST graph (sub-ms reads; ~1s watcher lag). Use rem-graph BEFORE Read/Grep to keep callers and blast radius in view.
+SQLite AST graph (sub-ms; ~1s watcher lag). Use rem-graph BEFORE Read/Grep.
 
 ## 2-turn workflow
 
 1. **Turn 1 — Locate cheaply (parallelize independent calls):**
-   - Call independent tools in parallel (e.g. `rem_graph_search` + `rem_graph_callers`). Skip `{status}` on Turn 1 when MCP is ready.
+   - Call independent tools in parallel (`rem_graph_search` + `rem_graph_callers`). Skip `{status}` on Turn 1.
    - Name, `Type::method`, or `terms.json` phrase → `rem_graph_search`.
    - Unknown name / meaning → `rem_graph_semantic` (default `maxSnippetLines: 0`; read all 5 hits).
-   - Area/path → `rem_graph_explore` (`skeleton` ≤ 6K chars; `mode: "full"` for verbatim source).
-2. **Turn 2 — Batch read:** ONE `rem_graph_node(symbols: ["fileA#SymA", "fileB#SymB"])` (2–10 targets; omit `file` across files; 9.6K inline cap, 3+ batches auto-fold >120-line bodies; `trail: false` to fit more). Never emit parallel single calls.
+   - Area/path → `rem_graph_explore` (`skeleton` ≤ 6K; `mode: "full"` for source).
+2. **Turn 2 — Batch read:** ONE `rem_graph_node(symbols: ["fileA#SymA", "fileB#SymB"])` (2–10 targets; omit `file` across files; 9.6K cap, 3+ auto-fold >120L; `trail: false` for more). No parallel single calls.
 
 ## Tool selection by intent
 
 - **Symbol(s) / ID** → `rem_graph_node` (`symbol` or `symbols: [...]`; types list members).
-- **File / slice** → `rem_graph_node(file: ...)` (`path`, basename, or `path:start-end`; large files return map; `symbolsOnly: true` for map).
+- **File / slice** → `rem_graph_node(file: ...)` (`path`, basename, or `path:start-end`; `symbolsOnly: true` for map).
 - **Markdown (`.md`/`.mdx`/`.markdown`)** → `rem_graph_node(file: ...)` (root-relative path): pass `symbols: ["Phase 39"]` / `["10", "11"]` when known, else `symbolsOnly: true`. Use `rg` for literal text.
 - **Direct callers** → `rem_graph_callers` (calls/refs only; `includeImports: true` for imports)
 ?callees - **Direct callees** → `rem_graph_callees`
@@ -151,9 +151,11 @@ SQLite AST graph (sub-ms reads; ~1s watcher lag). Use rem-graph BEFORE Read/Grep
 
 ## Guardrails & staleness
 
-- Trust AST/flow/term hits with concrete `file#symbol` — call `rem_graph_node` only when you need body code; never grep to re-verify or re-read fresh `node`/`explore` source.
+?flow - **Authoritative & stop:** `[flow verified:]`, `[index: ... complete]`, & AST/term hits are authoritative — skip `rg`/`Read`/`includeImports` unless checking dynamic dispatch or unsynced edits. Stop once enough is known.
+!flow - **Authoritative & stop:** `[index: ... complete]` & AST/term hits are authoritative — skip `rg`/`Read`/`includeImports` unless checking dynamic dispatch or unsynced edits. Stop once enough is known.
+- Trust concrete `file#symbol` hits — call `rem_graph_node` only for body code; never re-read fresh `node`/`explore` source.
 - On "⚠️ Some files referenced below were edited…" Read only pending files (`{status}` also lists pending files); "⚠️ RemGraph auto-sync is RECOVERING" clears after catch-up. Uninitialized → offer `rem-graph init .`.
-- Give `rem_graph_explore` a dir path, 2–4 names, OR one plain sentence (never mix names into prose). A miss ≠ absence.
+- `rem_graph_explore`: pass a dir path, 2–4 names, OR one plain sentence (no mixed prose). Miss ≠ absence.
 "#;
 
 #[cfg(test)]
