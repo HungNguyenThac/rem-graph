@@ -28,7 +28,7 @@ pub const REM_GRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- REM_GRAPH_START -->
 
 In an indexed repository, use RemGraph MCP tools first — their `initialize` instructions cover daily lookup, flows, and batch reading (start directly with your lookup; do not spend Turn 1 on status). Use `rg -F -- 'OldName'` for exact literal text, strings, comments, or unindexed files (such as `.prisma`/`.sql`).
 
-When MCP is unavailable or a tool is deferred (load deferred MCP tools by name via tool search), use the CLI (`-p .` for research commands, positional `.` for lifecycle):
+If an MCP tool is deferred, load it by name via tool search. When MCP is unavailable, use the CLI (`-p .` for research commands, positional `.` for lifecycle):
 - Research: `rem-graph search \"<symbol>\" -p .`, `rem-graph explore \"<question>\" -p .`, `rem-graph node \"fileA#SymA\" \"fileB#SymB\" -p .` (`--symbols-only` for Markdown/large-file maps).
 - Health/recovery (CLI-only sessions, errors, or stale banners only): `rem-graph status .` (run `rem-graph <command> --help` on flag errors).
 
@@ -1201,8 +1201,10 @@ mod tests {
         assert!(text.contains("`rem-graph <command> --help`"));
         assert!(text.contains("--symbols-only"));
         assert!(text.contains(".prisma"));
-        assert!(text.contains("Do not create, rebuild, or drop `.rem-graph/` unless the user asks"));
-        assert!(text.contains("load deferred MCP tools by name via tool search"));
+        assert!(
+            text.contains("Do not create, rebuild, or drop `.rem-graph/` unless the user asks")
+        );
+        assert!(text.contains("If an MCP tool is deferred, load it by name via tool search."));
         assert!(
             text.len() < 1100,
             "root instructions block should stay compact to avoid duplicating MCP initialize.instructions (got {} bytes)",

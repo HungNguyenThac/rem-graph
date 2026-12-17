@@ -142,10 +142,12 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
     };
     let mut installed_ids: Vec<TargetId> = Vec::new();
     for target in &targets {
-        let supports_mcp = target.supports_location(location);
-        let supports_skills = args.with_skill && target.supports_skills(location);
-        let supports_hooks = args.with_hooks && target.supports_hooks(location);
-        if !supports_mcp && !supports_skills && !supports_hooks {
+        let can_mcp = target.supports_location(location);
+        let can_skills = target.supports_skills(location);
+        let can_hooks = target.supports_hooks(location);
+        let install_skills = args.with_skill && can_skills;
+        let install_hooks = args.with_hooks && can_hooks;
+        if !can_mcp && !can_skills && !can_hooks {
             println!(
                 "{}: skipped — does not support --location={}.",
                 target.display_name(),
@@ -153,18 +155,32 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
             );
             continue;
         }
-        if supports_mcp {
+        if !can_mcp && !install_skills && !install_hooks {
+            let reason = match (can_skills, can_hooks) {
+                (true, true) => "hooks disabled via --no-hooks; pass --with-skill for SKILL.md",
+                (true, false) => "pass --with-skill for SKILL.md",
+                (false, true) => "hooks disabled via --no-hooks",
+                (false, false) => unreachable!(),
+            };
+            println!(
+                "{}: skipped — MCP config is global-only ({reason}).",
+                target.display_name()
+            );
+            continue;
+        }
+        if can_mcp {
             if target.detect(&ctx, location).already_configured {
                 println!("{}: already configured — updating.", target.display_name());
             }
             let result = target.install(&ctx, location, opts);
             report_write_result(target.display_name(), &ctx, &result);
         } else {
-            let local_assets = match (supports_skills, supports_hooks) {
-                (true, true) => "project-local skills and hooks",
-                (true, false) => "project-local skills",
-                (false, true) => "project-local hooks (pass --with-skill for SKILL.md)",
-                (false, false) => unreachable!(),
+            let local_assets = match (install_skills, install_hooks, can_skills) {
+                (true, true, _) => "project-local skills and hooks",
+                (true, false, _) => "project-local skills",
+                (false, true, true) => "project-local hooks (pass --with-skill for SKILL.md)",
+                (false, true, false) => "project-local hooks",
+                (false, false, _) => unreachable!(),
             };
             println!(
                 "{}: MCP config is global-only — installing {local_assets}.",
@@ -173,7 +189,7 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
         }
         installed_ids.push(target.id());
         if args.with_hooks {
-            if target.supports_hooks(location) {
+            if can_hooks {
                 let hooks = target.install_hooks(&ctx, location);
                 report_write_result(target.display_name(), &ctx, &hooks);
             } else {
@@ -183,9 +199,17 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
                 );
             }
         }
-        if supports_skills {
-            let skill_result = target.install_skill(&ctx, location, false);
-            report_write_result(target.display_name(), &ctx, &skill_result);
+        if args.with_skill {
+            if can_skills {
+                let skill_result = target.install_skill(&ctx, location, false);
+                report_write_result(target.display_name(), &ctx, &skill_result);
+            } else {
+                println!(
+                    "{}: skills skipped — not supported for --location={}.",
+                    target.display_name(),
+                    location.as_str()
+                );
+            }
         }
     }
 
@@ -970,6 +994,10 @@ mod tests {
             args.contains(&expected_path),
             "must pin concrete project path, got: {args:?}"
         );
+        assert!(
+            !ctx.cwd.join(".kiro/skills/rem-graph/SKILL.md").exists(),
+            "init --target=<editor> must keep SKILL.md opt-in"
+        );
 
         env.assert_intact();
         let _ = fs::remove_dir_all(base);
@@ -1054,7 +1082,7 @@ mod tests {
         assert!(cwd.join("AGENTS.md").is_file());
         assert!(cwd.join("CLAUDE.md").is_file());
 
-        // Claude hooks + skill + MCP
+        // Claude hooks + MCP (skill is opt-in via --with-skill)
         assert!(cwd.join(".mcp.json").is_file());
         assert!(cwd.join(".claude/settings.json").is_file());
         assert!(cwd.join(".claude/hooks/rem-graph/read.mjs").is_file());
@@ -1063,6 +1091,7 @@ mod tests {
                 .is_file()
         );
         assert!(cwd.join(".claude/hooks/rem-graph/ponytail.mjs").is_file());
+        assert!(!cwd.join(".claude/skills/rem-graph/SKILL.md").exists());
 
         // Antigravity local hooks (skill is opt-in via --with-skill; global MCP untouched)
         assert!(cwd.join(".agents/hooks.json").is_file());
@@ -1090,9 +1119,10 @@ mod tests {
         assert!(!cwd.join(".cursor/skills/rem-graph/SKILL.md").exists());
 
         // Opting in with --with-skill writes the authoring SKILL.md for skill-capable targets
-        let mut with_skill_args = install_args("antigravity,grok-build", "local");
+        let mut with_skill_args = install_args("claude,antigravity,grok-build", "local");
         with_skill_args.with_skill = true;
         run_install_with_ctx(ctx.clone(), with_skill_args).unwrap();
+        assert!(cwd.join(".claude/skills/rem-graph/SKILL.md").is_file());
         assert!(cwd.join(".agents/skills/rem-graph/SKILL.md").is_file());
         assert!(cwd.join(".cursor/skills/rem-graph/SKILL.md").is_file());
 

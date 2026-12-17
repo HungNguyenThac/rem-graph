@@ -256,10 +256,11 @@ rem-graph init --target=zed .
 reject `--global` and ignore user-profile overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), so
 user-wide configs are never touched.
 
-- **Workspace MCP, skill & root instructions:** writes project-local MCP config, the embedded agent
-  skill, and root instruction blocks (`AGENTS.md` / `CLAUDE.md`) for Claude Code, Cursor / Grok
-  Build, Codex CLI, OpenCode, Gemini CLI, Kiro, Zed, VS Code, Trae, Qoder, and Zuno. Claude entries
-  set `"alwaysLoad": true` so tools are available on the first prompt.
+- **Workspace MCP & compact root instructions:** writes project-local MCP config and compact root
+  instruction blocks (`AGENTS.md` / `CLAUDE.md`) for Claude Code, Cursor / Grok Build, Codex CLI,
+  OpenCode, Gemini CLI, Kiro, Zed, VS Code, Trae, Qoder, and Zuno. Claude entries set
+  `"alwaysLoad": true` so tools are available on the first prompt. The authoring/recovery
+  `SKILL.md` is opt-in via `--with-skill` (or `rem-graph skill install`).
 - **Project-local Guard Hooks (4 clients):** installed by default for Claude Code (`.claude/`),
   Antigravity (`.agents/`), Codex (`.codex/`), and Cursor / Grok Build (`.cursor/`). Pass
   `--no-hooks` to skip hooks, or remove everything with `rem-graph uninstall --target=auto --yes`.
@@ -275,7 +276,7 @@ user-wide configs are never touched.
 3. Verify:
    - `rem-graph status .` prints `OK (...)` (read and search guards activate once
      `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
-   - `rem-graph skill status` prints `current`.
+   - `rem-graph skill status` prints `up to date` (if you opted in with `--with-skill`).
    - Hook files exist in `.claude/settings.json`, `.agents/hooks.json`, `.codex/hooks.json`, or
      `.cursor/hooks.json`.
    - `AGENTS.md` and `CLAUDE.md` contain the `<!-- REM_GRAPH_START -->` ... `<!-- REM_GRAPH_END -->`
@@ -283,8 +284,8 @@ user-wide configs are never touched.
 4. Client-specific activation:
    - **Codex:** trust the project and run `/hooks` inside Codex to approve `.codex/hooks.json`.
    - **Antigravity:** add `rem-graph` (`command: "rem-graph"`, `args: ["serve", "--mcp"]`, no `type`
-     field) once to `~/.gemini/config/mcp_config.json`. Local `.agents/skills/` and
-     `.agents/hooks.json` are already installed.
+     field) once to `~/.gemini/config/mcp_config.json`. Local `.agents/hooks.json` is already
+     installed (pass `--with-skill` if you also want `.agents/skills/rem-graph/SKILL.md`).
    - **All clients:** restart the IDE or agent to load the MCP server and hooks.
 
 #### Optional Claude Code plugin distribution

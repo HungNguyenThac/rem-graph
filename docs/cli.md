@@ -302,12 +302,12 @@ to skip). The embedded authoring/recovery `SKILL.md` is **opt-in** (pass `--with
 
 Hook config targets:
 
-| Client              | Hook scripts               | Hook config file        | Activation note                                                                |
-| ------------------- | -------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
-| Claude Code         | `.claude/hooks/rem-graph/` | `.claude/settings.json` | Active after restart                                                           |
+| Client              | Hook scripts               | Hook config file        | Activation note                                                                                      |
+| ------------------- | -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| Claude Code         | `.claude/hooks/rem-graph/` | `.claude/settings.json` | Active after restart                                                                                 |
 | Antigravity         | `.agents/hooks/rem-graph/` | `.agents/hooks.json`    | Local hooks installed (`--with-skill` for SKILL.md); MCP stays in `~/.gemini/config/mcp_config.json` |
-| Codex CLI           | `.codex/hooks/rem-graph/`  | `.codex/hooks.json`     | Trust project and approve hooks via `/hooks`                                   |
-| Cursor / Grok Build | `.cursor/hooks/rem-graph/` | `.cursor/hooks.json`    | Active after restart (`--target=cursor` or `--target=grok-build`)              |
+| Codex CLI           | `.codex/hooks/rem-graph/`  | `.codex/hooks.json`     | Trust project and approve hooks via `/hooks`                                                         |
+| Cursor / Grok Build | `.cursor/hooks/rem-graph/` | `.cursor/hooks.json`    | Active after restart (`--target=cursor` or `--target=grok-build`)                                    |
 
 > **Kiro.** `rem-graph install` is project-local only (`--global` / `--location global`
 > is rejected). Running `rem-graph install --target=kiro` or
@@ -381,16 +381,17 @@ local-only install and require manual configuration. User-profile environment
 overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are ignored by local installs.
 
 **Codex CLI.** `rem-graph install --target=codex` writes
-`<project>/.codex/config.toml`, the project-root `<project>/AGENTS.md`, and
-`<project>/.agents/skills/rem-graph`. Detection, `--print-config`, install, and
+`<project>/.codex/config.toml`, project-local hooks (`.codex/hooks.json`), and
+the project-root `<project>/AGENTS.md` (pass `--with-skill` to also write
+`<project>/.agents/skills/rem-graph`). Detection, `--print-config`, install, and
 uninstall all operate on the project-local files and never edit user-wide
 configs. Codex loads the project layer only after that repository is marked
 trusted; the installer prints this requirement instead of silently claiming the
 local entry is active.
 
-**Zuno.** `rem-graph install --target=zuno` writes `.zuno/zuno.json[c]`, the
-project-root `AGENTS.md`, and `.agents/skills/rem-graph` (`--global` is
-rejected). The MCP entry uses Zuno's `mcp.<name>` wrapper with
+**Zuno.** `rem-graph install --target=zuno` writes `.zuno/zuno.json[c]` and the
+project-root `AGENTS.md` (pass `--with-skill` to also write
+`.agents/skills/rem-graph`; `--global` is rejected). The MCP entry uses Zuno's `mcp.<name>` wrapper with
 `"command": ["rem-graph", "serve", "--mcp"]`. Install migrates the older
 `mcp.rem-graph-mcp-server` key to `mcp.rem-graph` while preserving JSONC
 comments and sibling entries.
@@ -579,12 +580,13 @@ rem-graph layers prune --merged -p ~/src/app      # remove contained and deleted
 
 ## `rem-graph skill` — install the agent skill into your agents
 
-`rem-graph skill` installs a bundled `SKILL.md` into each supported agent's skill
-directory. The skill teaches the agent to use RemGraph for code research and
-project onboarding: reach for `rem_graph_explore` before grep/read, use
-`rem_graph_node` instead of a plain file read on indexed source, inspect
-`rem-graph status` before lifecycle changes, run `rem-graph init` when no usable
-index exists, and use `rem-graph sync` for ordinary manual catch-up.
+`rem-graph skill` installs the optional bundled `SKILL.md` authoring and
+recovery playbook into each supported agent's project-local skill directory
+(also available via `rem-graph install --with-skill`). Everyday code lookup,
+symbol reading, and caller tracing are already covered by the MCP server's
+`initialize` instructions; load the skill when authoring or validating
+`.rem-graph/terms.json` and `.rem-graph/flows/*.json`, diagnosing worktree
+layers, or recovering a stale/broken index.
 
 Four actions:
 

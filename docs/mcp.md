@@ -109,8 +109,8 @@ is rejected so user-wide configs are never modified). Running
 `rem-graph install --target=codex --yes` from the project root writes:
 
 - `<project>/.codex/config.toml` (MCP server entry);
-- `<project>/AGENTS.md` (managed RemGraph instructions block);
-- `<project>/.agents/skills/rem-graph` (embedded skill) and project-local hooks.
+- `<project>/AGENTS.md` (compact managed RemGraph instructions block);
+- project-local hooks (`.codex/hooks.json`, unless `--no-hooks`); pass `--with-skill` to also install `<project>/.agents/skills/rem-graph` (opt-in authoring/recovery skill).
 
 `--print-config=codex` prints the project snippet without writing. `rem-graph
 uninstall --target=codex` removes only local RemGraph markers/files and never
