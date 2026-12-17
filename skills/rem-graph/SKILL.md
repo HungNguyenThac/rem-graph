@@ -1,13 +1,13 @@
 ---
 name: rem-graph
 description: >
-  Authoring and maintenance playbook for RemGraph metadata and workspace
-  operations. Load ONLY when creating or updating `.rem-graph/terms.json` or
-  `.rem-graph/flows/*.json`, drafting or validating flows and domain terms,
-  diagnosing worktree layers/parent pins/root-child drift, or recovering a
-  stale/broken RemGraph index. Do NOT load for ordinary code search, symbol
-  reading, caller lookup, or edits when RemGraph MCP tools are already
-  connected (MCP initialize instructions already cover daily usage).
+  Authoring and recovery playbook for RemGraph metadata and index operations.
+  Load ONLY when creating, editing, or validating `.rem-graph/terms.json` or
+  `.rem-graph/flows/*.json`, diagnosing worktree layers/parent pins/drift, or
+  recovering a stale/broken index. Do NOT load for code search, symbol reading,
+  caller/impact lookup, reading or tracing existing flows or domain terms, or
+  code edits when RemGraph MCP tools are connected (MCP initialize instructions
+  already cover daily usage).
 ---
 
 # RemGraph — Authoring, Maintenance & Recovery

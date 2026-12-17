@@ -80,6 +80,9 @@ pub struct InstallArgs {
     /// `--prompt-hook` → true; opt-in front-load hook, off by default.
     pub front_load_hook: bool,
     pub with_hooks: bool,
+    /// `--with-skill` → true; opt-in authoring/recovery SKILL.md, off by default
+    /// because MCP `initialize.instructions` already covers daily code intelligence.
+    pub with_skill: bool,
     pub print_config: Option<String>,
 }
 
@@ -140,7 +143,7 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
     let mut installed_ids: Vec<TargetId> = Vec::new();
     for target in &targets {
         let supports_mcp = target.supports_location(location);
-        let supports_skills = target.supports_skills(location);
+        let supports_skills = args.with_skill && target.supports_skills(location);
         let supports_hooks = args.with_hooks && target.supports_hooks(location);
         if !supports_mcp && !supports_skills && !supports_hooks {
             println!(
@@ -157,8 +160,14 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
             let result = target.install(&ctx, location, opts);
             report_write_result(target.display_name(), &ctx, &result);
         } else {
+            let local_assets = match (supports_skills, supports_hooks) {
+                (true, true) => "project-local skills and hooks",
+                (true, false) => "project-local skills",
+                (false, true) => "project-local hooks (pass --with-skill for SKILL.md)",
+                (false, false) => unreachable!(),
+            };
             println!(
-                "{}: MCP config is global-only — installing project-local skills and hooks.",
+                "{}: MCP config is global-only — installing {local_assets}.",
                 target.display_name()
             );
         }
@@ -254,6 +263,7 @@ pub fn run_install_local_targets(project_root: PathBuf, target_flag: &str) -> Re
             permissions: None,
             front_load_hook: false,
             with_hooks: true,
+            with_skill: false,
             print_config: None,
         },
     )
@@ -994,6 +1004,7 @@ mod tests {
             permissions: None,
             front_load_hook: false,
             with_hooks: true,
+            with_skill: false,
             print_config: None,
         }
     }
@@ -1053,14 +1064,14 @@ mod tests {
         );
         assert!(cwd.join(".claude/hooks/rem-graph/ponytail.mjs").is_file());
 
-        // Antigravity local hooks + skill (global MCP untouched)
+        // Antigravity local hooks (skill is opt-in via --with-skill; global MCP untouched)
         assert!(cwd.join(".agents/hooks.json").is_file());
         assert!(
             cwd.join(".agents/hooks/rem-graph/antigravity-adapter.mjs")
                 .is_file()
         );
         assert!(cwd.join(".agents/hooks/rem-graph/ponytail.mjs").is_file());
-        assert!(cwd.join(".agents/skills/rem-graph/SKILL.md").is_file());
+        assert!(!cwd.join(".agents/skills/rem-graph/SKILL.md").exists());
         assert!(!ctx.home.join(".gemini").exists());
 
         // Codex local hooks + MCP
@@ -1068,7 +1079,7 @@ mod tests {
         assert!(cwd.join(".codex/hooks.json").is_file());
         assert!(cwd.join(".codex/hooks/rem-graph/ponytail.mjs").is_file());
 
-        // Cursor / Grok Build local hooks + skill + MCP
+        // Cursor / Grok Build local hooks + MCP (skill is opt-in via --with-skill)
         assert!(cwd.join(".cursor/mcp.json").is_file());
         assert!(cwd.join(".cursor/hooks.json").is_file());
         assert!(
@@ -1076,6 +1087,13 @@ mod tests {
                 .is_file()
         );
         assert!(cwd.join(".cursor/hooks/rem-graph/ponytail.mjs").is_file());
+        assert!(!cwd.join(".cursor/skills/rem-graph/SKILL.md").exists());
+
+        // Opting in with --with-skill writes the authoring SKILL.md for skill-capable targets
+        let mut with_skill_args = install_args("antigravity,grok-build", "local");
+        with_skill_args.with_skill = true;
+        run_install_with_ctx(ctx.clone(), with_skill_args).unwrap();
+        assert!(cwd.join(".agents/skills/rem-graph/SKILL.md").is_file());
         assert!(cwd.join(".cursor/skills/rem-graph/SKILL.md").is_file());
 
         // Uninstall removes everything cleanly
@@ -1124,6 +1142,7 @@ mod tests {
             permissions: None,
             front_load_hook: false,
             with_hooks: false,
+            with_skill: false,
             print_config: Some("codex".to_string()),
         };
         run_install_with_ctx(ctx, args).unwrap();
@@ -1141,6 +1160,7 @@ mod tests {
             permissions: None,
             front_load_hook: false,
             with_hooks: false,
+            with_skill: false,
             print_config: Some("bogus".to_string()),
         };
         let result = run_install_with_ctx(ctx, args);

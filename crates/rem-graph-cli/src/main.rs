@@ -759,6 +759,9 @@ enum Command {
         /// Skip installing project-local agent hooks (search guard, read guard, ponytail).
         #[arg(long = "no-hooks")]
         no_hooks: bool,
+        /// Also install the RemGraph authoring/recovery SKILL.md (off by default; MCP initialize instructions cover daily usage).
+        #[arg(long = "with-skill")]
+        with_skill: bool,
         #[arg(long = "print-config")]
         print_config: Option<String>,
     },
@@ -1120,6 +1123,7 @@ fn run(cli: Cli) -> Result<()> {
             no_permissions,
             prompt_hook,
             no_hooks,
+            with_skill,
             print_config,
         } => {
             let print_only = print_config.is_some();
@@ -1130,6 +1134,7 @@ fn run(cli: Cli) -> Result<()> {
                 permissions: if no_permissions { Some(false) } else { None },
                 front_load_hook: prompt_hook,
                 with_hooks: !no_hooks,
+                with_skill,
                 print_config,
             })?;
             if init && !print_only {

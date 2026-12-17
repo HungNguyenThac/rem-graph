@@ -151,7 +151,7 @@ SQLite AST graph (sub-ms reads; ~1s watcher lag). Use rem-graph BEFORE Read/Grep
 
 ## Guardrails & staleness
 
-- Trust AST results and flow/term hits with concrete `file#symbol` (go straight to `rem_graph_node`); don't grep to re-verify or re-read fresh `rem_graph_node` / `rem_graph_explore(mode: "full")` source.
+- Trust AST/flow/term hits with concrete `file#symbol` — call `rem_graph_node` only when you need body code; never grep to re-verify or re-read fresh `node`/`explore` source.
 - On "⚠️ Some files referenced below were edited…" Read only pending files (`{status}` also lists pending files); "⚠️ RemGraph auto-sync is RECOVERING" clears after catch-up. Uninitialized → offer `rem-graph init .`.
 - Give `rem_graph_explore` a dir path, 2–4 names, OR one plain sentence (never mix names into prose). A miss ≠ absence.
 "#;

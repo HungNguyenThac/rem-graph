@@ -19,7 +19,7 @@
 
 | Subcommand        | Purpose                                                                                                                                                    | Key flags                                                                                                                                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `install`         | Write project-local rem-graph MCP config, hooks, embedded skill, and root instructions (`--global` rejected)                                               | `-t/--target`, `-l/--location`, `--local`, `-y/--yes`, `-i/--init`, `--no-hooks`, `--no-permissions`, `--print-config <id>`, `--prompt-hook`                                                     |
+| `install`         | Write project-local rem-graph MCP config, hooks, and compact root instructions (`--with-skill` opt-in for authoring SKILL.md; `--global` rejected)         | `-t/--target`, `-l/--location`, `--local`, `-y/--yes`, `-i/--init`, `--no-hooks`, `--with-skill`, `--no-permissions`, `--print-config <id>`, `--prompt-hook`                                     |
 | `uninstall`       | Remove project-local rem-graph MCP config, hooks, skill, and root blocks (inverse of `install`)                                                            | `-t/--target`, `-l/--location`, `--local`, `-y/--yes`, `--no-hooks`                                                                                                                              |
 | `skill`           | Install / update / uninstall / check the embedded agent skill (project-local only; `--global` rejected)                                                    | `<action>` (install, update, uninstall, status)                                                                                                                                                  |
 | `skill install`   | Write the embedded SKILL.md into each project-local agent skill directory                                                                                  | `-t/--target`, `-l/--location`, `--local`, `-y/--yes` (`--global` rejected)                                                                                                                      |
@@ -278,10 +278,12 @@ The written MCP command launches the Rust binary: `command: "rem-graph"`, `args:
 installs). `install` and `uninstall` are **project-local only** (`--global` is
 rejected so user-wide configs are never modified).
 
-**Default project-local hooks & root instructions.** `rem-graph install` installs
-the embedded RemGraph skill, always creates/updates the marker-fenced RemGraph
-block in both `<project>/AGENTS.md` and `<project>/CLAUDE.md`, and installs three
-project-local hooks by default (pass `--no-hooks` to skip):
+**Default project-local hooks, compact root instructions & opt-in skill.** `rem-graph install`
+always creates/updates the compact marker-fenced RemGraph block in both `<project>/AGENTS.md`
+and `<project>/CLAUDE.md`, and installs three project-local hooks by default (pass `--no-hooks`
+to skip). The embedded authoring/recovery `SKILL.md` is **opt-in** (pass `--with-skill`, or run
+`rem-graph skill install`) so everyday MCP sessions rely directly on the server's
+`initialize` instructions without extra skill-loading overhead:
 
 1. `search-method-guard` — redirects structural `rg`/`grep`/`find`/`ls`/`git diff`
    and noisy `rem_graph_explore`/`rem_graph_semantic` calls (allowing default
@@ -303,7 +305,7 @@ Hook config targets:
 | Client              | Hook scripts               | Hook config file        | Activation note                                                                |
 | ------------------- | -------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
 | Claude Code         | `.claude/hooks/rem-graph/` | `.claude/settings.json` | Active after restart                                                           |
-| Antigravity         | `.agents/hooks/rem-graph/` | `.agents/hooks.json`    | Local skill + hooks installed; MCP stays in `~/.gemini/config/mcp_config.json` |
+| Antigravity         | `.agents/hooks/rem-graph/` | `.agents/hooks.json`    | Local hooks installed (`--with-skill` for SKILL.md); MCP stays in `~/.gemini/config/mcp_config.json` |
 | Codex CLI           | `.codex/hooks/rem-graph/`  | `.codex/hooks.json`     | Trust project and approve hooks via `/hooks`                                   |
 | Cursor / Grok Build | `.cursor/hooks/rem-graph/` | `.cursor/hooks.json`    | Active after restart (`--target=cursor` or `--target=grok-build`)              |
 
@@ -348,9 +350,10 @@ Hook config targets:
 
 ```bash
 rem-graph install --yes                                              # auto-detect project agents (local only)
-rem-graph install --yes --init                                       # install MCP + hooks + skill + root docs, then init index
+rem-graph install --yes --init                                       # install MCP + hooks + compact root docs, then init index
 rem-graph install --target=claude,antigravity,codex,grok-build --yes # explicit list
 rem-graph install --target=auto --no-hooks --yes                     # skip installing project-local hooks
+rem-graph install --target=auto --with-skill --yes                   # also install the authoring/recovery SKILL.md (opt-in)
 rem-graph install --print-config cursor                              # print the snippet only, no write
 rem-graph install --prompt-hook                                      # also add the Claude UserPromptSubmit front-load hook (opt-in)
 rem-graph uninstall --target=auto --yes                              # remove project MCP, hooks, skill, and root blocks

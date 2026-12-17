@@ -312,8 +312,15 @@ fn codex_local_install_and_uninstall_are_project_scoped() {
             .unwrap()
             .contains("rem-graph explore")
     );
-    assert!(local_skill.exists());
+    assert!(
+        !local_skill.exists(),
+        "plain install must NOT write SKILL.md without --with-skill"
+    );
     assert!(!fx.home.join(".codex/config.toml").exists());
+
+    // Opt-in --with-skill installs SKILL.md locally, and uninstall removes it.
+    fx.run(&["install", "--target=codex", "--local", "--with-skill", "--yes"]);
+    assert!(local_skill.exists());
 
     fx.run(&["uninstall", "--target=codex", "--local", "--yes"]);
     assert!(!local_toml.exists());
