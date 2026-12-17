@@ -7523,6 +7523,98 @@ pub fn rust_last_source_under_a_nested_manifest_leaves_its_crate_outside() -> Ca
         .no_edge_after("function make", "references", "struct Thing")
 }
 
+/// Cross-crate qualified Rust calls (`core_lib::render::f::<Vec<u8>>`,
+/// `use core_lib::render; render::f`, aliased `use`, and crate-root `pub use`)
+/// wake up and converge cleanly when the target module file appears.
+pub fn rust_cross_crate_qualified_call_and_turbofish_wake_when_target_appears() -> Case {
+    Case::new(Change::AddImportTarget, &[Language::Rust])
+        .file(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/app\", \"crates/core-lib\"]\n",
+        )
+        .file(
+            "crates/core-lib/Cargo.toml",
+            "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\n",
+        )
+        .file(
+            "crates/core-lib/src/lib.rs",
+            "pub mod render;\npub use render::render_quad_png_bytes;\n",
+        )
+        .file(
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore-lib = { path = \"../core-lib\" }\n",
+        )
+        .file(
+            "crates/app/src/main.rs",
+            "use core_lib::render;\nuse core_lib::render as r_mod;\n\npub fn run() {\n    core_lib::render::render_quad_png_bytes::<Vec<u8>>();\n    core_lib::render_quad_png_bytes();\n    render::render_quad_png_bytes();\n    r_mod::render_quad_png_bytes();\n}\n",
+        )
+        .write(
+            "crates/core-lib/src/render.rs",
+            "pub fn render_quad_png_bytes<T>() {}\n",
+        )
+        .edge_after("function run", "calls", "function render_quad_png_bytes")
+}
+
+/// Editing `pub use` re-exports in a workspace crate's `src/lib.rs` converges
+/// unchanged callers using both direct re-exported functions and re-exported
+/// types' associated methods (`core_lib::PolyMesh::new()`).
+pub fn rust_cross_crate_pub_use_reexport_edit_converges() -> Case {
+    Case::new(Change::ReexportEdit, &[Language::Rust])
+        .file(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/app\", \"crates/core-lib\"]\n",
+        )
+        .file(
+            "crates/core-lib/Cargo.toml",
+            "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\n",
+        )
+        .file(
+            "crates/core-lib/src/render.rs",
+            "pub fn render_quad() {}\n\npub struct PolyMesh;\nimpl PolyMesh {\n    pub fn new() -> Self { Self }\n}\n",
+        )
+        .file("crates/core-lib/src/lib.rs", "pub mod render;\n")
+        .file(
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore-lib = { path = \"../core-lib\" }\n",
+        )
+        .file(
+            "crates/app/src/main.rs",
+            "pub fn run() {\n    core_lib::render_quad();\n    let _m = core_lib::PolyMesh::new();\n}\n",
+        )
+        .write(
+            "crates/core-lib/src/lib.rs",
+            "pub mod render;\npub use render::render_quad;\npub use render::PolyMesh;\n",
+        )
+        .edge_after("function run", "calls", "function render_quad")
+        .edge_after("function run", "calls", "method PolyMesh::new")
+}
+
+/// Adding a local submodule `crates/app/src/core_lib.rs` moves `ControlKind::Rust`
+/// and shadows the workspace crate `core_lib` for bare qualified calls.
+pub fn rust_local_shadow_module_overrides_workspace_crate() -> Case {
+    Case::new(Change::AddCompetitor, &[Language::Rust])
+        .file(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/app\", \"crates/core-lib\"]\n",
+        )
+        .file(
+            "crates/core-lib/Cargo.toml",
+            "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\n",
+        )
+        .file("crates/core-lib/src/lib.rs", "pub fn ping() {}\n")
+        .file(
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore-lib = { path = \"../core-lib\" }\n",
+        )
+        .file(
+            "crates/app/src/main.rs",
+            "pub fn run() {\n    core_lib::ping();\n}\n",
+        )
+        .edge_before("function run", "calls", "function ping")
+        .write("crates/app/src/core_lib.rs", "pub fn ping() {}\n")
+        .edge_after("function run", "calls", "function ping")
+}
+
 pub fn dart_delete_an_imported_library() -> Case {
     Case::new(Change::DeleteImportedModule, &[Language::Dart])
         .file(

@@ -9,23 +9,116 @@
 //! its manifests depend on are read from every `Cargo.toml` at or above an
 //! indexed `.rs` file.
 
-use std::collections::{BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use rem_graph_core::types::{EdgeKind, Language, Node, NodeKind};
+use serde::Deserialize;
 
 use crate::pathutil;
 use crate::types::{RefView, ResolutionContext, ResolvedRef};
+
+/// Standard-library and compiler-builtin Rust crate roots that must never be
+/// registered as workspace cross-crate targets in [`RustCrates::crate_roots`].
+pub(crate) const RUST_OUT_OF_REPO_ROOTS: [&str; 4] = ["std", "core", "alloc", "proc_macro"];
+
+/// Where a project/workspace Rust library crate's module root lives (project-relative POSIX).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustCrateRoot {
+    /// Directory containing the crate's root module tree (e.g. `crates/sculta-core/src`,
+    /// or `""` for a top-level `lib.rs`).
+    pub src_dir: String,
+    /// Project-relative POSIX path to the library root file (e.g. `crates/sculta-core/src/lib.rs`).
+    pub lib_file: String,
+}
 
 /// The project's own crates and the ones its manifests depend on, by the
 /// name code writes them (`futures_util`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RustCrates {
-    /// `[package] name` of each manifest.
+    /// `[package] name` and `[lib] name` of each manifest.
     pub project: BTreeSet<String>,
     /// Every `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`
     /// and per-target dependency, less the project's own crates.
     pub dependencies: BTreeSet<String>,
+    /// Normalized library crate name -> its resolved library root (`None` marks
+    /// ambiguity across multiple manifests and fails closed). Stored in a
+    /// `HashMap` for `O(1)` hot-path lookup during cross-crate path resolution;
+    /// excludes stdlib roots ([`RUST_OUT_OF_REPO_ROOTS`]) and
+    /// test/fixture/example manifests.
+    pub crate_roots: HashMap<String, Option<RustCrateRoot>>,
+}
+
+impl RustCrates {
+    /// Deterministic text summary of [`Self::crate_roots`] plus any indexed
+    /// local `.rs` module files whose module stem matches a workspace crate
+    /// name (so adding/removing a local shadow module without touching
+    /// `Cargo.toml` still moves `ControlKind::Rust` for clean-vs-incremental
+    /// convergence).
+    pub fn crate_roots_digest_for_files(&self, rs_paths: &[String]) -> String {
+        if self.crate_roots.is_empty() {
+            return String::new();
+        }
+        let mut entries: Vec<(&str, &Option<RustCrateRoot>)> = self
+            .crate_roots
+            .iter()
+            .map(|(k, v)| (k.as_str(), v))
+            .collect();
+        entries.sort_unstable_by_key(|(name, _)| *name);
+        let mut shadows: Vec<Cow<'_, str>> = Vec::new();
+        for raw in rs_paths {
+            let norm: Cow<'_, str> = if raw.contains('\\') {
+                Cow::Owned(raw.replace('\\', "/"))
+            } else {
+                Cow::Borrowed(raw.as_str())
+            };
+            if let Some(stem) = rust_shadow_module_stem(norm.as_ref())
+                && self.crate_roots.contains_key(stem)
+            {
+                shadows.push(norm);
+            }
+        }
+        shadows.sort_unstable();
+        shadows.dedup();
+        let mut out = String::with_capacity(entries.len() * 48 + shadows.len() * 32);
+        for (name, root) in entries {
+            out.push_str(name);
+            out.push('=');
+            match root {
+                Some(r) => {
+                    out.push_str(&r.src_dir);
+                    out.push('|');
+                    out.push_str(&r.lib_file);
+                }
+                None => out.push_str("<ambiguous>"),
+            }
+            out.push('\n');
+        }
+        for shadow in shadows {
+            out.push_str("shadow=");
+            out.push_str(&shadow);
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// Module stem of a local Rust submodule file (`a/foo.rs` -> `"foo"`,
+/// `a/foo/mod.rs` -> `"foo"`), excluding crate roots (`lib.rs`, `main.rs`).
+fn rust_shadow_module_stem(path: &str) -> Option<&str> {
+    let (dir, file) = match path.rsplit_once('/') {
+        Some((d, f)) => (d, f),
+        None => ("", path),
+    };
+    if file == "mod.rs" {
+        let stem = dir.rsplit('/').next().unwrap_or("");
+        (!stem.is_empty()).then_some(stem)
+    } else if matches!(file, "lib.rs" | "main.rs") {
+        None
+    } else {
+        file.strip_suffix(".rs").filter(|s| !s.is_empty())
+    }
 }
 
 /// The project-relative `Cargo.toml` paths [`load_rust_crates`] reads for
@@ -34,17 +127,24 @@ pub struct RustCrates {
 pub fn rust_manifest_inputs(files: &[String]) -> Vec<String> {
     let mut dirs: BTreeSet<String> = BTreeSet::from([String::new()]);
     for file in files {
-        let file = file.replace('\\', "/");
-        if !file.ends_with(".rs")
-            || file.starts_with('/')
-            || file.split('/').any(|segment| segment == "..")
-        {
+        if !file.ends_with(".rs") {
             continue;
         }
-        let mut dir = pathutil::dirname(&file);
+        let norm: Cow<'_, str> = if file.contains('\\') {
+            Cow::Owned(file.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(file.as_str())
+        };
+        if norm.starts_with('/') || norm.split('/').any(|segment| segment == "..") {
+            continue;
+        }
+        let mut dir = norm.rsplit_once('/').map_or("", |(d, _)| d);
         while !dir.is_empty() {
-            dirs.insert(dir.clone());
-            dir = pathutil::dirname(&dir);
+            if !dirs.insert(dir.to_string()) {
+                // Every ancestor of an already-recorded directory is already in `dirs`.
+                break;
+            }
+            dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
     }
     dirs.into_iter()
@@ -64,111 +164,279 @@ pub fn no_rust_crates() -> Arc<RustCrates> {
     Arc::clone(EMPTY.get_or_init(|| Arc::new(RustCrates::default())))
 }
 
+/// Build [`RustCrates`] from `files` and a caller-supplied manifest reader,
+/// avoiding redundant disk reads when callers (such as `control_inputs`)
+/// already read every `Cargo.toml` for digesting.
+///
+/// Only `.rs` entries from `files` are indexed into the `HashSet` (zero clones
+/// on POSIX paths, zero set allocations on non-Rust repos).
+pub fn load_rust_crates_with_reader<F>(files: &[String], mut read_manifest: F) -> RustCrates
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let mut crates = RustCrates::default();
+    let indexed_rs_files: HashSet<Cow<'_, str>> = files
+        .iter()
+        .filter(|f| f.ends_with(".rs"))
+        .map(|f| {
+            if f.contains('\\') {
+                Cow::Owned(f.replace('\\', "/"))
+            } else {
+                Cow::Borrowed(f.as_str())
+            }
+        })
+        .filter(|f| !f.starts_with('/') && !f.split('/').any(|seg| seg == ".."))
+        .collect();
+    for relative in rust_manifest_inputs(files) {
+        let Some(text) = read_manifest(&relative) else {
+            continue;
+        };
+        let Some(mut parsed) = parse_cargo_manifest(&text) else {
+            continue;
+        };
+        crates.project.extend(parsed.own_names());
+        crates
+            .dependencies
+            .extend(std::mem::take(&mut parsed.dependencies));
+
+        if indexed_rs_files.is_empty() || is_non_workspace_manifest(&relative) {
+            continue;
+        }
+        let Some(lib_crate) = parsed.lib_crate_name() else {
+            continue;
+        };
+        if RUST_OUT_OF_REPO_ROOTS.contains(&lib_crate) {
+            continue;
+        }
+        let manifest_dir = pathutil::dirname(&relative);
+        let lib_file = match parsed.lib_path.as_deref() {
+            Some(explicit) => resolve_explicit_lib_path(explicit, &manifest_dir)
+                .filter(|candidate| indexed_rs_files.contains(candidate.as_str())),
+            None => {
+                let src_lib = join_manifest_rel(&manifest_dir, "src/lib.rs");
+                if indexed_rs_files.contains(src_lib.as_str()) {
+                    Some(src_lib)
+                } else {
+                    let direct_lib = join_manifest_rel(&manifest_dir, "lib.rs");
+                    indexed_rs_files
+                        .contains(direct_lib.as_str())
+                        .then_some(direct_lib)
+                }
+            }
+        };
+        if let Some(lib_file) = lib_file {
+            let entry = RustCrateRoot {
+                src_dir: pathutil::dirname(&lib_file),
+                lib_file,
+            };
+            match crates.crate_roots.get_mut(lib_crate) {
+                None => {
+                    crates
+                        .crate_roots
+                        .insert(lib_crate.to_string(), Some(entry));
+                }
+                Some(existing) => {
+                    if existing.as_ref() != Some(&entry) {
+                        // Ambiguous across multiple manifests: fail closed.
+                        *existing = None;
+                    }
+                }
+            }
+        }
+    }
+    crates
+        .dependencies
+        .retain(|dependency| !crates.project.contains(dependency));
+    crates
+}
+
 /// The crates of every `Cargo.toml` at or above an indexed `.rs` file, the
 /// root's included (upstream `rustProjectCrates` / `rustDependencyCrates`,
 /// which read the root manifest and its workspace members). Only a directory
 /// of a project-relative path is probed, and each manifest is read as a source
 /// file is: a regular file within the size limit, stat first.
 pub fn load_rust_crates(project_root: &str, files: &[String]) -> RustCrates {
-    let mut crates = RustCrates::default();
-    for relative in rust_manifest_inputs(files) {
-        let Some(text) = crate::context::read_source_file(
-            &std::path::Path::new(project_root).join(&relative),
-            &relative,
+    let root = std::path::Path::new(project_root);
+    load_rust_crates_with_reader(files, |relative| {
+        crate::context::read_source_file(
+            &root.join(relative),
+            relative,
             rem_graph_core::config::DEFAULT_MAX_FILE_SIZE,
-        ) else {
-            continue;
-        };
-        let (own, dependencies) = parse_cargo_manifest(&text);
-        crates.project.extend(own);
-        crates.dependencies.extend(dependencies);
-    }
-    let own = crates.project.clone();
-    crates
-        .dependencies
-        .retain(|dependency| !own.contains(dependency));
-    crates
+        )
+    })
 }
 
-/// A manifest's crate names — its `[package] name` and a `[lib] name` that
-/// renames the library — and the dependencies its tables declare, with `-`
-/// read as `_`. An array table (`[[bench]]`) ends the table before it, and a
-/// dotted key (`serde.version = "1"`) names its first part.
-fn parse_cargo_manifest(text: &str) -> (Vec<String>, Vec<String>) {
-    let mut own = Vec::new();
-    let mut dependencies = Vec::new();
-    let mut table = String::new();
-    let is_key = |key: &str| {
-        !key.is_empty()
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    };
-    for raw in text.lines() {
-        let line = raw.split('#').next().unwrap_or_default().trim();
-        if let Some(array) = line
-            .strip_prefix("[[")
-            .and_then(|rest| rest.strip_suffix("]]"))
+#[derive(Debug, Default)]
+struct ParsedManifest {
+    package_name: Option<String>,
+    lib_name: Option<String>,
+    lib_path: Option<String>,
+    dependencies: Vec<String>,
+}
+
+impl ParsedManifest {
+    fn own_names(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(pkg) = &self.package_name {
+            out.push(pkg.clone());
+        }
+        if let Some(lib) = &self.lib_name
+            && !out.contains(lib)
         {
-            table = format!("[{}]", array.trim());
+            out.push(lib.clone());
+        }
+        out
+    }
+
+    /// Effective Rust library crate identifier: `[lib] name` overrides `[package] name`.
+    fn lib_crate_name(&self) -> Option<&str> {
+        self.lib_name.as_deref().or(self.package_name.as_deref())
+    }
+}
+
+fn is_non_workspace_manifest(relative: &str) -> bool {
+    rem_graph_core::file_class::is_test_file(relative)
+        || relative
+            .split('/')
+            .any(|seg| matches!(seg, "fixtures" | "testdata" | "examples"))
+}
+
+fn join_manifest_rel(manifest_dir: &str, rel: &str) -> String {
+    if manifest_dir.is_empty() {
+        rel.to_string()
+    } else {
+        format!("{manifest_dir}/{rel}")
+    }
+}
+
+/// Strictly validate an explicit `[lib] path = "..."` relative to `manifest_dir`.
+/// Rejects absolute paths, NUL bytes, Windows drive prefixes, and `..` traversal.
+fn resolve_explicit_lib_path(raw: &str, manifest_dir: &str) -> Option<String> {
+    if raw.is_empty() || raw.contains('\0') || raw.starts_with('/') || raw.starts_with('\\') {
+        return None;
+    }
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for seg in raw.split(['/', '\\']) {
+        if seg == ".." {
+            return None;
+        }
+        if seg.is_empty() || seg == "." {
             continue;
         }
-        if let Some(header) = line
-            .strip_prefix('[')
-            .and_then(|rest| rest.strip_suffix(']'))
-            .filter(|header| !header.contains(['[', ']']))
-        {
-            table = header.trim().to_string();
-            // `[dependencies.tokio]` names one dependency in its header.
-            if let Some(named) = dependency_table_name(&table) {
-                dependencies.push(named.replace('-', "_"));
+        parts.push(seg);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let rel = parts.join("/");
+    Some(join_manifest_rel(manifest_dir, &rel))
+}
+
+fn normalize_crate_ident(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.replace('-', "_"))
+}
+
+#[derive(Deserialize, Default)]
+struct RawPackage {
+    #[serde(default)]
+    name: Option<toml::Value>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawLib {
+    #[serde(default)]
+    name: Option<toml::Value>,
+    #[serde(default)]
+    path: Option<toml::Value>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawDepTables {
+    #[serde(default)]
+    dependencies: HashMap<String, serde::de::IgnoredAny>,
+    #[serde(default, rename = "dev-dependencies")]
+    dev_dependencies: HashMap<String, serde::de::IgnoredAny>,
+    #[serde(default, rename = "build-dependencies")]
+    build_dependencies: HashMap<String, serde::de::IgnoredAny>,
+}
+
+impl RawDepTables {
+    fn collect_into(self, out: &mut Vec<String>) {
+        for map in [
+            self.dependencies,
+            self.dev_dependencies,
+            self.build_dependencies,
+        ] {
+            for name in map.into_keys() {
+                if let Some(norm) = normalize_crate_ident(&name) {
+                    out.push(norm);
+                }
             }
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let mut parts = key.trim().split('.').map(str::trim);
-        let first = parts.next().unwrap_or_default();
-        if !is_key(first) || !parts.all(is_key) {
-            continue;
-        }
-        let dotted = key.contains('.');
-        if (table == "package" || table == "lib") && first == "name" && !dotted {
-            let name = value.trim().trim_matches(['"', '\'']).replace('-', "_");
-            if !name.is_empty() {
-                own.push(name);
-            }
-        } else if is_dependency_table(&table) {
-            dependencies.push(first.replace('-', "_"));
         }
     }
-    (own, dependencies)
 }
 
-/// `dependencies`, `dev-dependencies`, `build-dependencies`, alone or as a
-/// dotted table's last part (`target.'cfg(unix)'.dependencies`,
-/// `workspace.dependencies`).
-fn is_dependency_table(table: &str) -> bool {
-    let last = table.rsplit('.').next().unwrap_or(table);
-    matches!(
-        last,
-        "dependencies" | "dev-dependencies" | "build-dependencies"
-    )
+#[derive(Deserialize, Default)]
+struct RawCargoManifest {
+    #[serde(default)]
+    package: Option<RawPackage>,
+    #[serde(default)]
+    lib: Option<RawLib>,
+    #[serde(default)]
+    dependencies: HashMap<String, serde::de::IgnoredAny>,
+    #[serde(default, rename = "dev-dependencies")]
+    dev_dependencies: HashMap<String, serde::de::IgnoredAny>,
+    #[serde(default, rename = "build-dependencies")]
+    build_dependencies: HashMap<String, serde::de::IgnoredAny>,
+    #[serde(default)]
+    workspace: Option<RawDepTables>,
+    #[serde(default)]
+    target: HashMap<String, RawDepTables>,
 }
 
-/// The dependency a `[dependencies.NAME]` header names.
-fn dependency_table_name(table: &str) -> Option<&str> {
-    let (head, name) = table.rsplit_once('.')?;
-    let kind = head.rsplit('.').next().unwrap_or(head);
-    (matches!(
-        kind,
-        "dependencies" | "dev-dependencies" | "build-dependencies"
-    ) && !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-    .then_some(name)
+/// Parse a `Cargo.toml` directly into a minimal typed structure via `serde` +
+/// `IgnoredAny` (zero allocations for `[features]`, `[profile.*]`, `[[bench]]`,
+/// and dependency values). Fails closed (`None`) on invalid TOML.
+fn parse_cargo_manifest(text: &str) -> Option<ParsedManifest> {
+    let raw: RawCargoManifest = toml::from_str(text).ok()?;
+    let mut parsed = ParsedManifest::default();
+
+    if let Some(pkg) = raw.package
+        && let Some(name) = pkg.name.as_ref().and_then(toml::Value::as_str)
+    {
+        parsed.package_name = normalize_crate_ident(name);
+    }
+    if let Some(lib) = raw.lib {
+        if let Some(name) = lib.name.as_ref().and_then(toml::Value::as_str) {
+            parsed.lib_name = normalize_crate_ident(name);
+        }
+        if let Some(path_val) = lib.path {
+            // Presence of `path` always takes precedence (fail closed on non-string).
+            parsed.lib_path = Some(path_val.as_str().unwrap_or_default().to_string());
+        }
+    }
+
+    RawDepTables {
+        dependencies: raw.dependencies,
+        dev_dependencies: raw.dev_dependencies,
+        build_dependencies: raw.build_dependencies,
+    }
+    .collect_into(&mut parsed.dependencies);
+    if let Some(ws) = raw.workspace {
+        ws.collect_into(&mut parsed.dependencies);
+    }
+    for cfg_table in raw.target.into_values() {
+        cfg_table.collect_into(&mut parsed.dependencies);
+    }
+    Some(parsed)
 }
 
 /// What a Rust file's `use` items bring in (upstream `RustUses`).
@@ -728,19 +996,22 @@ mod tests {
     #[test]
     fn a_manifest_names_its_package_and_dependencies() {
         let text = "[package]\nname = \"my-app\"\n\n[dependencies]\nfutures = \"0.3\"\nserde_json = { version = \"1\" } # json\n\n[dependencies.tokio-util]\nversion = \"0.7\"\n\n[target.'cfg(unix)'.dev-dependencies]\nnix = \"0.27\"\n\n[features]\ndefault = []\n";
-        let (own, mut dependencies) = parse_cargo_manifest(text);
+        let parsed = parse_cargo_manifest(text).expect("valid toml");
+        let mut dependencies = parsed.dependencies.clone();
         dependencies.sort();
-        assert_eq!(own, ["my_app"]);
+        assert_eq!(parsed.own_names(), ["my_app"]);
         assert_eq!(dependencies, ["futures", "nix", "serde_json", "tokio_util"]);
     }
 
     #[test]
     fn a_manifest_renamed_library_dotted_keys_and_array_tables() {
         let text = "[package]\nname = \"my-app\"\n\n[lib]\nname = \"myapp\"\n\n[dev-dependencies]\ncriterion = \"0.5\"\nserde.version = \"1\"\nserde.features = [\"derive\"]\n\n[[bench]]\nname = \"throughput\"\nharness = false\n";
-        let (own, mut dependencies) = parse_cargo_manifest(text);
+        let parsed = parse_cargo_manifest(text).expect("valid toml");
+        let mut dependencies = parsed.dependencies.clone();
         dependencies.sort();
         dependencies.dedup();
-        assert_eq!(own, ["my_app", "myapp"]);
+        assert_eq!(parsed.own_names(), ["my_app", "myapp"]);
+        assert_eq!(parsed.lib_crate_name(), Some("myapp"));
         assert_eq!(dependencies, ["criterion", "serde"]);
     }
 
@@ -795,6 +1066,108 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["anyhow", "serde"]
         );
+        // Binary-only `app` (only src/main.rs) has no crate_roots entry; `core_lib` does.
+        assert_eq!(crates.crate_roots.get("app"), None);
+        assert_eq!(
+            crates.crate_roots.get("core_lib"),
+            Some(&Some(RustCrateRoot {
+                src_dir: "crates/core/src".into(),
+                lib_file: "crates/core/src/lib.rs".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn crate_roots_enforce_lib_override_fail_closed_paths_stdlib_and_ambiguity() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("cg-rust-crate-roots-{nanos}"));
+        for dir in [
+            "crates/renamed/src",
+            "crates/custom-path/lib_src",
+            "crates/bad-path/src",
+            "crates/stdlib-core/src",
+            "crates/dup-a/src",
+            "crates/dup-b/src",
+            "tests/fixtures/fake-core/src",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        // `[lib] name` overrides `[package] name` — only `renamed_lib` is registered.
+        std::fs::write(
+            root.join("crates/renamed/Cargo.toml"),
+            "[package]\nname = \"renamed-pkg\"\n\n[lib]\nname = \"renamed_lib\"\n",
+        )
+        .unwrap();
+        // Valid custom `[lib] path`.
+        std::fs::write(
+            root.join("crates/custom-path/Cargo.toml"),
+            "[package]\nname = \"custom-path\"\n\n[lib]\npath = \"lib_src/entry.rs\"\n",
+        )
+        .unwrap();
+        // Escaping `[lib] path` fails closed even when `src/lib.rs` is indexed.
+        std::fs::write(
+            root.join("crates/bad-path/Cargo.toml"),
+            "[package]\nname = \"bad-path\"\n\n[lib]\npath = \"../outside/lib.rs\"\n",
+        )
+        .unwrap();
+        // Crate named `core` must not hijack stdlib.
+        std::fs::write(
+            root.join("crates/stdlib-core/Cargo.toml"),
+            "[package]\nname = \"core\"\n",
+        )
+        .unwrap();
+        // Duplicate crate names across two manifests mark the entry ambiguous (`None`).
+        std::fs::write(
+            root.join("crates/dup-a/Cargo.toml"),
+            "[package]\nname = \"dup-crate\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("crates/dup-b/Cargo.toml"),
+            "[package]\nname = \"dup-crate\"\n",
+        )
+        .unwrap();
+        // Test fixture manifest with the same name as a real crate must not pollute `crate_roots`.
+        std::fs::write(
+            root.join("tests/fixtures/fake-core/Cargo.toml"),
+            "[package]\nname = \"renamed_lib\"\n",
+        )
+        .unwrap();
+
+        let files = [
+            "crates/renamed/src/lib.rs",
+            "crates/custom-path/lib_src/entry.rs",
+            "crates/bad-path/src/lib.rs",
+            "crates/stdlib-core/src/lib.rs",
+            "crates/dup-a/src/lib.rs",
+            "crates/dup-b/src/lib.rs",
+            "tests/fixtures/fake-core/src/lib.rs",
+        ]
+        .map(String::from);
+        let crates = load_rust_crates(root.to_str().unwrap(), &files);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(crates.crate_roots.get("renamed_pkg"), None);
+        assert_eq!(
+            crates.crate_roots.get("renamed_lib"),
+            Some(&Some(RustCrateRoot {
+                src_dir: "crates/renamed/src".into(),
+                lib_file: "crates/renamed/src/lib.rs".into(),
+            }))
+        );
+        assert_eq!(
+            crates.crate_roots.get("custom_path"),
+            Some(&Some(RustCrateRoot {
+                src_dir: "crates/custom-path/lib_src".into(),
+                lib_file: "crates/custom-path/lib_src/entry.rs".into(),
+            }))
+        );
+        assert_eq!(crates.crate_roots.get("bad_path"), None);
+        assert_eq!(crates.crate_roots.get("core"), None);
+        assert_eq!(crates.crate_roots.get("dup_crate"), Some(&None));
     }
 
     #[test]
@@ -875,5 +1248,27 @@ mod tests {
         assert_eq!(rust_module_name("src/glob.rs"), "glob");
         assert_eq!(rust_module_name("src/walk/mod.rs"), "walk");
         assert_eq!(rust_module_name("crates/core/src/lib.rs"), "src");
+    }
+
+    #[test]
+    fn rust_manifest_inputs_skips_non_rs_and_deduplicates_ancestor_dirs() {
+        let files = vec![
+            "docs/readme.md".to_string(),
+            "web/src/app.ts".to_string(),
+            "crates/core/src/a.rs".to_string(),
+            "crates/core/src/b.rs".to_string(),
+            "crates/core/src/sub/c.rs".to_string(),
+        ];
+        let inputs = rust_manifest_inputs(&files);
+        assert!(inputs.contains(&"Cargo.toml".to_string()));
+        assert!(inputs.contains(&"crates/core/Cargo.toml".to_string()));
+        assert!(inputs.contains(&"crates/core/src/Cargo.toml".to_string()));
+        assert!(inputs.contains(&"crates/core/src/sub/Cargo.toml".to_string()));
+        assert!(!inputs.iter().any(|p| p.contains("web") || p.contains("docs")));
+        // Deduplicated and sorted.
+        let mut deduped = inputs.clone();
+        deduped.sort();
+        deduped.dedup();
+        assert_eq!(inputs, deduped);
     }
 }

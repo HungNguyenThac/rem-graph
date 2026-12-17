@@ -2521,7 +2521,7 @@ impl Store {
         // a row read only for the ones chosen (W5-08): the same rows, the
         // same order.
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, reference_name, reference_kind FROM unresolved_refs \
+            "SELECT id, reference_name, reference_kind, language FROM unresolved_refs \
              WHERE instr(reference_name, '.') > 0 OR instr(reference_name, ':') > 0 ORDER BY id",
         )?;
         let rows = stmt
@@ -2532,12 +2532,22 @@ impl Store {
                 } else {
                     parse_edge_kind(raw_kind)?
                 };
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, kind))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    kind,
+                    row.get::<_, String>(3)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (index, (_, name, kind)) in rows.iter().enumerate() {
-            let tail = reference_name_tail(name, *kind);
+        for (index, (_, name, kind, language)) in rows.iter().enumerate() {
+            let effective = if language == Language::Rust.as_str() {
+                rem_graph_core::types::strip_rust_turbofish(name)
+            } else {
+                std::borrow::Cow::Borrowed(name.as_str())
+            };
+            let tail = reference_name_tail(&effective, *kind);
             if tail != *name && names.contains(tail.as_str()) {
                 buckets.entry(tail).or_default().push(index);
             }
@@ -3951,8 +3961,13 @@ pub(crate) fn retry_keys(
     raw_kind: &str,
     language: &str,
 ) -> rusqlite::Result<RetryKeys> {
-    let tail = if name.contains(['.', ':']) {
-        let tail = reference_name_tail_of(name, edge_kind_of(raw_kind)?);
+    let effective = if language == Language::Rust.as_str() {
+        rem_graph_core::types::strip_rust_turbofish(name)
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    let tail = if effective.contains(['.', ':']) || effective.as_ref() != name {
+        let tail = reference_name_tail_of(&effective, edge_kind_of(raw_kind)?);
         (tail != name).then(|| tail.to_string())
     } else {
         None
@@ -8180,5 +8195,25 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retry_keys_strips_rust_turbofish_so_parked_calls_wake_on_incremental_sync() {
+        let k1 = retry_keys(
+            "sculta_core::boolean::boolean_op::<Vec<fn() -> u8>>",
+            "calls",
+            "rust",
+        )
+        .unwrap();
+        assert_eq!(k1.tail.as_deref(), Some("boolean_op"));
+
+        let k2 = retry_keys("sculta_core::f::<Other::Type>", "calls", "rust").unwrap();
+        assert_eq!(k2.tail.as_deref(), Some("f"));
+
+        let k3 = retry_keys("my_crate::f::<{ N > 0 }>", "calls", "rust").unwrap();
+        assert_eq!(k3.tail.as_deref(), Some("f"));
+
+        let k4 = retry_keys("bare_fn::<u32>", "calls", "rust").unwrap();
+        assert_eq!(k4.tail.as_deref(), Some("bare_fn"));
     }
 }

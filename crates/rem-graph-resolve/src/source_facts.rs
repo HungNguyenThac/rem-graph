@@ -278,6 +278,18 @@ impl SourceFacts {
         self.rust_use_scopes().covers(offset, name)
     }
 
+    /// Unique file top-level `use` / `pub use` target path for `local`, cached
+    /// once per file via [`crate::rust_lexical::RustUseScopes`].
+    pub(crate) fn rust_top_level_use_binding(&self, local: &str) -> Option<&str> {
+        self.rust_use_scopes().top_level_binding(local)
+    }
+
+    /// Unique file top-level `pub use` / `pub(...) use` target path for
+    /// `exported`, cached once per file via [`crate::rust_lexical::RustUseScopes`].
+    pub(crate) fn rust_pub_reexport(&self, exported: &str) -> Option<&str> {
+        self.rust_use_scopes().pub_reexport(exported)
+    }
+
     fn rust_use_scopes(&self) -> &crate::rust_lexical::RustUseScopes {
         self.rust_use_scopes
             .get_or_init(|| crate::rust_lexical::RustUseScopes::scan(&self.source))

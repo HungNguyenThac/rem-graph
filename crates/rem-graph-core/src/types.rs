@@ -617,6 +617,59 @@ pub struct ExtractionResult {
     pub duration_ms: i64,
 }
 
+/// Strip balanced Rust turbofish generic argument lists (`::<...>`) from a
+/// qualified path (e.g. `foo::Bar::<Vec<u8>>::baz::<{ N > 0 }>` -> `foo::Bar::baz`).
+/// Tracks `{}`/`()`/`[]` nesting and skips `->` / `=>` arrows inside turbofish;
+/// returns the input unchanged (fail-closed) when delimiters are unbalanced.
+pub fn strip_rust_turbofish(name: &str) -> std::borrow::Cow<'_, str> {
+    if !name.contains("::<") {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let bytes = name.as_bytes();
+    let mut out = String::with_capacity(name.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"::<") {
+            let mut angle_depth = 0usize;
+            let mut group_depth = 0usize;
+            let mut j = i + 2;
+            let mut closed = false;
+            while j < bytes.len() {
+                match bytes[j] {
+                    b'{' | b'(' | b'[' => group_depth += 1,
+                    b'}' | b')' | b']' => {
+                        if group_depth == 0 {
+                            return std::borrow::Cow::Borrowed(name);
+                        }
+                        group_depth -= 1;
+                    }
+                    b'<' if group_depth == 0 => angle_depth += 1,
+                    b'>' if group_depth == 0 && j > 0 && matches!(bytes[j - 1], b'-' | b'=') => {}
+                    b'>' if group_depth == 0 => {
+                        angle_depth -= 1;
+                        if angle_depth == 0 {
+                            j += 1;
+                            closed = true;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            if !closed || group_depth != 0 {
+                return std::borrow::Cow::Borrowed(name);
+            }
+            i = j;
+        } else {
+            let ch = name[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -897,5 +950,24 @@ mod tests {
         assert_eq!(value["durationMs"], json!(12));
         let back: ExtractionResult = serde_json::from_value(value).unwrap();
         assert_eq!(back, result);
+    }
+
+    #[test]
+    fn strip_rust_turbofish_handles_nested_arrows_const_generics_and_unbalanced() {
+        assert_eq!(strip_rust_turbofish("foo::bar"), "foo::bar");
+        assert_eq!(
+            strip_rust_turbofish("sculta_core::boolean::boolean_op::<Vec<fn() -> u8>>"),
+            "sculta_core::boolean::boolean_op"
+        );
+        assert_eq!(
+            strip_rust_turbofish("my_crate::f::<{ N > 0 }>::g::<{ match X { _ => 1 } }>"),
+            "my_crate::f::g"
+        );
+        // Unbalanced angle brackets or mismatched braces fail closed.
+        assert_eq!(
+            strip_rust_turbofish("my_crate::f::<Vec<u8>"),
+            "my_crate::f::<Vec<u8>"
+        );
+        assert_eq!(strip_rust_turbofish("my_crate::f::<}>"), "my_crate::f::<}>");
     }
 }

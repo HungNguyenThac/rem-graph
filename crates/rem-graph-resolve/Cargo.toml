@@ -19,6 +19,7 @@ rem-graph-store = { path = "../rem-graph-store" }
 rem-graph-extract = { path = "../rem-graph-extract" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+toml = { workspace = true }
 anyhow = { workspace = true }
 rayon = { workspace = true }
 regex = "1.10"

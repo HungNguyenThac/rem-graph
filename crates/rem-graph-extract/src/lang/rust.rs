@@ -178,7 +178,11 @@ impl LanguageSpec for RustSpec {
         let use_arg = node.named_children(&mut node.walk()).find(|child| {
             matches!(
                 child.kind(),
-                "scoped_use_list" | "scoped_identifier" | "use_list" | "identifier"
+                "scoped_use_list"
+                    | "scoped_identifier"
+                    | "use_list"
+                    | "identifier"
+                    | "use_as_clause"
             )
         })?;
         Some(ImportInfo {
@@ -196,7 +200,7 @@ fn root_module(node: Node<'_>, source: &str) -> String {
     if matches!(first.kind(), "identifier" | "crate" | "super" | "self") {
         return node_text(first, source);
     }
-    if first.kind() == "scoped_identifier" {
+    if matches!(first.kind(), "scoped_identifier" | "use_as_clause") {
         return root_module(first, source);
     }
     node_text(first, source)
