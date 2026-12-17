@@ -91,6 +91,64 @@ pub fn read_source_file(
     Ok((read, SourceText::Text(text)))
 }
 
+/// Check whether the on-disk source file at `path` matches `expected_hash`
+/// using the exact same oversize/MPEG-TS/lossy-UTF-8 hashing rules as
+/// [`read_source_file`] + [`SourceText::hash_input`], while reusing `scratch`
+/// across files and avoiding `String`/`Arc<str>` heap retention on valid UTF-8.
+pub fn source_file_matches_hash(
+    path: &Path,
+    relative: &str,
+    max_bytes: u64,
+    expected_hash: &str,
+    scratch: &mut Vec<u8>,
+) -> bool {
+    let Ok(initial) = fs::metadata(path).and_then(regular_file_metadata) else {
+        return false;
+    };
+    if initial.len() > max_bytes {
+        return crate::node_id::hash_content(&oversize_stamp(initial.len())) == expected_hash;
+    }
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(opened) = file.metadata().and_then(regular_file_metadata) else {
+        return false;
+    };
+    if opened.len() > max_bytes {
+        return crate::node_id::hash_content(&oversize_stamp(opened.len())) == expected_hash;
+    }
+    scratch.clear();
+    let expected_len = usize::try_from(opened.len()).unwrap_or(0);
+    if scratch.capacity() < expected_len {
+        scratch.reserve(expected_len - scratch.capacity());
+    }
+    if (&mut file)
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(scratch)
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(read) = file.metadata() else {
+        return false;
+    };
+    let read_len = scratch.len() as u64;
+    if read_len > max_bytes || read.len() > max_bytes {
+        let size = read.len().max(read_len);
+        return crate::node_id::hash_content(&oversize_stamp(size)) == expected_hash;
+    }
+    if has_mpeg_ts_extension(relative) && is_mpeg_transport_stream(scratch) {
+        return false;
+    }
+    match std::str::from_utf8(scratch) {
+        Ok(text) => crate::node_id::hash_content(text) == expected_hash,
+        Err(_) => {
+            let lossy = String::from_utf8_lossy(scratch);
+            crate::node_id::hash_content(&lossy) == expected_hash
+        }
+    }
+}
+
 /// Whether [`read_source_file`] would see source at `path`: everything except
 /// an MPEG transport stream named `.ts` within the limit (a file over it is
 /// still recorded, by its size stamp). Reads at most the head the check needs,
@@ -257,6 +315,53 @@ mod tests {
         assert!(matches!(
             read_large("clip.bin.c").unwrap(),
             SourceText::Text(_)
+        ));
+
+        let mut scratch = Vec::new();
+        let app_hash = crate::node_id::hash_content("export const a = 1;\n");
+        assert!(source_file_matches_hash(
+            &dir.join("app.ts"),
+            "app.ts",
+            64,
+            &app_hash,
+            &mut scratch
+        ));
+        assert!(!source_file_matches_hash(
+            &dir.join("app.ts"),
+            "app.ts",
+            64,
+            "0000",
+            &mut scratch
+        ));
+        let latin_hash = crate::node_id::hash_content("/* caf\u{fffd} */\n");
+        assert!(source_file_matches_hash(
+            &dir.join("latin1.c"),
+            "latin1.c",
+            64,
+            &latin_hash,
+            &mut scratch
+        ));
+        let oversize_hash = crate::node_id::hash_content(&oversize_stamp(65));
+        assert!(source_file_matches_hash(
+            &dir.join("big.ts"),
+            "big.ts",
+            64,
+            &oversize_hash,
+            &mut scratch
+        ));
+        assert!(!source_file_matches_hash(
+            &dir.join("clip.ts"),
+            "clip.ts",
+            1024 * 1024,
+            &app_hash,
+            &mut scratch
+        ));
+        assert!(!source_file_matches_hash(
+            &dir.join("missing.ts"),
+            "missing.ts",
+            64,
+            &app_hash,
+            &mut scratch
         ));
 
         assert_eq!(

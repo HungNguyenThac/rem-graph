@@ -1412,6 +1412,36 @@ impl Store {
             .optional()
     }
 
+    /// Batched 2-column projection of [`Self::file_by_path`] returning
+    /// `path -> content_hash` for all present indexed paths in one chunked SQL
+    /// round-trip (avoids N+1 queries and skips `file_stats` subqueries).
+    pub fn file_hashes_by_paths<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> rusqlite::Result<HashMap<String, String>> {
+        let mut unique: Vec<&str> = paths.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        if unique.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut out = HashMap::with_capacity(unique.len());
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql =
+                format!("SELECT path, content_hash FROM files WHERE path IN ({placeholders})");
+            let params = chunk.iter().map(|p| p as &dyn ToSql).collect::<Vec<_>>();
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let mut rows = stmt.query(params.as_slice())?;
+            while let Some(row) = rows.next()? {
+                out.insert(row.get(0)?, row.get(1)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// The indexed paths `path` names, in path order: that exact path, else
     /// every path ending in `/{path}`, so a bare name matches by basename.
     ///
@@ -2867,7 +2897,8 @@ impl Store {
     /// `edges` reads every row of the store, so a query never asks for them.
     pub fn file_count(&self) -> rusqlite::Result<i64> {
         self.conn
-            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+            .prepare_cached("SELECT COUNT(*) FROM files")?
+            .query_row([], |row| row.get(0))
     }
 
     /// Total visible edges in the current layer lens.
@@ -3016,11 +3047,8 @@ impl Store {
     /// Ports `getMetadata` from `upstream db/queries.ts:1798-1804`.
     pub fn get_project_metadata(&self, key: &str) -> rusqlite::Result<Option<String>> {
         self.conn
-            .query_row(
-                "SELECT value FROM project_metadata WHERE key = ?",
-                [key],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT value FROM project_metadata WHERE key = ?")?
+            .query_row([key], |row| row.get(0))
             .optional()
     }
 
@@ -8256,5 +8284,56 @@ mod tests {
 
         let k4 = retry_keys("bare_fn::<u32>", "calls", "rust").unwrap();
         assert_eq!(k4.tail.as_deref(), Some("bare_fn"));
+    }
+
+    #[test]
+    fn file_hashes_by_paths_batches_across_chunk_boundary_and_deduplicates() {
+        let db_path = temp_db_path("file_hashes_by_paths");
+        let store = Store::open(&db_path).unwrap();
+        let total = SQLITE_PARAM_CHUNK_SIZE + 5;
+        let mut paths = Vec::with_capacity(total + 2);
+        for idx in 0..total {
+            let path = format!("src/f{idx:04}.ts");
+            let hash = format!("hash-{idx:04}");
+            store
+                .upsert_file(&FileRecord {
+                    path: path.clone(),
+                    content_hash: hash,
+                    language: Language::TypeScript,
+                    size: 10,
+                    modified_at: 1,
+                    indexed_at: 1,
+                    node_count: 1,
+                    errors: Vec::new(),
+                    generated: false,
+                })
+                .unwrap();
+            paths.push(path);
+        }
+        paths.push("src/f0000.ts".to_string()); // duplicate
+        paths.push("src/missing.ts".to_string()); // absent
+
+        let got = store
+            .file_hashes_by_paths(paths.iter().map(String::as_str))
+            .unwrap();
+        assert_eq!(got.len(), total);
+        assert_eq!(
+            got.get("src/f0000.ts").map(String::as_str),
+            Some("hash-0000")
+        );
+        assert_eq!(
+            got.get(&format!("src/f{:04}.ts", total - 1))
+                .map(String::as_str),
+            Some(format!("hash-{:04}", total - 1).as_str())
+        );
+        assert!(!got.contains_key("src/missing.ts"));
+        assert!(
+            store
+                .file_hashes_by_paths(std::iter::empty())
+                .unwrap()
+                .is_empty()
+        );
+        drop(store);
+        let _ = std::fs::remove_file(&db_path);
     }
 }

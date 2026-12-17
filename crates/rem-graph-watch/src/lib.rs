@@ -63,7 +63,7 @@ pub use sync::{
 pub use watcher::{
     LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, REM_GRAPH_WATCH_SENTINEL_MS,
     ReconcileRequest, WatchHealth, WatchOptions, is_lock_contention, start_serve_watcher,
-    watch_health, watch_options_for_project,
+    watch_health, watch_health_canonical, watch_options_for_project,
 };
 #[cfg(feature = "test-hooks")]
 pub use watcher::{WatchHealthGuard, register_watch_health_for_tests};
