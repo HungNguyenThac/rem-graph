@@ -533,11 +533,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     hero: {
-      pill: "3-ROUND BENCHMARKS · 2.49M LOC MONOREPO →",
+      pill: "HARBOR 0.28.0 BENCHMARKS · 2 MODELS · 6 ARMS →",
       h1Lines: ["The Code Graph", "Engine for AI", "Agents"],
       subtitleBefore:
-        "Deterministic codebase intelligence in milliseconds, cutting agent API tokens by ",
-      subtitleHighlight: "61.2% (−80.9% content)",
+        "Deterministic codebase intelligence in milliseconds, cutting agent tokens by up to ",
+      subtitleHighlight: "61.2% vs no-mcp (−52.6% on Hydrogen High; −58.9% / −59.2% on 2.49M LOC)",
       subtitleAfter:
         " across every branch, in your team's own words. Layer-Lens multi-worktree isolation, Terms, and Flows run 100% locally on your machine with zero data leaving it.",
       installCta: "Install RemGraph",
@@ -602,10 +602,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         "Layer-Lens isolates each worktree's callers and impact without re-indexing your codebase.",
       bannerCta: "Explore Layer-Lens",
       metrics: [
-        { value: "−61.2%", label: "fewer API tokens on 2.49M LOC" },
-        { value: "13.7 ms", label: "callers p50 on 424K LOC" },
-        { value: "1.09 GiB", label: "2.49M LOC index RAM (+semantic)" },
-        { value: "3.0 MiB", label: "isolated git worktree layer" },
+        { value: "−61.2%", label: "fewer tokens vs no-mcp (Neon Medium; −52.6% Hydrogen High)" },
+        { value: "100%", label: "Recall@10 & 0.00% post-edit drift on both repos" },
+        { value: "1.31 GB", label: "2.49M LOC peak RAM · 2.15 s incremental sync" },
+        { value: "1,556", label: "MCP schema tokens (6 tools, smallest of 5 MCPs)" },
       ],
       items: {
         "terms-gate": {
@@ -739,20 +739,20 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       items: [
         {
           id: "competitive-benchmarks",
-          tab: "−61% Tokens",
+          tab: "−61.2% Tokens",
           quoteBefore:
-            "“On an unseen 2.49M LOC enterprise monorepo, RemGraph finishes 9/9 live agent tasks in ",
+            "“Across 12 Harbor 0.28.0 tasks on sculta (Rust) and enterprise-private (2.49M LOC TS), RemGraph passes 12/12 on both models and cuts tokens by ",
           quoteHighlight:
-            "78.3K API tokens — 61.2% less than grep+read, 70.7% less than CodeGraph TS, and 82.4% less than CodeGraph Rust.",
+            "−61.2% vs no-mcp on Neon Medium (−59.2% on 2.49M LOC) and −52.6% on Hydrogen High (−58.9% on 2.49M LOC) — the only MCP tool beating no-mcp on both models.",
           quoteAfter: "”",
-          author: "3-Round Live Agent Benchmark",
-          org: "2.49M LOC Monorepo · gemini-4-hydrogen-low",
-          badgeText: "−61%",
-          badgeSub: "API TOKENS",
+          author: "Harbor 0.28.0 Competitive Benchmark",
+          org: "RemGraph vs GitNexus · CBM · CodeGraph · Serena · no-mcp",
+          badgeText: "−61.2%",
+          badgeSub: "VS NO-MCP",
           category: "TOKEN ECONOMICS",
-          cardTitle: "Benchmarks: Token Cost, Pretraining Trap, Latency & Audit",
+          cardTitle: "Benchmarks: Hydrogen High & Neon Medium vs 4 MCP Competitors",
           href: "/benchmarks",
-          ctaLabel: "Interactive charts & token analysis →",
+          ctaLabel: "Interactive charts & 12-task breakdown →",
         },
         {
           id: "layer-lens",
@@ -1211,10 +1211,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     hero: {
-      pill: "三轮横向实测基准 · 249 万行私有仓 →",
+      pill: "HARBOR 0.28.0 横向基准 · 双模型 · 6 组方案 →",
       h1Lines: ["面向 AI 编码助手的", "本机确定性", "代码图谱引擎"],
-      subtitleBefore: "毫秒级返回确定性代码上下文，在真实大仓上降低 ",
-      subtitleHighlight: "61.2% API Token（内容 Token 降 80.9%）",
+      subtitleBefore: "毫秒级返回确定性代码上下文，相对 no-mcp 最高节省 ",
+      subtitleHighlight:
+        "61.2% Token（Neon Medium −61.2%、Hydrogen High −52.6%；249 万行仓 −58.9% / −59.2%）",
       subtitleAfter:
         "，跨越每个 Git 分支，理解团队自己的业务术语。内置 Layer-Lens 多工作树隔离、Terms 与 Flows，全部运行在本机，零代码外发。",
       installCta: "安装 RemGraph",
@@ -1278,10 +1279,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       bannerDesc: "Layer-Lens 按工作树精准隔离调用方与影响范围，无需重复索引整仓。",
       bannerCta: "了解 Layer-Lens",
       metrics: [
-        { value: "−61.2%", label: "249 万行私有仓 API Token 降幅" },
-        { value: "13.7 ms", label: "42.4 万行仓 callers p50 延迟" },
-        { value: "1.09 GiB", label: "249 万行全语义冷索引峰值内存" },
-        { value: "3.0 MiB", label: "单个隔离工作树增量层" },
+        { value: "−61.2%", label: "较 no-mcp 节省 Token（Neon Medium；Hydrogen High −52.6%）" },
+        { value: "100%", label: "双仓 Recall@10 与 0.00% 编辑后漂移" },
+        { value: "1.31 GB", label: "249 万行仓峰值内存 · 2.15 s 增量同步" },
+        { value: "1,556", label: "MCP Schema Token（6 工具，5 款 MCP 最小）" },
       ],
       items: {
         "terms-gate": {
@@ -1413,20 +1414,20 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       items: [
         {
           id: "competitive-benchmarks",
-          tab: "省 61% Token",
+          tab: "省 61.2% Token",
           quoteBefore:
-            "“在未出现在预训练语料中的 249 万行私有 Monorepo 上，RemGraph 完成 9/9 任务仅消耗 ",
+            "“在 sculta (Rust) 与 enterprise-private (249 万行 TS) 共 12 项 Harbor 0.28.0 任务上，RemGraph 双模型全部 12/12 通过，Token 较 no-mcp 节省 ",
           quoteHighlight:
-            "78.3K API Token，比 grep+read 省 61.2%，比 CodeGraph TS 省 70.7%，比 CodeGraph Rust 省 82.4%。",
+            "Neon Medium −61.2%（249 万行仓 −59.2%）、Hydrogen High −52.6%（249 万行仓 −58.9%）——唯一在双模型均跑赢 no-mcp 的 MCP 工具。",
           quoteAfter: "”",
-          author: "三轮真实 Agent 基准",
-          org: "249 万行私有仓 · gemini-4-hydrogen-low",
-          badgeText: "−61%",
-          badgeSub: "API TOKEN",
+          author: "Harbor 0.28.0 横向基准",
+          org: "RemGraph vs GitNexus · CBM · CodeGraph · Serena · no-mcp",
+          badgeText: "−61.2%",
+          badgeSub: "VS NO-MCP",
           category: "TOKEN 经济学",
-          cardTitle: "基准报告：Token 成本、预训练陷阱、延迟与多文件审计",
+          cardTitle: "基准报告：Hydrogen High 与 Neon Medium 对比 4 款 MCP",
           href: "/benchmarks",
-          ctaLabel: "查看交互式图表与 Token 拆解 →",
+          ctaLabel: "查看交互图表与 12 项任务明细 →",
         },
         {
           id: "layer-lens",
@@ -1879,10 +1880,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     hero: {
-      pill: "BENCHMARK 3 ĐỢT · MONOREPO 2.49M LOC →",
+      pill: "BENCHMARK HARBOR 0.28.0 · 2 MODEL · 6 ARM →",
       h1Lines: ["Động cơ đồ thị", "mã nguồn cho", "AI Agents"],
-      subtitleBefore: "Hiểu codebase chính xác trong vài mili-giây, tiết kiệm ",
-      subtitleHighlight: "61.2% API token (−80.9% token nội dung)",
+      subtitleBefore: "Hiểu codebase chính xác trong vài mili-giây, tiết kiệm tới ",
+      subtitleHighlight:
+        "61,2% token vs no-mcp (−52,6% trên Hydrogen High; −58,9% / −59,2% trên 2.49M LOC)",
       subtitleAfter:
         " trên từng nhánh git, bằng đúng từ vựng của đội ngũ. Layer-Lens tách nhánh đa worktree, Terms và Flows chạy 100% trên máy bạn, không gửi dữ liệu ra ngoài.",
       installCta: "Cài đặt RemGraph",
@@ -1947,10 +1949,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         "Layer-Lens tách biệt caller và vùng ảnh hưởng cho từng worktree mà không cần lập lại index toàn kho mã.",
       bannerCta: "Khám phá Layer-Lens",
       metrics: [
-        { value: "−61.2%", label: "ít API token hơn trên 2.49M LOC" },
-        { value: "13.7 ms", label: "độ trễ callers p50 trên 424K LOC" },
-        { value: "1.09 GiB", label: "RAM index 2.49M LOC (+semantic)" },
-        { value: "3.0 MiB", label: "mỗi lớp git worktree tách biệt" },
+        { value: "−61,2%", label: "ít token hơn no-mcp (Neon Medium; Hydrogen High −52,6%)" },
+        { value: "100%", label: "Recall@10 & 0,00% post-edit drift cả 2 repo" },
+        { value: "1,31 GB", label: "Peak RAM 2.49M LOC · 2,15s incremental sync" },
+        { value: "1,556", label: "token MCP schema (6 tools, gọn nhất 5 MCP)" },
       ],
       items: {
         "terms-gate": {
@@ -2084,20 +2086,20 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       items: [
         {
           id: "competitive-benchmarks",
-          tab: "−61% Token",
+          tab: "−61,2% Token",
           quoteBefore:
-            "“Trên monorepo nội bộ 2.49M LOC chưa từng pre-train, RemGraph vượt qua 9/9 tác vụ agent với ",
+            "“Trên 12 bài toán Harbor 0.28.0 ở sculta (Rust) và enterprise-private (2.49M LOC TS), RemGraph đạt 12/12 trên cả 2 model và tiết kiệm ",
           quoteHighlight:
-            "78.3K API token — ít hơn 61.2% so với grep+read, 70.7% so với CodeGraph TS và 82.4% so với CodeGraph Rust.",
+            "−61,2% token vs no-mcp trên Neon Medium (−59,2% trên 2.49M LOC) và −52,6% trên Hydrogen High (−58,9% trên 2.49M LOC) — công cụ MCP duy nhất vượt no-mcp ở cả 2 model.",
           quoteAfter: "”",
-          author: "Benchmark Agent 3 Đợt",
-          org: "Monorepo 2.49M LOC · gemini-4-hydrogen-low",
-          badgeText: "−61%",
-          badgeSub: "API TOKENS",
+          author: "Benchmark Cạnh Tranh Harbor 0.28.0",
+          org: "RemGraph vs GitNexus · CBM · CodeGraph · Serena · no-mcp",
+          badgeText: "−61,2%",
+          badgeSub: "VS NO-MCP",
           category: "TỐI ƯU TOKEN",
-          cardTitle: "Benchmark: Chi phí Token, Bẫy Pre-train, Độ trễ & Rà soát",
+          cardTitle: "Benchmark: Hydrogen High & Neon Medium vs 4 Đối thủ MCP",
           href: "/benchmarks",
-          ctaLabel: "Xem biểu đồ chi tiết & phân tích token →",
+          ctaLabel: "Xem biểu đồ tương tác & 12 bài toán →",
         },
         {
           id: "layer-lens",

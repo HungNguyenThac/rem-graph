@@ -45,32 +45,33 @@ export const LOCALE_SEO: Record<
   zh: {
     lang: "zh-CN",
     ogLocale: "zh_CN",
-    homeTitle: "RemGraph — 节省 61% AI Agent Token | 本机代码图谱与 Layer-Lens",
+    homeTitle: "RemGraph — 最高节省 61.2% AI Agent Token | 本机代码图谱与 Layer-Lens",
     description:
-      "为 AI agent 节省 61% API Token（内容降 80.9%），100% 本机零数据外泄：Layer-Lens 隔离多分支工作树、Terms 映射团队术语、Flows 校验业务链路，原生 MCP 接入 15+ 编码助手。",
+      "在 Harbor 0.28.0 基准中较 no-mcp 最高节省 61.2% Token（Neon Medium −61.2%、Hydrogen High −52.6%；249 万行仓 −58.9% / −59.2%），100% 本机零数据外泄：Layer-Lens 隔离多分支工作树、Terms 映射团队术语、Flows 校验业务链路，原生 MCP 接入 15+ 编码助手。",
     ogImage: "/og/rem-graph-zh.png",
     ogImageAlt:
-      "RemGraph：节省 61% AI Agent Token 的本机确定性代码图谱、Terms、Flows、多工作树 Layer-Lens 与 CLI/MCP 架构图",
+      "RemGraph：最高节省 61.2% AI Agent Token 的本机确定性代码图谱、Terms、Flows、多工作树 Layer-Lens 与 CLI/MCP 架构图",
   },
   en: {
     lang: "en",
     ogLocale: "en_US",
-    homeTitle: "RemGraph — Cut AI Agent Tokens by 61% | Local Code Graph & Layer-Lens",
+    homeTitle: "RemGraph — Cut AI Agent Tokens by up to 61.2% | Local Code Graph & Layer-Lens",
     description:
-      "Cut AI agent API tokens by 61% (−80.9% content), 100% local with zero data leaks: branch-isolated Layer-Lens worktrees, team Terms, verified Business Flows & MCP for 15+ agents.",
+      "Cut AI agent tokens by up to 61.2% vs no-mcp (Neon Medium −61.2%, Hydrogen High −52.6%; −58.9% / −59.2% on 2.49M LOC) in Harbor 0.28.0 benchmarks, 100% local with zero data leaks: branch-isolated Layer-Lens worktrees, team Terms, verified Business Flows & MCP for 15+ agents.",
     ogImage: "/og/rem-graph-en.png",
     ogImageAlt:
-      "RemGraph: local Rust code graph cutting AI agent tokens by 61%, with Terms, Flows, branch-isolated Layer-Lens, and CLI/MCP diagram",
+      "RemGraph: local Rust code graph cutting AI agent tokens by up to 61.2%, with Terms, Flows, branch-isolated Layer-Lens, and CLI/MCP diagram",
   },
   vi: {
     lang: "vi",
     ogLocale: "vi_VN",
-    homeTitle: "RemGraph — Giảm 61% Token AI Agent | Đồ thị mã nguồn cục bộ & Layer-Lens",
+    homeTitle:
+      "RemGraph — Tiết kiệm tới 61,2% Token AI Agent | Đồ thị mã nguồn cục bộ & Layer-Lens",
     description:
-      "Giảm 61% API token cho AI agent (−80.9% nội dung), chạy 100% cục bộ không rò rỉ dữ liệu: Layer-Lens tách nhánh worktree, Terms ánh xạ ngôn ngữ đội ngũ, Flows kiểm chứng luồng nghiệp vụ & MCP cho 15+ agent.",
+      "Tiết kiệm tới 61,2% token so với no-mcp (Neon Medium −61,2%, Hydrogen High −52,6%; −58,9% / −59,2% trên 2.49M LOC) trong benchmark Harbor 0.28.0, chạy 100% cục bộ không rò rỉ dữ liệu: Layer-Lens tách nhánh worktree, Terms ánh xạ ngôn ngữ đội ngũ, Flows kiểm chứng luồng nghiệp vụ & MCP cho 15+ agent.",
     ogImage: "/og/rem-graph-vi.png",
     ogImageAlt:
-      "RemGraph: đồ thị mã nguồn cục bộ giúp giảm 61% token AI agent, cùng Terms, Flows, Layer-Lens tách nhánh và sơ đồ CLI/MCP",
+      "RemGraph: đồ thị mã nguồn cục bộ giúp tiết kiệm tới 61,2% token AI agent, cùng Terms, Flows, Layer-Lens tách nhánh và sơ đồ CLI/MCP",
   },
 };
 

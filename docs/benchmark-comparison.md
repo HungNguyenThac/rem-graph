@@ -1,11 +1,42 @@
-# Benchmark comparison and 3-round methodology
+# Benchmark comparison and methodology
 
 This page documents the repeatable methodology, subjects, corpora, and verified figures
 behind the [RemGraph Benchmarks](../src/benchmarks.md) page and landing-page metrics. The committed
 harness and baseline status live in [`benchmark.md`](benchmark.md) and
 [`benchmark-results.md`](benchmark-results.md).
 
-## 3-round competitive benchmark (Rounds 1–3)
+## Harbor 0.28.0 4-pillar competitive benchmark (current)
+
+### Subjects and environment
+
+- **Harness:** Harbor `0.28.0` across **6 arms** (`RemGraph`, `no-mcp` 0% baseline, `codebase-memory-mcp`, `Serena`, `CodeGraph`, `GitNexus`) and **2 models** (`gemini/gemini-4-hydrogen-high` and `gemini/gemini-4-neon-medium`).
+- **Corpora (12 tasks total, 6 per repo):**
+  - `sculta` — 300 files, **95.7K LOC Rust** workspace (public).
+  - `enterprise-private` — 15,178 files, **2.49M LOC** TS/NestJS/React monorepo (unseen private codebase).
+- **Headline takeaway:** RemGraph is the **only MCP server beating `no-mcp` on both models** with **12/12 pass rate** on each: **−61.2%** tokens on Gemini 4 Neon Medium (`0.92M` vs `2.37M`) and **−52.6%** tokens on Gemini 4 Hydrogen High (`4.05M` vs `8.55M`).
+
+### Consolidated Harbor 0.28.0 results (6 arms)
+
+| Dimension                                                        | RemGraph                             | `no-mcp` (0% baseline)      | `codebase-memory-mcp`         | Serena                        | CodeGraph                     | GitNexus                      |
+| ---------------------------------------------------------------- | ------------------------------------ | --------------------------- | ----------------------------- | ----------------------------- | ----------------------------- | ----------------------------- |
+| **Neon Medium · 12 Tasks (Pass · % vs `no-mcp`)**                | **12/12 · −61.2% (0.92M)**           | 12/12 · 0.0% (2.37M)        | 12/12 · +30.9% (3.11M)        | 11/12 · +29.4% (3.07M)        | 11/12 · +13.4% (2.69M)        | 12/12 · +66.4% (3.95M)        |
+| **Neon Medium · `sculta` (6 Rust tasks)**                        | **6/6 · −63.1% · 6.5T · 310.0s**     | 6/6 · 0.0% · 6.2T · 237.3s  | 6/6 · +27.8% · 9.5T · 385.9s  | 6/6 · +10.3% · 9.2T · 387.6s  | 6/6 · +0.6% · 7.8T · 318.7s   | 6/6 · +76.9% · 10.0T · 461.4s |
+| **Neon Medium · `enterprise-private` (6 TS tasks, 2.49M LOC)**   | **6/6 · −59.2% · 5.7T · 237.7s**     | 6/6 · 0.0% · 7.7T · 290.5s  | 6/6 · +34.3% · 8.2T · 341.5s  | 5/6 · +49.8% · 9.2T · 422.5s  | 5/6 · +27.1% · 7.5T · 290.8s  | 6/6 · +55.2% · 8.8T · 337.1s  |
+| **Hydrogen High · 12 Tasks (Pass · % vs `no-mcp`)**              | **12/12 · −52.6% (4.05M)**           | 12/12 · 0.0% (8.55M)        | 12/12 · −14.9% (7.27M)        | 12/12 · −6.0% (8.03M)         | 12/12 · +7.0% (9.15M)         | 12/12 · +20.5% (10.30M)       |
+| **Hydrogen High · `sculta` (6 Rust tasks)**                      | **6/6 · −40.6% · 9.8T · 226.8s**     | 6/6 · 0.0% · 10.8T · 265.6s | 6/6 · +10.8% · 12.7T · 379.5s | 6/6 · +23.3% · 12.8T · 492.8s | 6/6 · +40.6% · 13.0T · 449.1s | 6/6 · +48.1% · 14.3T · 393.9s |
+| **Hydrogen High · `enterprise-private` (6 TS tasks, 2.49M LOC)** | **6/6 · −58.9% · 11.2T · 248.1s**    | 6/6 · 0.0% · 17.7T · 470.0s | 6/6 · −28.5% · 14.0T · 418.2s | 6/6 · −21.5% · 14.0T · 520.7s | 6/6 · −10.8% · 13.8T · 360.9s | 6/6 · +5.8% · 15.2T · 401.8s  |
+| **Pillar 2 · `sculta` Edge F1 (Precision / Recall)**             | **0.97 (1.00 / 0.95)**               | —                           | **0.97 (1.00 / 0.95)**        | 0.92 (0.94 / 0.89)            | **0.97 (0.95 / 1.00)**        | 0.67 (0.95 / 0.51)            |
+| **Pillar 2 · `enterprise-private` Edge F1 (P / R)**              | **0.89 (0.85 / 0.94)**               | —                           | 0.69 (0.74 / 0.65)            | 0.65 (0.81 / 0.55)            | **0.89 (0.85 / 0.94)**        | 0.80 (0.69 / 0.94)            |
+| **Pillar 2 · Retrieval Recall@10 (`sculta` / `enterprise`)**     | **1.00 / 1.00** _(R@5: 0.95 / 0.85)_ | 0.83 / 0.47                 | 0.48 / 0.00                   | 0.75 / 0.23                   | 0.80 / 0.77                   | 0.75 / 0.00                   |
+| **Pillar 2 · Post-Edit Drift % (`sculta` / `enterprise`)**       | **0.00% / 0.00%**                    | —                           | **0.00% / 0.00%**             | 33.3% / 0.00%                 | 33.3% / 33.3%                 | 33.3% / 0.00%                 |
+| **Pillar 1 · Cold Index (`sculta` / `enterprise`)**              | 3.88 s / 149.6 s                     | N/A                         | **3.59 s / 48.15 s**          | 14.58 s / 202.8 s             | 4.46 s / 115.6 s              | 253.3 s / 295.3 s             |
+| **Pillar 1 · Incremental Sync (`sculta` / `enterprise`)**        | **371 ms / 2.15 s**                  | N/A                         | 3.26 s / 53.16 s              | 1.88 s / 45.65 s              | 890 ms / 28.97 s              | 53.23 s / 243.76 s            |
+| **Pillar 1 · Peak RAM (`sculta` / `enterprise`)**                | **301.6 MB / 1.31 GB**               | N/A                         | 235.1 MB / 2.81 GB            | 271.4 MB / 6.10 GB            | 807.3 MB / 5.05 GB            | 1.74 GB / 6.25 GB             |
+| **Pillar 1 · MCP Schema Overhead**                               | **1,556 tok (6 tools)**              | 0 tok (no MCP)              | 6,380 tok (17 tools)          | 8,007 tok (22 LSP)            | 2,999 tok (8 tools)           | 2,946 tok (7 tools)           |
+
+---
+
+## Earlier 3-round competitive benchmark (archived · v0.63.0 · Rounds 1–3)
 
 ### Subjects and environment
 

@@ -1,5 +1,11 @@
 import type { ChartConfiguration } from "chart.js";
-import type { BenchmarkSectionCopy } from "../benchmark-data";
+import {
+  PILLAR1_DATA,
+  PILLAR2_DATA,
+  type BenchmarkModelId,
+  type BenchmarkSectionCopy,
+  type RepoArmMetrics,
+} from "../benchmark-data";
 import type { ValueLabelSpec } from "./BenchmarkChartCanvas.vue";
 
 const MONO_FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
@@ -20,65 +26,74 @@ const BASE_TOOLTIP = {
   bodyFont: { family: MONO_FONT, size: 12 },
 };
 
-const SLOPE_COLORS = ["#10b981", "#38bdf8", "#f59e0b", "#94a3b8"] as const;
-
 export const fmtNum = (n: number): string => n.toLocaleString("en-US");
-export const fmtK = (n: number): string => `${(n / 1000).toFixed(1)}K`;
+export const fmtM = (n: number): string =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : `${Math.round(n / 1000)}K`;
+export const fmtPct = (v: number): string => {
+  if (Math.abs(v) < 0.05) return "0.0% (baseline)";
+  return v < 0 ? `−${Math.abs(v).toFixed(1)}%` : `+${v.toFixed(1)}%`;
+};
+export const fmtPctShort = (v: number): string => {
+  if (Math.abs(v) < 0.05) return "0%";
+  return v < 0 ? `−${Math.abs(v).toFixed(1)}%` : `+${v.toFixed(1)}%`;
+};
+
+const barColorForDelta = (deltaPct: number, isPrimary?: boolean): string => {
+  if (isPrimary) return "#10b981";
+  if (Math.abs(deltaPct) < 0.05) return "#71717a";
+  return deltaPct < 0 ? "#38bdf8" : "#f43f5e";
+};
 
 export interface BuiltChart<T extends "bar" | "line"> {
   config: ChartConfiguration<T>;
   valueLabels: ValueLabelSpec;
 }
 
-export function buildHeroChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
-  const { rows } = copy.monorepo;
+export function buildHeroChart(
+  copy: BenchmarkSectionCopy,
+  modelId: BenchmarkModelId,
+): BuiltChart<"bar"> {
+  const rows = copy.models[modelId].totals;
   const { ui } = copy;
+  const minVal = modelId === "hydrogen-high" ? -80 : -100;
+  const maxVal = modelId === "hydrogen-high" ? 40 : 100;
+  const stepSize = modelId === "hydrogen-high" ? 20 : 50;
   return {
     config: {
       type: "bar",
       data: {
-        labels: rows.map((r) => r.shortLabel),
+        labels: rows.map((r) => `${r.shortLabel} (${r.passRate})`),
         datasets: [
           {
-            label: ui.legendContent,
-            data: rows.map((r) => r.contentTokens),
-            backgroundColor: rows.map((r) => (r.isPrimary ? "#10b981" : "#64748b")),
-            borderRadius: 3,
-            barPercentage: 0.58,
-          },
-          {
-            label: ui.legendOverhead,
-            data: rows.map((r) => r.overheadTokens),
-            backgroundColor: rows.map((r) =>
-              r.isPrimary ? "rgba(52, 211, 153, 0.34)" : "rgba(113, 113, 122, 0.38)",
-            ),
-            borderRadius: 3,
-            barPercentage: 0.58,
+            label: ui.deltaVsBaselineLabel,
+            data: rows.map((r) => r.deltaPct),
+            backgroundColor: rows.map((r) => barColorForDelta(r.deltaPct, r.isPrimary)),
+            borderRadius: 4,
+            barPercentage: 0.62,
           },
         ],
       },
       options: {
         indexAxis: "y",
-        layout: { padding: { right: 56 } },
+        layout: { padding: { left: 10, right: 20 } },
         scales: {
           x: {
-            stacked: true,
-            max: 500000,
+            min: minVal,
+            max: maxVal,
             grid: { color: GRID_COLOR },
             ticks: {
+              stepSize,
               color: TICK_DIM,
               font: { family: MONO_FONT, size: 10.5 },
-              stepSize: 100000,
-              callback: (val) => `${Math.round(Number(val) / 1000)}K`,
+              callback: (val) => `${Number(val) > 0 ? "+" : ""}${val}%`,
             },
             border: { display: false },
           },
           y: {
-            stacked: true,
             grid: { display: false },
             ticks: {
               color: TICK_COLOR,
-              font: { family: MONO_FONT, size: 11.5, weight: 600 },
+              font: { family: SANS_FONT, size: 11.5, weight: 600 },
             },
             border: { display: false },
           },
@@ -88,13 +103,15 @@ export function buildHeroChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
           tooltip: {
             ...BASE_TOOLTIP,
             callbacks: {
-              afterBody: (items) => {
-                const r = rows[items[0]?.dataIndex ?? 0];
+              label: (ctx) => {
+                const r = rows[ctx.dataIndex];
+                return r ? `${fmtPct(r.deltaPct)} · ${fmtNum(r.totalTokens)} ${ui.tokUnit}` : "";
+              },
+              afterLabel: (ctx) => {
+                const r = rows[ctx.dataIndex];
                 return r
-                  ? [
-                      `${ui.totalLabel}: ${fmtNum(r.totalTokens)} ${ui.tokUnit} (${r.deltaLabel}) · ${r.passRate}`,
-                    ]
-                  : [];
+                  ? `${ui.passLabel}: ${r.passRate} · ${ui.turnsLabel}: ${r.avgTurns.toFixed(2)}`
+                  : "";
               },
             },
           },
@@ -102,58 +119,53 @@ export function buildHeroChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
       },
     },
     valueLabels: {
-      mode: "stacked-end",
+      mode: "diverging-bar",
       primaryRowIndex: 0,
-      format: (total) => fmtK(total),
+      format: (v) => fmtPctShort(v),
     },
   };
 }
 
-export function buildMonorepoChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
-  const { rows } = copy.monorepo;
+export function buildAgentTokensChart(
+  copy: BenchmarkSectionCopy,
+  modelId: BenchmarkModelId,
+): BuiltChart<"bar"> {
+  const rows = copy.models[modelId].totals;
   const { ui } = copy;
+  const minVal = modelId === "hydrogen-high" ? -80 : -100;
+  const maxVal = modelId === "hydrogen-high" ? 40 : 100;
   return {
     config: {
       type: "bar",
       data: {
-        labels: rows.map((r) => `${r.label} (${r.passRate})`),
+        labels: rows.map((r) => `${r.label} · ${r.passRate}`),
         datasets: [
           {
-            label: ui.legendContent,
-            data: rows.map((r) => r.contentTokens),
-            backgroundColor: rows.map((r) => (r.isPrimary ? "#10b981" : "#64748b")),
-            borderRadius: 3,
-            barPercentage: 0.6,
-          },
-          {
-            label: ui.legendOverhead,
-            data: rows.map((r) => r.overheadTokens),
-            backgroundColor: rows.map((r) =>
-              r.isPrimary ? "rgba(52, 211, 153, 0.36)" : "rgba(113, 113, 122, 0.38)",
-            ),
-            borderRadius: 3,
-            barPercentage: 0.6,
+            label: ui.deltaVsBaselineLabel,
+            data: rows.map((r) => r.deltaPct),
+            backgroundColor: rows.map((r) => barColorForDelta(r.deltaPct, r.isPrimary)),
+            borderRadius: 4,
+            barPercentage: 0.62,
           },
         ],
       },
       options: {
         indexAxis: "y",
-        layout: { padding: { right: 118 } },
+        layout: { padding: { left: 16, right: 42 } },
         scales: {
           x: {
-            stacked: true,
-            max: 500000,
+            min: minVal,
+            max: maxVal,
             grid: { color: GRID_COLOR },
             ticks: {
+              stepSize: 20,
               color: TICK_DIM,
               font: { family: MONO_FONT, size: 11 },
-              stepSize: 100000,
-              callback: (val) => `${Math.round(Number(val) / 1000)}K`,
+              callback: (val) => `${Number(val) > 0 ? "+" : ""}${val}%`,
             },
             border: { display: false },
           },
           y: {
-            stacked: true,
             grid: { display: false },
             ticks: {
               color: TICK_COLOR,
@@ -163,26 +175,20 @@ export function buildMonorepoChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"
           },
         },
         plugins: {
-          legend: {
-            position: "top",
-            align: "start",
-            labels: {
-              color: TICK_COLOR,
-              boxWidth: 11,
-              boxHeight: 11,
-              padding: 16,
-              font: { family: SANS_FONT, size: 12 },
-            },
-          },
+          legend: { display: false },
           tooltip: {
             ...BASE_TOOLTIP,
             callbacks: {
-              afterBody: (items) => {
-                const r = rows[items[0]?.dataIndex ?? 0];
+              label: (ctx) => {
+                const r = rows[ctx.dataIndex];
+                return r ? `${fmtPct(r.deltaPct)} (${fmtNum(r.totalTokens)} ${ui.tokUnit})` : "";
+              },
+              afterLabel: (ctx) => {
+                const r = rows[ctx.dataIndex];
                 if (!r) return [];
                 return [
-                  `${ui.totalLabel}: ${fmtNum(r.totalTokens)} ${ui.tokUnit} (${r.deltaLabel})`,
-                  `${ui.rawContextLabel}: ${r.rawCharsLabel} · ${ui.passLabel}: ${r.passRate}`,
+                  `sculta: ${fmtNum(r.scultaTokens)} · enterprise-private: ${fmtNum(r.enterpriseTokens)}`,
+                  `${ui.uncachedLabel}: ${fmtNum(r.uncachedTokens)} · ${ui.turnsLabel}: ${r.avgTurns.toFixed(2)} · ${ui.wallLabel}: ${r.wallSec.toFixed(1)}s`,
                 ];
               },
             },
@@ -191,210 +197,51 @@ export function buildMonorepoChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"
       },
     },
     valueLabels: {
-      mode: "stacked-end",
+      mode: "diverging-bar",
       primaryRowIndex: 0,
-      format: (total, _ds, i, allVisible) => {
+      format: (v, _ds, i) => {
         const r = rows[i];
-        if (!r || !allVisible) return fmtK(total);
-        return r.deltaLabel.startsWith("−") || r.deltaLabel.startsWith("+")
-          ? `${fmtK(total)} (${r.deltaLabel})`
-          : fmtK(total);
+        return r && Math.abs(v) < 0.05 ? `0% (${fmtM(r.totalTokens)})` : fmtPctShort(v);
       },
     },
   };
 }
 
-export function buildPretrainingChart(copy: BenchmarkSectionCopy): BuiltChart<"line"> {
-  const { rows, publicAxisLabel, privateAxisLabel } = copy.pretraining;
-  const { ui } = copy;
-  return {
-    config: {
-      type: "line",
-      data: {
-        labels: [publicAxisLabel, privateAxisLabel],
-        datasets: rows.map((r, idx) => ({
-          label: `${r.label} (${r.multiplierLabel})`,
-          data: [r.publicTokens, r.privateTokens],
-          borderColor: SLOPE_COLORS[idx] ?? "#a1a1aa",
-          backgroundColor: SLOPE_COLORS[idx] ?? "#a1a1aa",
-          borderWidth: r.isPrimary ? 3.5 : 2.25,
-          pointRadius: r.isPrimary ? 6 : 5,
-          pointHoverRadius: 8,
-          tension: 0,
-        })),
-      },
-      options: {
-        layout: { padding: { left: 68, right: 205, top: 14, bottom: 8 } },
-        scales: {
-          x: {
-            offset: true,
-            grid: { color: "rgba(255, 255, 255, 0.14)" },
-            ticks: {
-              color: TICK_COLOR,
-              font: { family: SANS_FONT, size: 12.5, weight: 600 },
-            },
-            border: { display: false },
-          },
-          y: {
-            min: 0,
-            max: 480000,
-            grid: { color: GRID_COLOR },
-            ticks: {
-              stepSize: 100000,
-              color: TICK_DIM,
-              font: { family: MONO_FONT, size: 11 },
-              callback: (val) => `${Math.round(Number(val) / 1000)}K`,
-            },
-            border: { display: false },
-          },
-        },
-        plugins: {
-          legend: {
-            position: "top",
-            align: "start",
-            labels: {
-              color: TICK_COLOR,
-              boxWidth: 14,
-              boxHeight: 3,
-              padding: 16,
-              font: { family: SANS_FONT, size: 12 },
-            },
-          },
-          tooltip: {
-            ...BASE_TOOLTIP,
-            callbacks: {
-              label: (ctx) => `${ctx.dataset.label}: ${fmtNum(Number(ctx.raw))} ${ui.tokUnit}`,
-              afterLabel: (ctx) => {
-                const r = rows[ctx.datasetIndex];
-                return r ? `${r.publicPass} → ${r.privatePass} · ${r.note}` : "";
-              },
-            },
-          },
-        },
-      },
-    },
-    valueLabels: {
-      mode: "slope",
-      format: (v) => fmtK(v),
-      slopeLeftFormat: (v) => fmtK(v),
-      slopeRightFormat: (v, dsIdx) => {
-        const r = rows[dsIdx];
-        return `${r?.shortLabel ?? ""} ${fmtK(v)} (${r?.multiplierLabel ?? ""})`;
-      },
-    },
-  };
-}
-
-export function buildLatencyChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
-  const { latencyRows, armLabels } = copy.latencyRam;
-  return {
-    config: {
-      type: "bar",
-      data: {
-        labels: latencyRows.map((r) => r.metric),
-        datasets: [
-          {
-            label: armLabels.remgraph,
-            data: latencyRows.map((r) => r.rgMs),
-            backgroundColor: "#10b981",
-            borderRadius: 3,
-          },
-          {
-            label: armLabels.cgRust,
-            data: latencyRows.map((r) => r.cgRustMs),
-            backgroundColor: "#64748b",
-            borderRadius: 3,
-          },
-          {
-            label: armLabels.cgTs,
-            data: latencyRows.map((r) => r.cgTsMs),
-            backgroundColor: "#d97706",
-            borderRadius: 3,
-          },
-        ],
-      },
-      options: {
-        indexAxis: "y",
-        layout: { padding: { right: 64 } },
-        scales: {
-          x: {
-            max: 600,
-            grid: { color: GRID_COLOR },
-            ticks: {
-              stepSize: 100,
-              color: TICK_DIM,
-              font: { family: MONO_FONT, size: 11 },
-              callback: (val) => `${val} ms`,
-            },
-            border: { display: false },
-          },
-          y: {
-            grid: { display: false },
-            ticks: {
-              color: TICK_COLOR,
-              font: { family: MONO_FONT, size: 12, weight: 600 },
-            },
-            border: { display: false },
-          },
-        },
-        plugins: {
-          legend: {
-            position: "top",
-            align: "start",
-            labels: {
-              color: TICK_COLOR,
-              boxWidth: 11,
-              boxHeight: 11,
-              padding: 12,
-              font: { family: SANS_FONT, size: 11.5 },
-            },
-          },
-          tooltip: {
-            ...BASE_TOOLTIP,
-            callbacks: {
-              label: (ctx) => `${ctx.dataset.label}: ${Number(ctx.raw).toFixed(1)} ms`,
-            },
-          },
-        },
-      },
-    },
-    valueLabels: {
-      mode: "bar-end",
-      format: (v) => `${v.toFixed(1)} ms`,
-    },
-  };
-}
-
-export function buildRamChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
-  const { ramBars } = copy.latencyRam;
+export function buildRepoChart(
+  rows: RepoArmMetrics[],
+  copy: BenchmarkSectionCopy,
+  minVal: number,
+  maxVal: number,
+): BuiltChart<"bar"> {
   const { ui } = copy;
   return {
     config: {
       type: "bar",
       data: {
-        labels: ramBars.map((b) => b.label),
+        labels: rows.map((r) => `${r.shortLabel} (${r.passRate})`),
         datasets: [
           {
-            label: ui.peakRssLabel,
-            data: ramBars.map((b) => b.gib),
-            backgroundColor: ramBars.map((b) => (b.isPrimary ? "#10b981" : "#d97706")),
+            label: ui.deltaVsBaselineLabel,
+            data: rows.map((r) => r.deltaPct),
+            backgroundColor: rows.map((r) => barColorForDelta(r.deltaPct, r.isPrimary)),
             borderRadius: 4,
-            barPercentage: 0.54,
+            barPercentage: 0.6,
           },
         ],
       },
       options: {
         indexAxis: "y",
-        layout: { padding: { right: 68 } },
+        layout: { padding: { left: 10, right: 20 } },
         scales: {
           x: {
-            max: 6,
+            min: minVal,
+            max: maxVal,
             grid: { color: GRID_COLOR },
             ticks: {
-              stepSize: 1,
+              stepSize: maxVal - minVal >= 180 ? 50 : 20,
               color: TICK_DIM,
-              font: { family: MONO_FONT, size: 11 },
-              callback: (val) => `${val} GiB`,
+              font: { family: MONO_FONT, size: 10.5 },
+              callback: (val) => `${Number(val) > 0 ? "+" : ""}${val}%`,
             },
             border: { display: false },
           },
@@ -413,10 +260,80 @@ export function buildRamChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
             ...BASE_TOOLTIP,
             callbacks: {
               label: (ctx) => {
-                const b = ramBars[ctx.dataIndex];
-                return b ? `${b.gib.toFixed(2)} GiB (${b.wallLabel})` : "";
+                const r = rows[ctx.dataIndex];
+                return r ? `${fmtPct(r.deltaPct)} · ${fmtNum(r.fullTokens)} ${ui.tokUnit}` : "";
               },
-              afterLabel: (ctx) => ramBars[ctx.dataIndex]?.sub ?? "",
+              afterLabel: (ctx) => {
+                const r = rows[ctx.dataIndex];
+                return r
+                  ? `${ui.turnsLabel}: ${r.avgTurns.toFixed(2)} · ${ui.adoptionLabel}: ${r.adoptionPct} · ${r.wallSec.toFixed(1)}s`
+                  : "";
+              },
+            },
+          },
+        },
+      },
+    },
+    valueLabels: {
+      mode: "diverging-bar",
+      primaryRowIndex: 0,
+      format: (v) => fmtPctShort(v),
+    },
+  };
+}
+
+export function buildPeakRamChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
+  const rows = PILLAR1_DATA.filter((r) => r.id !== "nomcp");
+  return {
+    config: {
+      type: "bar",
+      data: {
+        labels: rows.map((r) => r.shortLabel),
+        datasets: [
+          {
+            label: copy.ui.ramHeading,
+            data: rows.map((r) => r.enterpriseRamMb),
+            backgroundColor: rows.map((r) => (r.isPrimary ? "#10b981" : "#d97706")),
+            borderRadius: 4,
+            barPercentage: 0.58,
+          },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        layout: { padding: { right: 78 } },
+        scales: {
+          x: {
+            max: 7200,
+            grid: { color: GRID_COLOR },
+            ticks: {
+              stepSize: 1800,
+              color: TICK_DIM,
+              font: { family: MONO_FONT, size: 10.5 },
+              callback: (val) => `${(Number(val) / 1000).toFixed(1)} GB`,
+            },
+            border: { display: false },
+          },
+          y: {
+            grid: { display: false },
+            ticks: {
+              color: TICK_COLOR,
+              font: { family: SANS_FONT, size: 12, weight: 600 },
+            },
+            border: { display: false },
+          },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            ...BASE_TOOLTIP,
+            callbacks: {
+              label: (ctx) => {
+                const r = rows[ctx.dataIndex];
+                return r
+                  ? `${fmtNum(Math.round(r.enterpriseRamMb))} MB RAM · Cold ${r.enterpriseColdSec}s · Inc ${(r.enterpriseIncMs / 1000).toFixed(2)}s`
+                  : "";
+              },
             },
           },
         },
@@ -425,58 +342,113 @@ export function buildRamChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
     valueLabels: {
       mode: "bar-end",
       primaryRowIndex: 0,
-      format: (v) => `${v.toFixed(2)} GiB`,
+      format: (v) => `${(v / 1000).toFixed(2)} GB`,
     },
   };
 }
 
-export function buildSuiteBreakdownChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
-  const { categories, armLabels } = copy.suiteAudit;
+export function buildSchemaChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
+  const rows = PILLAR1_DATA.filter((r) => r.id !== "nomcp");
+  return {
+    config: {
+      type: "bar",
+      data: {
+        labels: rows.map((r) => `${r.shortLabel} (${r.toolCount})`),
+        datasets: [
+          {
+            label: copy.ui.schemaHeading,
+            data: rows.map((r) => r.schemaTokens),
+            backgroundColor: rows.map((r) => (r.isPrimary ? "#10b981" : "#64748b")),
+            borderRadius: 4,
+            barPercentage: 0.58,
+          },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        layout: { padding: { right: 76 } },
+        scales: {
+          x: {
+            max: 19000,
+            grid: { color: GRID_COLOR },
+            ticks: {
+              stepSize: 4000,
+              color: TICK_DIM,
+              font: { family: MONO_FONT, size: 10.5 },
+              callback: (val) => `${Math.round(Number(val) / 1000)}K`,
+            },
+            border: { display: false },
+          },
+          y: {
+            grid: { display: false },
+            ticks: {
+              color: TICK_COLOR,
+              font: { family: SANS_FONT, size: 12, weight: 600 },
+            },
+            border: { display: false },
+          },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            ...BASE_TOOLTIP,
+            callbacks: {
+              label: (ctx) => {
+                const r = rows[ctx.dataIndex];
+                return r ? `${fmtNum(r.schemaTokens)} o200k tok (${r.toolCount})` : "";
+              },
+            },
+          },
+        },
+      },
+    },
+    valueLabels: {
+      mode: "bar-end",
+      primaryRowIndex: 0,
+      format: (v) => `${fmtNum(v)}`,
+    },
+  };
+}
+
+export function buildAccuracyChart(
+  repo: "sculta" | "enterprise",
+  copy: BenchmarkSectionCopy,
+): BuiltChart<"bar"> {
+  const rows = PILLAR2_DATA;
   const { ui } = copy;
   return {
     config: {
       type: "bar",
       data: {
-        labels: categories.map((c) => c.label),
+        labels: rows.map((r) => r.shortLabel),
         datasets: [
           {
-            label: armLabels.remgraph,
-            data: categories.map((c) => Number((c.rgTokens / 1000).toFixed(1))),
+            label: ui.legendEdgeF1,
+            data: rows.map((r) => (repo === "sculta" ? (r.scultaF1 ?? 0) : (r.enterpriseF1 ?? 0))),
             backgroundColor: "#10b981",
             borderRadius: 3,
           },
           {
-            label: armLabels.noMcp,
-            data: categories.map((c) => Number((c.noMcpTokens / 1000).toFixed(1))),
+            label: ui.legendRecall10,
+            data: rows.map((r) => (repo === "sculta" ? r.scultaRecall10 : r.enterpriseRecall10)),
             backgroundColor: "#38bdf8",
-            borderRadius: 3,
-          },
-          {
-            label: armLabels.cgTs,
-            data: categories.map((c) => Number((c.cgTsTokens / 1000).toFixed(1))),
-            backgroundColor: "#f59e0b",
-            borderRadius: 3,
-          },
-          {
-            label: armLabels.cgRust,
-            data: categories.map((c) => Number((c.cgRustTokens / 1000).toFixed(1))),
-            backgroundColor: "#64748b",
             borderRadius: 3,
           },
         ],
       },
       options: {
         indexAxis: "y",
-        layout: { padding: { right: 56 } },
+        layout: { padding: { right: 54 } },
         scales: {
           x: {
-            max: 300,
+            min: 0,
+            max: 1.08,
             grid: { color: GRID_COLOR },
             ticks: {
-              stepSize: 60,
+              stepSize: 0.25,
               color: TICK_DIM,
-              font: { family: MONO_FONT, size: 11 },
-              callback: (val) => `${val}K`,
+              font: { family: MONO_FONT, size: 10.5 },
+              callback: (val) => `${Math.round(Number(val) * 100)}%`,
             },
             border: { display: false },
           },
@@ -504,75 +476,21 @@ export function buildSuiteBreakdownChart(copy: BenchmarkSectionCopy): BuiltChart
           tooltip: {
             ...BASE_TOOLTIP,
             callbacks: {
-              label: (ctx) => `${ctx.dataset.label}: ${Number(ctx.raw).toFixed(1)}K ${ui.tokUnit}`,
-            },
-          },
-        },
-      },
-    },
-    valueLabels: {
-      mode: "bar-end",
-      format: (v) => `${v.toFixed(1)}K`,
-    },
-  };
-}
-
-export function buildResearchAuditChart(copy: BenchmarkSectionCopy): BuiltChart<"bar"> {
-  const { auditRows } = copy.suiteAudit;
-  const { ui } = copy;
-  return {
-    config: {
-      type: "bar",
-      data: {
-        labels: auditRows.map((r) => r.label),
-        datasets: [
-          {
-            label: ui.totalLabel,
-            data: auditRows.map((r) => r.apiTokens),
-            backgroundColor: auditRows.map((r) => (r.isPrimary ? "#10b981" : "#64748b")),
-            borderRadius: 4,
-            barPercentage: 0.56,
-          },
-        ],
-      },
-      options: {
-        indexAxis: "y",
-        layout: { padding: { right: 64 } },
-        scales: {
-          x: {
-            max: 360000,
-            grid: { color: GRID_COLOR },
-            ticks: {
-              stepSize: 90000,
-              color: TICK_DIM,
-              font: { family: MONO_FONT, size: 11 },
-              callback: (val) => `${Math.round(Number(val) / 1000)}K`,
-            },
-            border: { display: false },
-          },
-          y: {
-            grid: { display: false },
-            ticks: {
-              color: TICK_COLOR,
-              font: { family: SANS_FONT, size: 12, weight: 600 },
-            },
-            border: { display: false },
-          },
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            ...BASE_TOOLTIP,
-            callbacks: {
               label: (ctx) => {
-                const r = auditRows[ctx.dataIndex];
-                return r ? `${fmtNum(r.apiTokens)} ${ui.tokUnit}` : "";
+                const r = rows[ctx.dataIndex];
+                if (!r) return "";
+                const val = Number(ctx.raw);
+                if (ctx.datasetIndex === 0 && r.id === "nomcp") return `${ui.legendEdgeF1}: N/A`;
+                return `${ctx.dataset.label}: ${val.toFixed(2)}`;
               },
-              afterLabel: (ctx) => {
-                const r = auditRows[ctx.dataIndex];
-                return r
-                  ? `${ui.qualityLabel}: ${r.qualityLabel} · ${ui.verifiedPathsLabel}: ${r.verifiedPaths}`
-                  : "";
+              afterBody: (items) => {
+                const r = rows[items[0]?.dataIndex ?? 0];
+                if (!r) return [];
+                const drift = repo === "sculta" ? r.scultaDriftPct : r.enterpriseDriftPct;
+                const r5 = repo === "sculta" ? r.scultaRecall5 : r.enterpriseRecall5;
+                return [
+                  `Recall@5: ${r5.toFixed(2)} · Drift: ${drift === null ? "—" : `${drift.toFixed(1)}%`}`,
+                ];
               },
             },
           },
@@ -581,8 +499,7 @@ export function buildResearchAuditChart(copy: BenchmarkSectionCopy): BuiltChart<
     },
     valueLabels: {
       mode: "bar-end",
-      primaryRowIndex: 0,
-      format: (v) => fmtK(v),
+      format: (v) => (v > 0 ? v.toFixed(2) : "—"),
     },
   };
 }
