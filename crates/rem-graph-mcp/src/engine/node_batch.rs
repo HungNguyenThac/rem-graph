@@ -322,19 +322,20 @@ impl RemGraphEngine {
         }
 
         // 3. Batched direct trail fetch ONLY for surviving non-overloaded nodes.
-        let (prefetched_callers, prefetched_callees) = if show_trail && !render_nodes.is_empty() {
-            let traverser = GraphTraverser::new(&self.store);
-            let id_refs: Vec<&str> = render_nodes.iter().map(|n| n.id.as_str()).collect();
-            (
-                Some(
-                    traverser
-                        .get_direct_callers_batch_kinds(&id_refs, &DIRECT_CALLER_KINDS_NO_IMPORTS)?,
-                ),
-                Some(traverser.get_direct_callees_batch(&id_refs)?),
-            )
-        } else {
-            (None, None)
-        };
+        let (prefetched_callers, prefetched_callees) =
+            if show_trail && !render_nodes.is_empty() {
+                let traverser = GraphTraverser::new(&self.store);
+                let id_refs: Vec<&str> = render_nodes.iter().map(|n| n.id.as_str()).collect();
+                (
+                    Some(traverser.get_direct_callers_batch_kinds(
+                        &id_refs,
+                        &DIRECT_CALLER_KINDS_NO_IMPORTS,
+                    )?),
+                    Some(traverser.get_direct_callees_batch(&id_refs)?),
+                )
+            } else {
+                (None, None)
+            };
 
         // 3b. Resolve term labels ONCE across surviving non-overloaded nodes (<= 30)
         // instead of repeating `Names::read` inside the per-target streaming loop.

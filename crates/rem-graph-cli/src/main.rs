@@ -8581,11 +8581,8 @@ fn related_report_for_symbol(
         } else {
             // Shared zero-hydration partition (exact parity with MCP):
             // a File node with BOTH `Imports` and top-level `Calls` stays an actual caller.
-            let mut part = traverser.get_direct_callers_partitioned(
-                &root_ids,
-                include_imports,
-                None,
-            )?;
+            let mut part =
+                traverser.get_direct_callers_partitioned(&root_ids, include_imports, None)?;
             if !part.actual.is_empty() {
                 has_actual_callers = true;
             }

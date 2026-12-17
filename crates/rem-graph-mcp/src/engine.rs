@@ -953,7 +953,8 @@ impl RemGraphEngine {
                     && view == crate::flows::View::Full
                     && rendered.len() > rem_graph_core::config::DEFAULT_NODE_INLINE_MAX_CHARS
                 {
-                    rendered = crate::flows::render(top, &resolutions, crate::flows::View::Outline, &[]);
+                    rendered =
+                        crate::flows::render(top, &resolutions, crate::flows::View::Outline, &[]);
                 }
                 let others: Vec<&rem_graph_core::flows::Flow> = scored[1..]
                     .iter()
@@ -1945,12 +1946,12 @@ impl RemGraphEngine {
         node_cfg: &NodeConfig,
         asked_max_chars: Option<NodeMaxCharsOverride>,
     ) -> NodeOutputBudget {
-        let env_override =
-            if IGNORE_PROCESS_SESSION_ENV.load(std::sync::atomic::Ordering::Acquire) {
-                None
-            } else {
-                node_max_chars_from_env()
-            };
+        let env_override = if IGNORE_PROCESS_SESSION_ENV.load(std::sync::atomic::Ordering::Acquire)
+        {
+            None
+        } else {
+            node_max_chars_from_env()
+        };
         node_cfg.resolve_output_budget(asked_max_chars.or(env_override))
     }
 
@@ -2507,7 +2508,8 @@ impl RemGraphEngine {
 
         let hint_symbols = top_symbol_names(&nodes, HINT_SYMBOL_CAP);
         let map_flow_reserve = flow_section.as_deref().map_or(0, |section| {
-            (section.len() + 2).min(node_batch::BATCH_FLOW_SECTION_RESERVE.min(budget.max_bytes / 5))
+            (section.len() + 2)
+                .min(node_batch::BATCH_FLOW_SECTION_RESERVE.min(budget.max_bytes / 5))
         });
         let map_rows_cap = if budget.max_bytes < MAX_OUTPUT_LENGTH {
             budget.slice_max_bytes.min(
@@ -8655,7 +8657,8 @@ mod tests {
         assert!(
             mega_auto_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
                 && mega_auto_txt.contains("## Flow: mega-inline-flow")
-                && mega_auto_txt.contains("Outline: notes, signatures and source details are left out")
+                && mega_auto_txt
+                    .contains("Outline: notes, signatures and source details are left out")
                 && !mega_auto_txt.contains("Step 0 detailed note")
                 && mega_auto_txt.contains("⚠ broken.json:"),
             "default oversized inline flow must auto-downgrade to outline and preserve warnings: len={}",

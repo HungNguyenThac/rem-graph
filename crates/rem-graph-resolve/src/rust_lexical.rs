@@ -316,7 +316,11 @@ impl RustUseScopes {
                     if stack.is_empty() {
                         let is_pub = is_pub_use_before(bytes, &mask, i);
                         for (local, path) in use_tree_bindings(bytes, &mask, i + 3, end) {
-                            insert_unique_binding(&mut top_level_bindings, local.clone(), path.clone());
+                            insert_unique_binding(
+                                &mut top_level_bindings,
+                                local.clone(),
+                                path.clone(),
+                            );
                             if is_pub {
                                 insert_unique_binding(&mut pub_reexports, local, path);
                             }
@@ -526,7 +530,12 @@ fn is_pub_use_before(bytes: &[u8], mask: &[bool], use_pos: usize) -> bool {
 
 /// Expand a Rust `use` tree in `bytes[start..end]` into `(local_name, full_path)`
 /// pairs, preserving leading `::` and handling nested groups, `self`, and `as`.
-fn use_tree_bindings(bytes: &[u8], mask: &[bool], start: usize, end: usize) -> Vec<(String, String)> {
+fn use_tree_bindings(
+    bytes: &[u8],
+    mask: &[bool],
+    start: usize,
+    end: usize,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut prefix_stack: Vec<(bool, Vec<String>)> = Vec::new();
     let mut cur_rooted = false;
@@ -554,9 +563,7 @@ fn use_tree_bindings(bytes: &[u8], mask: &[bool], start: usize, end: usize) -> V
             return;
         }
         let is_self_leaf = segs.len() == 1 && segs[0] == "self" && !prefix_stack.is_empty();
-        let leading_root = prefix_stack
-            .first()
-            .map_or(rooted, |(r, _)| *r);
+        let leading_root = prefix_stack.first().map_or(rooted, |(r, _)| *r);
         let mut all_segs: Vec<&str> = Vec::new();
         for (_, group_segs) in prefix_stack {
             all_segs.extend(group_segs.iter().map(String::as_str));
@@ -882,7 +889,10 @@ mod tests {
             pub use dup_a::Dup;\n\
             pub use dup_b::Dup;\n";
         let scopes = RustUseScopes::scan(src);
-        assert_eq!(scopes.top_level_binding("render"), Some("sculta_core::render"));
+        assert_eq!(
+            scopes.top_level_binding("render"),
+            Some("sculta_core::render")
+        );
         assert_eq!(
             scopes.top_level_binding("bool_mod"),
             Some("sculta_core::boolean")
@@ -892,10 +902,7 @@ mod tests {
         assert_eq!(scopes.pub_reexport("Mesh"), Some("crate::mesh::PolyMesh"));
         assert_eq!(scopes.pub_reexport("Hidden"), None);
         assert_eq!(scopes.pub_reexport("_"), None);
-        assert_eq!(
-            scopes.pub_reexport("helper"),
-            Some("::other_crate::helper")
-        );
+        assert_eq!(scopes.pub_reexport("helper"), Some("::other_crate::helper"));
         // Nested module `pub use` is NOT a file-top-level re-export.
         assert_eq!(scopes.pub_reexport("Leak"), None);
         // Duplicate conflicting re-exports fail closed (`None`).

@@ -3706,10 +3706,7 @@ fn resolve_rust_path_str(
         return None;
     }
     if depth > 0 {
-        if visited
-            .iter()
-            .any(|(f, p)| f == from_file && p == path)
-        {
+        if visited.iter().any(|(f, p)| f == from_file && p == path) {
             return None;
         }
         visited.push((from_file.to_string(), path.to_string()));
@@ -7746,7 +7743,12 @@ export default defaultTarget;
             "sculta_core::render_png",
             "sculta_core::render_png::<u8>",
         ] {
-            let r = reference(path, EdgeKind::Calls, "crates/sculta-cad/src/cli.rs", Language::Rust);
+            let r = reference(
+                path,
+                EdgeKind::Calls,
+                "crates/sculta-cad/src/cli.rs",
+                Language::Rust,
+            );
             assert_eq!(
                 resolve_via_import(&r, &ctx).map(|x| x.target_node_id),
                 Some("fn:render_quad".to_string()),
@@ -7767,10 +7769,18 @@ export default defaultTarget;
         // 3. Top-level `use` prefix expansion (`use sculta_core::render; render::...`, alias, type).
         for (path, expected) in [
             ("render::render_quad_png_bytes", "fn:render_quad"),
-            ("r_alias::render_quad_png_bytes::<Vec<u8>>", "fn:render_quad"),
+            (
+                "r_alias::render_quad_png_bytes::<Vec<u8>>",
+                "fn:render_quad",
+            ),
             ("PolyMesh::new", "method:sculta_core:PolyMesh::new"),
         ] {
-            let r = reference(path, EdgeKind::Calls, "crates/sculta-cad/src/cli.rs", Language::Rust);
+            let r = reference(
+                path,
+                EdgeKind::Calls,
+                "crates/sculta-cad/src/cli.rs",
+                Language::Rust,
+            );
             assert_eq!(
                 resolve_via_import(&r, &ctx).map(|x| x.target_node_id),
                 Some(expected.to_string()),

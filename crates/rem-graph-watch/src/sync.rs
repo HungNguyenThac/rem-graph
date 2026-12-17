@@ -2957,9 +2957,9 @@ fn rust_pub_use_statements(nodes: &[Node]) -> BTreeSet<String> {
         .filter(|node| node.kind == NodeKind::Import && node.language == Language::Rust)
         .filter_map(|node| node.signature.as_deref())
         .filter(|sig| {
-            sig.trim_start().strip_prefix("pub").is_some_and(|rest| {
-                rest.starts_with('(') || rest.starts_with(char::is_whitespace)
-            })
+            sig.trim_start()
+                .strip_prefix("pub")
+                .is_some_and(|rest| rest.starts_with('(') || rest.starts_with(char::is_whitespace))
         })
         .map(str::to_string)
         .collect()

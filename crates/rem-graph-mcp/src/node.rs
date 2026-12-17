@@ -2244,13 +2244,8 @@ mod tests {
             format_node_details_with_fold(&doc_only_node, None, None, &[], None),
             "src/c.ts: caller:1; ".repeat(140)
         );
-        let doc_only_cut = cut_single_node_to_budget(
-            &doc_only_rendered,
-            Some(&doc_only_node),
-            2_000,
-            2_000,
-            true,
-        );
+        let doc_only_cut =
+            cut_single_node_to_budget(&doc_only_rendered, Some(&doc_only_node), 2_000, 2_000, true);
         assert!(doc_only_cut.len() <= 2_000, "len={}", doc_only_cut.len());
         assert!(
             doc_only_cut.contains("pass `maxChars: 0` for full metadata/trail")

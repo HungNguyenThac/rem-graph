@@ -1264,7 +1264,11 @@ mod tests {
         assert!(inputs.contains(&"crates/core/Cargo.toml".to_string()));
         assert!(inputs.contains(&"crates/core/src/Cargo.toml".to_string()));
         assert!(inputs.contains(&"crates/core/src/sub/Cargo.toml".to_string()));
-        assert!(!inputs.iter().any(|p| p.contains("web") || p.contains("docs")));
+        assert!(
+            !inputs
+                .iter()
+                .any(|p| p.contains("web") || p.contains("docs"))
+        );
         // Deduplicated and sorted.
         let mut deduped = inputs.clone();
         deduped.sort();

@@ -2639,8 +2639,7 @@ mod tests {
 
     #[test]
     fn direct_callers_partitioned_separates_actual_and_import_only_with_zero_hydration_parity() {
-        let mut store =
-            Store::open(&temp_db_path("partitioned-callers")).expect("open store");
+        let mut store = Store::open(&temp_db_path("partitioned-callers")).expect("open store");
         store
             .upsert_nodes(&[
                 node("fn:target", NodeKind::Function, "target", "src/target.ts"),
