@@ -23,12 +23,14 @@ Flows and terms ride along on the tools you already call:
   phrase matches (showing steps, roles, locations, `via`, and `note` ahead of
   source) and appends `### Business flows` for remaining matches.
 
-For a task framed around a business process, list the flows (`rem_graph_flow`
-with no `id` when declared, or `rem-graph flows list -p .`) and then read one
-(`rem_graph_flow` with `id`, or `rem-graph flows show <id> -p .`) before
-discovering its steps with `explore`. MCP `tools/list` exposes `rem_graph_flow`
-only when the default project declares at least one flow (direct `rem_graph_flow`
-calls and CLI commands always work).
+For a task framed around a business process, query directly with
+`rem_graph_flow(query: "<topic>")` (when one flow clearly dominates the score,
+it returns that top-1 flow's full skeleton inline in 1 turn plus up to 5 other
+matching flows; otherwise it returns the filtered list so you can follow up with
+`rem_graph_flow(id: "...")`). Omit `id`/`query` to list all flows (CLI:
+`rem-graph flows list --query <topic> -p .` and `rem-graph flows show <id> -p .`).
+MCP `tools/list` exposes `rem_graph_flow` only when the default project declares
+at least one flow (direct `rem_graph_flow` calls and CLI commands always work).
 
 ## Handling vocabulary misses and stale terms
 

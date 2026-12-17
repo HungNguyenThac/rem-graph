@@ -28,9 +28,9 @@ pub const REM_GRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- REM_GRAPH_START -->
 
 In an indexed repository, use RemGraph to locate symbols and trace code relationships. To find every occurrence of literal text after a rename, use `rg -F -- 'OldName'` directly in the intended worktree.
 
-Before the first query in a repository, verify that the index is usable:
+When MCP tools are already connected, start directly with your lookup (parallelize independent calls such as `rem_graph_search` + `rem_graph_callers` in Turn 1) — do not spend Turn 1 on status. Check index health only in CLI-only sessions, on errors/unexpected misses, or on a stale/`RECOVERING` banner:
 
-- **MCP:** `rem_graph_status`, if the session lists it
+- **MCP (when listed):** `rem_graph_status`
 - **Shell:** `rem-graph status .` (compact health & pending check; add `-v` or `--json` only when full stats or machine-readable fields are needed)
 
 Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
@@ -44,7 +44,7 @@ Do not append the project as a positional argument to a research command. If the
 
 For code and Markdown research, start with the narrowest tool that answers:
 
-- Use `rem_graph_node` for one or more known symbols (`symbol` for 1 target, or `symbols: [...]` for 2–10 in ONE call — never emit parallel single-symbol calls in the same turn; for cross-file sibling batching use `file#Symbol` entries without top-level `file` and consider `trail: false` when reading 3+ large pages; bodies by default plus compact caller/callee trail; streaming cap 24,000 chars for batches), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
+- Use `rem_graph_node` for one or more known symbols (`symbol` for 1 target, or `symbols: [...]` for 2–10 in ONE call — never emit parallel single-symbol calls in the same turn; for cross-file sibling batching use `file#Symbol` entries without top-level `file` and pass `trail: false` when batching large bodies; bodies by default plus compact caller/callee trail; 9,600-byte inline-safe cap with 3+ batch auto-folding for >120-line bodies; override via `maxChars` / `REM_GRAPH_NODE_MAX_CHARS`), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first). Trust flow steps and term hits with concrete `file#symbol` — batch straight to `rem_graph_node` without grep re-verification.
 - Use `rem_graph_search` to locate a partial name, `Type::method`, or `terms.json` domain phrase, then batch-read bodies with `rem_graph_node(symbols: [...])`.
 - Use `rem_graph_semantic` (defaults to `maxSnippetLines: 0`, locations only) when you know no names.
 - Use `rem_graph_explore` for a directory overview (`\"<dir>\"` fast-path), call paths between symbols, or an area overview (defaults to `skeleton` ≤ 6,000 chars to locate; pass `mode: \"full\"` / CLI `--full` for verbatim source across files).
@@ -1209,8 +1209,9 @@ mod tests {
     }
 
     #[test]
-    fn managed_instructions_are_status_first_and_agent_neutral() {
+    fn managed_instructions_are_lookup_first_and_agent_neutral() {
         let text = REM_GRAPH_INSTRUCTIONS_BLOCK;
+        assert!(text.contains("do not spend Turn 1 on status"));
         assert!(text.contains("`rem_graph_status`"));
         assert!(text.contains("`rem-graph status .`"));
         assert!(!text.contains("`rem-graph status . --json`"));

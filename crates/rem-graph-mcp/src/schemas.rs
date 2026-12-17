@@ -311,7 +311,7 @@ pub fn visible_tool_definitions_requiring_project_path() -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Serializes tests that read or mutate the process-global
@@ -321,13 +321,13 @@ mod tests {
 
     /// RAII guard restoring `REM_GRAPH_MCP_TOOLS` on drop (including panics)
     /// while holding [`ENV_LOCK`].
-    struct McpToolsEnvGuard {
+    pub(crate) struct McpToolsEnvGuard {
         _lock: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }
 
     impl McpToolsEnvGuard {
-        fn unset() -> Self {
+        pub(crate) fn unset() -> Self {
             let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
             let prev = std::env::var_os("REM_GRAPH_MCP_TOOLS");
             // SAFETY: serialized by ENV_LOCK across all env readers/writers in this module.

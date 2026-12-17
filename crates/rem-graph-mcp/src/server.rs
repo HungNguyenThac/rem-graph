@@ -1509,6 +1509,7 @@ mod tests {
 
     #[test]
     fn initialize_adopts_root_uri_and_returns_reply_with_adoption() {
+        let _env = crate::schemas::tests::McpToolsEnvGuard::unset();
         let project = indexed_project("init-adopt");
         let uri = format!("file://{}", project.path().display());
         let mut server = McpServer::new(None);
@@ -1533,6 +1534,7 @@ mod tests {
 
     #[test]
     fn initialize_adopts_project_with_flows_before_rendering_instructions() {
+        let _env = crate::schemas::tests::McpToolsEnvGuard::unset();
         let project = indexed_project("init-adopt-flows");
         let flows_dir = project.path().join(".rem-graph/flows");
         std::fs::create_dir_all(&flows_dir).unwrap();

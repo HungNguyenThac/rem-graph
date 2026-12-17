@@ -21,11 +21,17 @@ flows are `flows list` and `flows show <id>`).
     pins per target such as `rem-graph node "src/a.rs#Foo" "src/b.rs#Bar" -p .`).
     For cross-file sibling batching (e.g., `PageA.tsx#PageA`, `PageB.tsx#PageB`,
     `api.ts#ContractType`), omit the top-level `file` argument (which intersects
-    with every entry) and pass `trail: false` when batching 3+ large pages near
-    the 24,000-character cap. Edges between the batch symbols are left out of
-    the trail, duplicate node IDs are rendered once, and batch output streams up
-    to 24,000 characters, stopping at a target boundary with a footer listing
-    any omitted targets.
+    with every entry) and pass `trail: false` when batching 3+ large bodies so
+    more targets fit within the 9,600-character inline-safe cap. When batching
+    3+ targets, fresh bodies over 120 lines (or 4.8 KB) auto-fold to signature +
+    numbered head + omission range + tail so multiple large symbols fit in one
+    turn; single `symbol` calls also stay within the 9,600-byte inline ceiling
+    (closing code fences with exact `file`/`offset`/`limit` continuation; set
+    `maxChars: 0`, `REM_GRAPH_NODE_MAX_CHARS=0`, or `[node] max_output_chars = 0`
+    for up to 50,000 bytes). Edges between the batch symbols are left out of the
+    trail, duplicate node IDs are rendered once, and batch output streams up to
+    the active cap, stopping at a target boundary with a footer listing any
+    omitted targets.
   - Bodies come by default (`includeCode: true`): pass `includeCode: false` when
     you only need location, signature and direct edges, and `trail: false`
     (`--no-trail`) when you only need the body.
@@ -84,8 +90,11 @@ flows are `flows list` and `flows show <id>`).
 
 - **Direct edges & blast radius (`callers`, `callees`, `impact`):**
   - Use `rem_graph_callers` / `rem_graph_callees` for direct edges without
-    pulling symbol bodies. Pass `file` to pin an overload and widen `limit` (up
-    to 100) only when `Showing N of M` truncates needed rows.
+    pulling symbol bodies. `rem_graph_callers` (and `rem-graph callers`) reports
+    actual call/reference/instantiation sites and omits import-only files by
+    default (reporting an omitted count when non-zero; pass
+    `includeImports: true` / `--include-imports` or use `impact` when import-only
+    files are needed). Pass `file` to pin an overload and widen `limit` (up to 100) only when `Showing N of M` truncates needed rows.
   - Use `rem_graph_impact` (or CLI `rem-graph impact <symbol> -p .`) for
     transitive dependents before refactoring instead of chaining `callers`.
   - Calls never cover everything a change touches: specs, exports, config, and
