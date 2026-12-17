@@ -46,7 +46,7 @@
   },
   {
     "name": "rem_graph_callers",
-    "description": "Direct callers of <symbol>. Use rem_graph_explore for flows.",
+    "description": "Direct call/ref callers of <symbol> (omits import-only files by default). Use rem_graph_explore for flows.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -62,6 +62,11 @@
         "file": {
           "type": "string",
           "description": "Path/suffix pin; miss falls back to all."
+        },
+        "includeImports": {
+          "type": "boolean",
+          "description": "Include import-only files.",
+          "default": false
         },
         "projectPath": {
           "type": "string",

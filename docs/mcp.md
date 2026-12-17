@@ -935,7 +935,11 @@ with an exact project-relative path or suffix to select one definition. A
 non-matching filter is disclosed and falls back to all definitions instead of
 returning a misleading empty result. Caller/callee limits apply per definition;
 when a cap hides rows, the response reports `Showing N of M` and tells the host
-to widen `limit` (up to 100).
+to widen `limit` (up to 100). `rem_graph_callers` returns actual call,
+reference, and instantiation sites and omits import-only files by default
+(reporting an omitted count when non-zero); pass `includeImports: true` to list
+import-only files in a separate `Import-only` subsection (or use
+`rem_graph_impact` for full transitive dependents including imports).
 
 **`rem_graph_impact`** returns the transitive incoming dependency set — every
 symbol that would break if the queried symbol changed. Use it before a refactor

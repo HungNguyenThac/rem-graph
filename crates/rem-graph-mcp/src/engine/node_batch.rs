@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rem_graph_core::types::Node;
-use rem_graph_graph::graph::GraphTraverser;
+use rem_graph_graph::graph::{DIRECT_CALLER_KINDS_NO_IMPORTS, GraphTraverser};
 pub(crate) use rem_graph_graph::symbol_lookup::normalize_member_hash_syntax;
 use rem_graph_store::FilePinMatches;
 
@@ -298,7 +298,10 @@ impl RemGraphEngine {
             let traverser = GraphTraverser::new(&self.store);
             let id_refs: Vec<&str> = render_nodes.iter().map(|n| n.id.as_str()).collect();
             (
-                Some(traverser.get_direct_callers_batch(&id_refs)?),
+                Some(
+                    traverser
+                        .get_direct_callers_batch_kinds(&id_refs, &DIRECT_CALLER_KINDS_NO_IMPORTS)?,
+                ),
                 Some(traverser.get_direct_callees_batch(&id_refs)?),
             )
         } else {

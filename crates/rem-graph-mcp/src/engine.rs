@@ -21,7 +21,9 @@ use rem_graph_core::flows::Flows;
 use rem_graph_core::node_id::hash_content;
 use rem_graph_core::terms::{Expansion, Terms};
 use rem_graph_core::types::{EdgeKind, FileRecord, Node, NodeKind};
-use rem_graph_graph::graph::{GodotReach, GraphTraverser, NodeEdge, group_definitions};
+use rem_graph_graph::graph::{
+    DIRECT_CALLER_KINDS_NO_IMPORTS, GodotReach, GraphTraverser, NodeEdge, group_definitions,
+};
 use rem_graph_graph::query::{SearchOptions, search_nodes};
 use rem_graph_graph::segment_match::get_segment_matches;
 use rem_graph_graph::segments::extract_segment_search_words;
@@ -1207,6 +1209,13 @@ impl RemGraphEngine {
             Ok(s) => s,
             Err(msg) => return Ok(ToolResult::error(msg)),
         };
+        let include_imports = match dir {
+            CallDir::Callers => match parse_optional_bool(args, "includeImports") {
+                Ok(v) => v.unwrap_or(false),
+                Err(msg) => return Ok(ToolResult::error(msg)),
+            },
+            CallDir::Callees => true,
+        };
         let limit = args
             .get("limit")
             .and_then(Value::as_i64)
@@ -1230,22 +1239,94 @@ impl RemGraphEngine {
             String::new()
         };
         let traverser = GraphTraverser::new(&self.store);
-        let collect = |roots: &[Node]| -> anyhow::Result<Vec<Node>> {
-            let mut related = Vec::new();
-            let mut seen = HashSet::new();
-            for node in roots {
-                let edges: Vec<NodeEdge> = match dir {
-                    CallDir::Callers => traverser.get_callers(&node.id, CALL_DEPTH)?,
-                    CallDir::Callees => traverser.get_callees(&node.id, CALL_DEPTH)?,
-                };
-                for entry in edges {
-                    if seen.insert(entry.node.id.clone()) {
-                        related.push(entry.node);
+        struct PartitionedRelated {
+            actual: Vec<Node>,
+            import_only: Vec<Node>,
+            import_only_files: usize,
+        }
+        let collect = |roots: &[Node]| -> anyhow::Result<PartitionedRelated> {
+            let root_ids: Vec<&str> = roots.iter().map(|n| n.id.as_str()).collect();
+            if matches!(dir, CallDir::Callees) {
+                let mut related = Vec::new();
+                let mut seen = HashSet::new();
+                let by_root = traverser.get_direct_callees_batch(&root_ids)?;
+                for id in &root_ids {
+                    if let Some(entries) = by_root.get(*id) {
+                        for entry in entries {
+                            if seen.insert(entry.node.id.as_str()) {
+                                related.push(entry.node.clone());
+                            }
+                        }
                     }
                 }
+                self.mark_answer_files(&related);
+                return Ok(PartitionedRelated {
+                    actual: related,
+                    import_only: Vec::new(),
+                    import_only_files: 0,
+                });
             }
-            self.mark_answer_files(&related);
-            Ok(related)
+            let part = traverser.get_direct_callers_partitioned(
+                &root_ids,
+                include_imports,
+                Some(limit),
+            )?;
+            let import_only_files = part.import_only_file_paths.len();
+            // Mark BOTH actual callers and import-only files so paused-sync
+            // drift detection still catches edits to importing files.
+            {
+                let mut answer_files = self.answer_files.borrow_mut();
+                for node in &part.actual {
+                    answer_files.insert(node.file_path.clone());
+                }
+                for path in part.import_only_file_paths {
+                    answer_files.insert(path);
+                }
+            }
+            Ok(PartitionedRelated {
+                actual: part.actual,
+                import_only: part.import_only,
+                import_only_files,
+            })
+        };
+        let format_import_only_note = |count: usize| -> String {
+            if count == 0 {
+                String::new()
+            } else {
+                format!(
+                    "\n\n> {count} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact` for import dependents).",
+                    plural(count)
+                )
+            }
+        };
+        let format_import_only_section = |heading: &str, nodes: &[Node]| -> String {
+            let shown = nodes.len().min(limit);
+            let mut lines = vec![
+                String::new(),
+                format!("{heading} ({} found)", nodes.len()),
+                String::new(),
+            ];
+            for node in nodes.iter().take(shown) {
+                let loc = if node.start_line == 0 {
+                    String::new()
+                } else {
+                    format!(":{}", node.start_line)
+                };
+                lines.push(format!(
+                    "- {} ({}) - {}{} [import-only]",
+                    node.name,
+                    node.kind.as_str(),
+                    node.file_path,
+                    loc
+                ));
+            }
+            if nodes.len() > shown {
+                lines.push(format!(
+                    "\n> Showing {shown} of {} import-only entries; pass `limit` (up to 100) to widen.",
+                    nodes.len()
+                ));
+            }
+            lines.join("\n")
         };
         let selected = grouped.groups.iter().flatten().cloned().collect::<Vec<_>>();
         self.mark_answer_files(&selected);
@@ -1263,35 +1344,57 @@ impl RemGraphEngine {
         };
 
         if grouped.groups.len() == 1 {
-            let related = collect(&grouped.groups[0])?;
-            if related.is_empty() {
-                return Ok(ToolResult::not_found_text(format!(
-                    "No {label} found for \"{symbol}\"{}{}{}",
-                    if file_filter.is_some() && !grouped.filtered_out {
-                        ""
-                    } else {
-                        &all_matches.note
-                    },
-                    filter_note,
-                    godot.annotation(true)
-                )));
-            }
-            let shown = related.len().min(limit);
-            let cut = (related.len() > limit).then(|| {
-                format!(
-                    "\n\n> Showing {shown} of {} {label}; pass `limit` (up to 100) to widen.",
-                    related.len()
-                )
-            });
+            let part = collect(&grouped.groups[0])?;
             let note = if file_filter.is_some() && !grouped.filtered_out {
                 ""
             } else {
                 &all_matches.note
             };
+            if part.actual.is_empty() && (!include_imports || part.import_only.is_empty()) {
+                let imp_note = if include_imports {
+                    String::new()
+                } else {
+                    format_import_only_note(part.import_only_files)
+                };
+                return Ok(ToolResult::not_found_text(format!(
+                    "No {label} found for \"{symbol}\"{imp_note}{note}{filter_note}{}",
+                    godot.annotation(true)
+                )));
+            }
+            if part.actual.is_empty() && include_imports && !part.import_only.is_empty() {
+                let head = format!(
+                    "## {title} of {symbol} (0 direct callers; {} import-only)",
+                    part.import_only.len()
+                );
+                let imp_sec = format_import_only_section("### Import-only", &part.import_only);
+                let formatted = format!(
+                    "{head}\n{imp_sec}{note}{filter_note}{}",
+                    godot.annotation(true)
+                );
+                return Ok(ToolResult::text(truncate_output(&formatted)));
+            }
+            let shown = part.actual.len().min(limit);
+            let cut = (part.actual.len() > limit).then(|| {
+                format!(
+                    "\n\n> Showing {shown} of {} {label}; pass `limit` (up to 100) to widen.",
+                    part.actual.len()
+                )
+            });
+            let imp_tail = if include_imports && !part.import_only.is_empty() {
+                format!(
+                    "\n{}",
+                    format_import_only_section("### Import-only", &part.import_only)
+                )
+            } else if !include_imports {
+                format_import_only_note(part.import_only_files)
+            } else {
+                String::new()
+            };
             let formatted = format!(
-                "{}{}{}{}{}",
-                format_node_list(&format!("{title} of {symbol}"), &related[..shown]),
+                "{}{}{}{}{}{}",
+                format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown]),
                 cut.as_deref().unwrap_or_default(),
+                imp_tail,
                 note,
                 filter_note,
                 godot.annotation(false)
@@ -1303,7 +1406,7 @@ impl RemGraphEngine {
             "**{title} of {symbol} — {} distinct definitions (narrow with `file`)**",
             grouped.groups.len()
         )];
-        let mut any = false;
+        let mut any_actual = false;
         for group in &grouped.groups {
             let head = &group[0];
             let location = if head.start_line == 0 {
@@ -1319,30 +1422,53 @@ impl RemGraphEngine {
                 head.file_path,
                 location
             ));
-            let related = collect(group)?;
-            if related.is_empty() {
+            let part = collect(group)?;
+            if part.actual.is_empty() && (!include_imports || part.import_only.is_empty()) {
                 lines.push(format!("- (no {label})"));
+                if !include_imports && part.import_only_files > 0 {
+                    lines.push(format!(
+                        "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                        part.import_only_files,
+                        plural(part.import_only_files)
+                    ));
+                }
                 continue;
             }
-            any = true;
-            for node in related.iter().take(limit) {
-                let location = if node.start_line == 0 {
-                    String::new()
-                } else {
-                    format!(":{}", node.start_line)
-                };
-                lines.push(format!(
-                    "- {} ({}) - {}{}",
-                    node.name,
-                    node.kind.as_str(),
-                    node.file_path,
-                    location
-                ));
+            if part.actual.is_empty() {
+                lines.push(format!("- (no direct {label})"));
+            } else {
+                any_actual = true;
+                for node in part.actual.iter().take(limit) {
+                    let location = if node.start_line == 0 {
+                        String::new()
+                    } else {
+                        format!(":{}", node.start_line)
+                    };
+                    lines.push(format!(
+                        "- {} ({}) - {}{}",
+                        node.name,
+                        node.kind.as_str(),
+                        node.file_path,
+                        location
+                    ));
+                }
+                if part.actual.len() > limit {
+                    lines.push(format!(
+                        "- … +{} more (pass `limit` to widen)",
+                        part.actual.len() - limit
+                    ));
+                }
             }
-            if related.len() > limit {
+            if include_imports && !part.import_only.is_empty() {
+                lines.push(format_import_only_section(
+                    "#### Import-only",
+                    &part.import_only,
+                ));
+            } else if !include_imports && part.import_only_files > 0 {
                 lines.push(format!(
-                    "- … +{} more (pass `limit` to widen)",
-                    related.len() - limit
+                    "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                    part.import_only_files,
+                    plural(part.import_only_files)
                 ));
             }
         }
@@ -1350,7 +1476,7 @@ impl RemGraphEngine {
             "{}{}{}",
             lines.join("\n"),
             filter_note,
-            godot.annotation(!any)
+            godot.annotation(!any_actual)
         );
         Ok(ToolResult::text(truncate_output(&formatted)))
     }
@@ -1880,7 +2006,12 @@ impl RemGraphEngine {
                 .cloned()
                 .collect(),
             None => GraphTraverser::new(&self.store)
-                .get_callers(&node.id, CALL_DEPTH)?
+                .get_direct_callers_batch_kinds(
+                    &[node.id.as_str()],
+                    &DIRECT_CALLER_KINDS_NO_IMPORTS,
+                )?
+                .remove(&node.id)
+                .unwrap_or_default()
                 .into_iter()
                 .filter(|e| !opts.exclude_trail_ids.contains(&e.node.id))
                 .collect(),
@@ -9980,6 +10111,164 @@ mod tests {
     }
 
     #[test]
+    fn ext_callers_separates_imports_preserves_top_level_calls_and_tracks_drift() {
+        let mut engine = test_engine();
+        let target = node_lang(
+            "isValidSlug",
+            "isValidSlug",
+            "src/slug.ts",
+            1,
+            5,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let caller_fn = node_lang(
+            "validate",
+            "validate",
+            "src/used.ts",
+            10,
+            15,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let used_file = node_lang(
+            "used.ts",
+            "used.ts",
+            "src/used.ts",
+            1,
+            20,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        // Same File node has BOTH Imports (line 1) and top-level Calls (line 5).
+        let top_level_file = node_lang(
+            "script.ts",
+            "script.ts",
+            "src/script.ts",
+            1,
+            10,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        // Pure import-only file (call site removed, import left at top).
+        let import_only_file = node_lang(
+            "stale.ts",
+            "stale.ts",
+            "src/stale.ts",
+            1,
+            10,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(
+            &mut engine,
+            &[
+                target.clone(),
+                caller_fn.clone(),
+                used_file.clone(),
+                top_level_file.clone(),
+                import_only_file.clone(),
+            ],
+        );
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&used_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&caller_fn.id, &target.id, EdgeKind::Calls),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Calls),
+                mk_edge(&import_only_file.id, &target.id, EdgeKind::Imports),
+            ],
+        );
+
+        // 1. Default (`includeImports: false`): returns validate + top-level script.ts,
+        //    omits `stale.ts` path from caller list while reporting count-only note AND
+        //    marking `src/stale.ts` in `answer_files` for paused-sync drift safety.
+        let def = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "isValidSlug"}),
+        );
+        let def_txt = text_of(&def);
+        assert!(
+            def_txt.contains("validate (function) - src/used.ts:10")
+                && def_txt.contains("script.ts (file) - src/script.ts:1")
+                && !def_txt.contains("src/stale.ts")
+                && def_txt.contains("1 import-only file omitted"),
+            "{def_txt}"
+        );
+        assert!(
+            engine.answer_files.borrow().contains("src/stale.ts"),
+            "import-only file must still be marked in answer_files for drift refusal"
+        );
+
+        // 2. Opt-in `includeImports: true`: lists `stale.ts` under `### Import-only` without
+        //    duplicating `used.ts` or `script.ts` (which already have actual callers).
+        let with_imp = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "isValidSlug", "includeImports": true}),
+        );
+        let imp_txt = text_of(&with_imp);
+        assert!(
+            imp_txt.contains("### Import-only (1 found)")
+                && imp_txt.contains("stale.ts (file) - src/stale.ts:1 [import-only]")
+                && !imp_txt.contains("used.ts (file)"),
+            "{imp_txt}"
+        );
+
+        // 3. Symbol with ONLY import edges: default returns not_found + count-only note;
+        //    `includeImports: true` returns ToolResult::text with `### Import-only`.
+        let only_imp = node_lang(
+            "onlyImported",
+            "onlyImported",
+            "src/slug.ts",
+            20,
+            25,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&only_imp));
+        put_edges(
+            &mut engine,
+            &[mk_edge(
+                &import_only_file.id,
+                &only_imp.id,
+                EdgeKind::Imports,
+            )],
+        );
+        let empty_def = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "onlyImported"}),
+        );
+        assert_eq!(empty_def.not_found, Some(true));
+        let empty_txt = text_of(&empty_def);
+        assert!(
+            empty_txt.contains("No callers found")
+                && empty_txt.contains("1 import-only file omitted")
+                && !empty_txt.contains("src/stale.ts"),
+            "{empty_txt}"
+        );
+        let only_imp_opt = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "onlyImported", "includeImports": true}),
+        );
+        assert_eq!(only_imp_opt.not_found, None);
+        let only_imp_txt = text_of(&only_imp_opt);
+        assert!(
+            only_imp_txt.contains("0 direct callers; 1 import-only")
+                && only_imp_txt.contains("stale.ts (file) - src/stale.ts:1 [import-only]"),
+            "{only_imp_txt}"
+        );
+
+        // 4. Non-boolean `includeImports` fails closed.
+        let bad = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "isValidSlug", "includeImports": "yes"}),
+        );
+        assert_eq!(bad.is_error, Some(true));
+        assert!(text_of(&bad).contains("includeImports must be a boolean"));
+    }
+
+    #[test]
     fn ext_node_staleness_banner_is_only_emitted_for_drifted_files() {
         let mut engine = test_engine();
 
@@ -11375,6 +11664,128 @@ mod tests {
             &serde_json::json!({"file": "docs/guide.md", "symbols": ["Late"]}),
         ));
         assert!(section.contains("late body"), "{section}");
+    }
+
+    #[test]
+    fn ext_node_trail_omits_import_only_files_in_single_and_batch_modes() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "src/target.ts",
+            "export function target() { return 1; }\nexport function peer() { return 2; }\n",
+            Language::TypeScript,
+            2,
+        );
+        put_indexed_source(
+            &engine,
+            "src/real.ts",
+            "import { target } from './target';\nexport function useIt() { return target(); }\n",
+            Language::TypeScript,
+            2,
+        );
+        put_indexed_source(
+            &engine,
+            "src/import_only.ts",
+            "import { target } from './target';\nexport const dead = 0;\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/top_level.ts",
+            "import { target } from './target';\ntarget();\n",
+            Language::TypeScript,
+            1,
+        );
+        let target = node_lang(
+            "target",
+            "target",
+            "src/target.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let peer = node_lang(
+            "peer",
+            "peer",
+            "src/target.ts",
+            2,
+            2,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let real_file = node_lang(
+            "real.ts",
+            "real.ts",
+            "src/real.ts",
+            1,
+            2,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        let use_it = node_lang(
+            "useIt",
+            "useIt",
+            "src/real.ts",
+            2,
+            2,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let import_only_file = node_lang(
+            "import_only.ts",
+            "import_only.ts",
+            "src/import_only.ts",
+            1,
+            2,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        let top_level_file = node_lang(
+            "top_level.ts",
+            "top_level.ts",
+            "src/top_level.ts",
+            1,
+            2,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(
+            &mut engine,
+            &[
+                target.clone(),
+                peer.clone(),
+                real_file.clone(),
+                use_it.clone(),
+                import_only_file.clone(),
+                top_level_file.clone(),
+            ],
+        );
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&real_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&use_it.id, &target.id, EdgeKind::Calls),
+                mk_edge(&import_only_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Calls),
+            ],
+        );
+
+        for args in [
+            serde_json::json!({"symbol": "target"}),
+            serde_json::json!({"symbols": ["target", "peer"]}),
+        ] {
+            let txt = text_of(&engine.execute("rem_graph_node", &args));
+            assert!(
+                txt.contains("src/real.ts: useIt:2")
+                    && !txt.contains("real.ts:1")
+                    && !txt.contains("import_only.ts")
+                    && txt.contains("src/top_level.ts: top_level.ts:1"),
+                "trail must omit import-only files and redundant file Imports while keeping File Calls:\n{txt}"
+            );
+        }
     }
 
     #[test]

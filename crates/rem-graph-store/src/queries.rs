@@ -1308,6 +1308,47 @@ impl Store {
         Ok(out)
     }
 
+    /// Distinct `file_path` values of source nodes connected to any of
+    /// `target_ids` via an `imports` edge. Projection-only query (zero full
+    /// `Node` hydration) used by `rem_graph_callers` / CLI `callers` when
+    /// `include_imports` is false to count omitted import-only files and track
+    /// drift-safety paths without loading every importing `File` node.
+    pub fn importing_source_file_paths(
+        &self,
+        target_ids: &[&str],
+    ) -> rusqlite::Result<Vec<String>> {
+        if target_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique: Vec<&str> = target_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE.saturating_sub(1).max(1);
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut out: Vec<String> = Vec::new();
+        for chunk in unique.chunks(chunk_size) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT DISTINCT n.file_path \
+                 FROM edges e \
+                 JOIN nodes n ON n.id = e.source \
+                 WHERE e.kind = 'imports' AND e.target IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let params: Vec<&dyn ToSql> = chunk.iter().map(|id| id as &dyn ToSql).collect();
+            let mut rows = stmt.query(params.as_slice())?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                if seen.insert(path.clone()) {
+                    out.push(path);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Remember that this layer's working tree has `path` at `size` and
     /// `modified_at`, for a file whose content the sync found unchanged.
     /// Stats are a fact about a checkout (`file_stats`), not about content: a
