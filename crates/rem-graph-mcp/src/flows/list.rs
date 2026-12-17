@@ -5,7 +5,10 @@ use rem_graph_core::flows::{FLOW_QUERY_MAX_BYTES, Flow, Flows};
 use rem_graph_core::terms::is_combining_mark;
 
 use super::{Status, summary_statuses};
-use crate::node::{MAX_OUTPUT_LENGTH, truncate_output};
+use crate::node::{MAX_OUTPUT_LENGTH, cut_to_byte_budget, truncate_output};
+
+/// Max sibling matching flows listed beneath an auto-inlined top-1 flow.
+pub(crate) const FLOW_INLINE_OTHER_CAP: usize = 5;
 
 const FLOW_QUERY_DESC_MAX_HITS: usize = 10;
 const FLOW_QUERY_DESC_MAX_CHARS: usize = 120;
@@ -294,6 +297,58 @@ pub(crate) fn render_flow_list(
     lines.push(footer.to_string());
     lines.extend(problem_lines);
     truncate_output(&lines.join("\n"))
+}
+
+/// Render an auto-inlined top-1 flow skeleton from `rem_graph_flow(query: ...)`,
+/// followed by a bounded list of other matching flows (at most
+/// [`FLOW_INLINE_OTHER_CAP`]) and bounded `⚠` problem warnings.
+///
+/// Reserves exact bytes for the trailing sections BEFORE capping `top_rendered`
+/// with [`cut_to_byte_budget`], guaranteeing total output stays strictly within
+/// [`MAX_OUTPUT_LENGTH`] without ever clipping `Other matching flows` or `⚠`
+/// warnings.
+pub(crate) fn render_flow_inline(
+    flows: &Flows,
+    top_rendered: &str,
+    others: &[&Flow],
+    other_statuses: &[Vec<Status>],
+    total_other_matches: usize,
+) -> String {
+    let mut tail_lines: Vec<String> = Vec::new();
+    if !others.is_empty() {
+        tail_lines.push(String::new());
+        tail_lines.push("### Other matching flows".to_string());
+        for (flow, statuses) in others.iter().zip(other_statuses) {
+            let title = normalize_ws_truncated(&flow.title, FLOW_TITLE_MAX_CHARS);
+            let state = summary_statuses(statuses);
+            tail_lines.push(format!("- `{}` {title} ({state})", flow.id));
+        }
+        let hidden = total_other_matches.saturating_sub(others.len());
+        if hidden > 0 {
+            tail_lines.push(format!(
+                "… (+{hidden} more matching flows; pass `id` or narrow `query`)"
+            ));
+        }
+        tail_lines.push("Pass `id` for another flow's steps.".to_string());
+    }
+    let problem_lines = build_problem_lines(flows);
+    if !problem_lines.is_empty() {
+        tail_lines.push(String::new());
+        tail_lines.extend(problem_lines);
+    }
+
+    if tail_lines.is_empty() {
+        return cut_to_byte_budget(
+            top_rendered,
+            MAX_OUTPUT_LENGTH,
+            "\n\n... (output truncated)",
+        );
+    }
+    let tail = tail_lines.join("\n");
+    let tail_bytes = 1 + tail.len();
+    let body_budget = MAX_OUTPUT_LENGTH.saturating_sub(tail_bytes);
+    let body = cut_to_byte_budget(top_rendered, body_budget, "\n\n... (output truncated)");
+    truncate_output(&format!("{body}\n{tail}"))
 }
 
 #[cfg(test)]

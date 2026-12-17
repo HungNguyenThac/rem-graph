@@ -885,6 +885,7 @@ impl RemGraphEngine {
             Ok(view) => view,
             Err(message) => return Ok(ToolResult::error(message)),
         };
+        let explicit_detail = matches!(args.get("detail"), Some(Value::String(_)));
         let id = match args.get("id") {
             None | Some(Value::Null) => None,
             Some(Value::String(s)) => Some(s.as_str()),
@@ -932,21 +933,66 @@ impl RemGraphEngine {
             });
         }
 
-        let selected: Vec<&rem_graph_core::flows::Flow> = match active_query {
-            Some(q) => {
-                let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
-                flows.filter(q, bare)
+        if let Some(q) = active_query {
+            let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
+            let scored = flows.filter_scored(q, bare);
+            if scored.is_empty() {
+                return Ok(ToolResult::not_found_text(
+                    crate::flows::render_no_flow_matches(q, &flows),
+                ));
             }
-            None => flows.flows.iter().collect(),
-        };
-        if let Some(q) = active_query
-            && selected.is_empty()
-        {
-            return Ok(ToolResult::not_found_text(
-                crate::flows::render_no_flow_matches(q, &flows),
-            ));
+            if rem_graph_core::flows::is_clear_top_flow(&scored) {
+                let top = scored[0].flow;
+                let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, top)?;
+                self.mark_answer_files(resolutions.iter().flat_map(|r| &r.nodes));
+                let mut rendered = crate::flows::render(top, &resolutions, view, &[]);
+                // Auto-downgrade oversized implicit `full` inline skeletons to
+                // `outline` so large flows stay under typical inline harness
+                // truncation ceilings unless the caller explicitly asked for `"full"`.
+                if !explicit_detail
+                    && view == crate::flows::View::Full
+                    && rendered.len() > rem_graph_core::config::DEFAULT_NODE_INLINE_MAX_CHARS
+                {
+                    rendered = crate::flows::render(top, &resolutions, crate::flows::View::Outline, &[]);
+                }
+                let others: Vec<&rem_graph_core::flows::Flow> = scored[1..]
+                    .iter()
+                    .take(crate::flows::FLOW_INLINE_OTHER_CAP)
+                    .map(|hit| hit.flow)
+                    .collect();
+                let other_statuses = if others.is_empty() {
+                    Vec::new()
+                } else {
+                    crate::flows::resolve_flows_status_batch(
+                        &self.store,
+                        &self.project_root,
+                        &others,
+                    )?
+                };
+                return Ok(ToolResult::text(crate::flows::render_flow_inline(
+                    &flows,
+                    &rendered,
+                    &others,
+                    &other_statuses,
+                    scored.len() - 1,
+                )));
+            }
+            let selected: Vec<&rem_graph_core::flows::Flow> =
+                scored.iter().map(|hit| hit.flow).collect();
+            let all_statuses = crate::flows::resolve_flows_status_batch(
+                &self.store,
+                &self.project_root,
+                &selected,
+            )?;
+            return Ok(ToolResult::text(crate::flows::render_flow_list(
+                &flows,
+                &selected,
+                &all_statuses,
+                Some(q),
+            )));
         }
 
+        let selected: Vec<&rem_graph_core::flows::Flow> = flows.flows.iter().collect();
         // Batch-resolve statuses in one projection query (no full `Node`
         // hydration, no N+1) and omit `mark_answer_files` in list/query mode.
         let all_statuses =
@@ -955,7 +1001,7 @@ impl RemGraphEngine {
             &flows,
             &selected,
             &all_statuses,
-            active_query,
+            None,
         )))
     }
 
@@ -8415,8 +8461,8 @@ mod tests {
         );
         assert!(engine.answer_files.borrow().is_empty());
 
-        // Single-word query finds multi-word phrase flow, includes truncated <=120-char description,
-        // and does not populate answer_files.
+        // Single-word clear 1-hit query auto-inlines the top-1 flow skeleton (1-turn round-trip),
+        // records resolved step files in `answer_files` for drift protection, and preserves `⚠`.
         let hit_res = engine.execute(
             "rem_graph_flow",
             &serde_json::json!({ "query": "  analytics  " }),
@@ -8424,29 +8470,87 @@ mod tests {
         let hit_txt = text_of(&hit_res);
         assert_eq!(hit_res.not_found, None);
         assert!(
-            hit_txt.contains("## Business flows matching \"analytics\" (1/2)"),
-            "{hit_txt}"
+            hit_txt.contains("## Flow: clickhouse-analytics — ClickHouse")
+                && hit_txt.contains("1. [logic] ingest — src/ingest.ts:1")
+                && hit_txt.contains("⚠ broken.json:"),
+            "clear 1-hit query must inline full skeleton and preserve warnings:\n{hit_txt}"
         );
-        let bullet = hit_txt
-            .lines()
-            .find(|l| l.starts_with("- `clickhouse-analytics`"))
-            .expect("analytics bullet");
-        let desc_part = bullet.split("): ").nth(1).expect("description present");
         assert!(
-            desc_part.chars().count() <= 120,
-            "desc len={}: {desc_part}",
-            desc_part.chars().count()
+            engine.answer_files.borrow().contains("src/ingest.ts"),
+            "inlined flow step locations must populate answer_files for drift safety"
         );
-        assert!(desc_part.ends_with('…'), "{desc_part}");
-        assert!(hit_txt.contains("⚠ broken.json:"), "{hit_txt}");
-        assert!(engine.answer_files.borrow().is_empty());
 
-        // Vietnamese diacritic-insensitive query + whitespace-only description omits trailing `: `.
+        // `detail: "outline"` is honored when `query` auto-inlines a clear top-1 flow.
+        let outline_q = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "analytics", "detail": "outline" }),
+        ));
+        assert!(
+            outline_q.contains("## Flow: clickhouse-analytics")
+                && outline_q
+                    .contains("Outline: notes, signatures and source details are left out."),
+            "{outline_q}"
+        );
+
+        // Vietnamese diacritic-insensitive clear 1-hit query auto-inlines too.
         let vi_res = engine.execute("rem_graph_flow", &serde_json::json!({ "query": "dang ky" }));
         let vi_txt = text_of(&vi_res);
         assert!(
-            vi_txt.contains("- `student-enroll` Đăng ký học viên (1 steps, ok)\n"),
-            "blank description must not emit trailing `: `: {vi_txt}"
+            vi_txt.contains("## Flow: student-enroll — Đăng ký học viên")
+                && vi_txt.contains("1. [logic] ingest — src/ingest.ts:1"),
+            "{vi_txt}"
+        );
+
+        // Ambiguous tied multi-hit query stays in compact list mode (preserving truncated <=120-char
+        // descriptions, blank-description handling, newline-sanitized header, and empty `answer_files`).
+        std::fs::write(
+            dir.join("student-enroll-b.json"),
+            serde_json::json!({
+                "id": "student-enroll-b",
+                "title": "Đăng ký học viên phụ",
+                "description": format!("  {long_desc}\n  tail"),
+                "phrases": ["đăng ký học"],
+                "steps": [{"role": "logic", "symbol": "ingest"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let ambig_res =
+            engine.execute("rem_graph_flow", &serde_json::json!({ "query": "dang ky" }));
+        let ambig_txt = text_of(&ambig_res);
+        assert!(
+            ambig_txt.contains("## Business flows matching \"dang ky\" (2/3)"),
+            "{ambig_txt}"
+        );
+        assert!(
+            ambig_txt.contains("- `student-enroll` Đăng ký học viên (1 steps, ok)\n"),
+            "blank description must not emit trailing `: `: {ambig_txt}"
+        );
+        let bullet = ambig_txt
+            .lines()
+            .find(|l| l.starts_with("- `student-enroll-b`"))
+            .expect("student-enroll-b bullet");
+        let desc_part = bullet.split("): ").nth(1).expect("description present");
+        assert!(
+            desc_part.chars().count() <= 120 && desc_part.ends_with('…'),
+            "desc len={}: {desc_part}",
+            desc_part.chars().count()
+        );
+        assert!(ambig_txt.contains("⚠ broken.json:"), "{ambig_txt}");
+        assert!(engine.answer_files.borrow().is_empty());
+
+        // Clear top-1 with sibling matches inlines top-1 AND lists bounded `### Other matching flows`.
+        let clear_with_others = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "student-enroll" }),
+        ));
+        assert!(
+            clear_with_others.contains("## Flow: student-enroll — Đăng ký học viên")
+                && clear_with_others.contains("### Other matching flows")
+                && clear_with_others
+                    .contains("- `student-enroll-b` Đăng ký học viên phụ (1 steps, ok)")
+                && clear_with_others.contains("⚠ broken.json:"),
+            "{clear_with_others}"
         );
 
         // 0 matches (including punctuation-only) returns not_found_text with count and `⚠`.
@@ -8455,7 +8559,7 @@ mod tests {
             assert_eq!(miss.not_found, Some(true), "{q}");
             let miss_txt = text_of(&miss);
             assert!(
-                miss_txt.contains(&format!("No business flows match \"{q}\" (2 declared)"))
+                miss_txt.contains(&format!("No business flows match \"{q}\" (3 declared)"))
                     && miss_txt.contains("⚠ broken.json:"),
                 "{miss_txt}"
             );
@@ -8478,7 +8582,7 @@ mod tests {
         }
         let many_txt =
             text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": "batch" })));
-        assert!(many_txt.contains("(12/13)"), "{many_txt}");
+        assert!(many_txt.contains("(12/14)"), "{many_txt}");
         assert!(
             !many_txt.contains("UNIQUE_DESC_MARKER"),
             "> 10 hits must stay compact 1-line: {many_txt}"
@@ -8488,24 +8592,25 @@ mod tests {
         // never erase matched bullets, declared counts, or `⚠` warnings.
         let multiline_txt = text_of(&engine.execute(
             "rem_graph_flow",
-            &serde_json::json!({ "query": "clickhouse\n\n## Spoofed" }),
+            &serde_json::json!({ "query": "batch\n\n## Spoofed" }),
         ));
         assert!(
             multiline_txt
                 .lines()
                 .next()
                 .unwrap()
-                .starts_with("## Business flows matching \"clickhouse ## Spoofed\" (1/"),
+                .starts_with("## Business flows matching \"batch ## Spoofed\" (12/"),
             "{multiline_txt}"
         );
         let huge_hit = format!("analytics {}", "x".repeat(60_000));
         let huge_hit_txt =
             text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": huge_hit })));
         assert!(
-            huge_hit_txt.contains("- `clickhouse-analytics`")
+            (huge_hit_txt.contains("- `clickhouse-analytics`")
+                || huge_hit_txt.contains("## Flow: clickhouse-analytics"))
                 && huge_hit_txt.contains("⚠ broken.json:")
                 && huge_hit_txt.len() <= crate::node::MAX_OUTPUT_LENGTH,
-            "oversized query hit must preserve bullets and warnings: len={}",
+            "oversized query hit must preserve result and warnings: len={}",
             huge_hit_txt.len()
         );
         let huge_miss = "z".repeat(60_000);
@@ -8514,9 +8619,64 @@ mod tests {
         assert_eq!(huge_miss_res.not_found, Some(true));
         let huge_miss_txt = text_of(&huge_miss_res);
         assert!(
-            huge_miss_txt.contains("(13 declared)") && huge_miss_txt.contains("⚠ broken.json:"),
+            huge_miss_txt.contains("(14 declared)") && huge_miss_txt.contains("⚠ broken.json:"),
             "oversized 0-match query must preserve total count and warnings: {huge_miss_txt}"
         );
+
+        // Oversized inline flow (> MAX_OUTPUT_LENGTH) still caps strictly <= MAX_OUTPUT_LENGTH
+        // AND preserves `### Other matching flows` and `⚠` problem warnings.
+        let huge_steps: Vec<serde_json::Value> = (0..400)
+            .map(|i| {
+                serde_json::json!({
+                    "role": "logic",
+                    "symbol": "ingest",
+                    "note": format!("Step {i} detailed note {}", "x".repeat(160))
+                })
+            })
+            .collect();
+        std::fs::write(
+            dir.join("mega-inline-flow.json"),
+            serde_json::json!({
+                "id": "mega-inline-flow",
+                "title": "Mega inline flow",
+                "description": "Huge flow for cap check.",
+                "phrases": ["mega inline"],
+                "steps": huge_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Default `query` auto-downgrades an oversized inline flow (> 9.6 KB)
+        // to `outline` so long notes/signatures don't trigger harness overflow.
+        let mega_auto_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "mega inline" }),
+        ));
+        assert!(
+            mega_auto_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && mega_auto_txt.contains("## Flow: mega-inline-flow")
+                && mega_auto_txt.contains("Outline: notes, signatures and source details are left out")
+                && !mega_auto_txt.contains("Step 0 detailed note")
+                && mega_auto_txt.contains("⚠ broken.json:"),
+            "default oversized inline flow must auto-downgrade to outline and preserve warnings: len={}",
+            mega_auto_txt.len()
+        );
+        // Explicit `detail: "full"` still renders full steps, caps strictly <= MAX_OUTPUT_LENGTH,
+        // and preserves `⚠` problem warnings.
+        let mega_full_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "mega inline", "detail": "full" }),
+        ));
+        assert!(
+            mega_full_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && mega_full_txt.contains("## Flow: mega-inline-flow")
+                && mega_full_txt.contains("Step 0 detailed note")
+                && mega_full_txt.contains("... (output truncated)")
+                && mega_full_txt.contains("⚠ broken.json:"),
+            "explicit full oversized inline flow must stay <= MAX_OUTPUT_LENGTH and preserve warnings: len={}",
+            mega_full_txt.len()
+        );
+        let _ = std::fs::remove_file(dir.join("mega-inline-flow.json"));
 
         // Oversized flow list (> MAX_OUTPUT_LENGTH) elides middle bullets while preserving
         // footer and `⚠` problem warnings.

@@ -396,7 +396,7 @@
   },
   {
     "name": "rem_graph_flow",
-    "description": "Declared business flows in run order (including non-call handoffs). Omit id/query to list; pass query to filter or id for steps.",
+    "description": "Declared business flows in run order (including non-call handoffs). Omit id/query to list; query returns a clear top match's full steps in 1 turn; id shows one flow.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -406,15 +406,12 @@
         },
         "query": {
           "type": "string",
-          "description": "Filter flows by id, title, phrases, or description (exclusive with id)."
+          "description": "Filter flows by id, title, phrases, or description; returns top-1 steps inline when clear (exclusive with id)."
         },
         "detail": {
           "type": "string",
-          "enum": [
-            "full",
-            "outline"
-          ],
-          "description": "With id: full or outline (steps/locations/via only). Default: full."
+          "enum": ["full", "outline"],
+          "description": "With id or inline query match: full or outline (steps/locations/via only). Default: full."
         },
         "projectPath": {
           "type": "string",

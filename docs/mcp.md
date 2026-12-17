@@ -357,20 +357,20 @@ so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
 
 ## All 12 Tools
 
-| Tool                 | Purpose                                                                                                                                                                                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rem_graph_explore`  | How code connects: blast radius + relationship map + dynamic-dispatch boundaries + a source-free skeleton by default, or verbatim source with `mode: "full"` (output is size-adaptive to project scale).                                                |
-| `rem_graph_search`   | Qualified `Type::method` / `Class.method` lookup, `terms.json` domain-phrase resolution, and FTS5 + multi-signal scored symbol search (locations only + batch-read hint).                                                                               |
-| `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]` with `file#Symbol` pins, overload cap, streaming 24,000-char batch cap, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first).                    |
-| `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                                                                                                                                             |
-| `rem_graph_callees`  | Targets a symbol calls.                                                                                                                                                                                                                                 |
-| `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                                                                                                                                           |
-| `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                                                                                                                                           |
-| `rem_graph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal. |
-| `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                                                                                                                                            |
-| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export; always includes PageRank centrality over MCP (accepts only `projectPath`; `--no-centrality` is CLI-only).                                                                                                   |
-| `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names, `matched` terms, and `batchRead` hints (default `maxSnippetLines: 0`; optional snippets); graph neighbors of a spelled name.                                     |
-| `rem_graph_flow`     | The project's declared business flows: compact 1-line list, `query`-filtered subset, or one flow's skeleton via `id` (listed in `tools/list` when the default project declares flows).                                                                  |
+| Tool                 | Purpose                                                                                                                                                                                                                                                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rem_graph_explore`  | How code connects: blast radius + relationship map + dynamic-dispatch boundaries + a source-free skeleton by default, or verbatim source with `mode: "full"` (output is size-adaptive to project scale).                                                                      |
+| `rem_graph_search`   | Qualified `Type::method` / `Class.method` lookup, `terms.json` domain-phrase resolution, and FTS5 + multi-signal scored symbol search (locations only + batch-read hint).                                                                                                     |
+| `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]` with `file#Symbol` pins, overload cap, 9,600-char inline-safe cap, auto-fold for >120-line bodies in 3+ batches, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first). |
+| `rem_graph_callers`  | Direct callers of a symbol (actual calls/references/instantiations; omits import-only files by default unless `includeImports: true`).                                                                                                                                        |
+| `rem_graph_callees`  | Targets a symbol calls.                                                                                                                                                                                                                                                       |
+| `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                                                                                                                                                                 |
+| `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                                                                                                                                                                 |
+| `rem_graph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal.                       |
+| `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                                                                                                                                                                  |
+| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export; always includes PageRank centrality over MCP (accepts only `projectPath`; `--no-centrality` is CLI-only).                                                                                                                         |
+| `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names, `matched` terms, and `batchRead` hints (default `maxSnippetLines: 0`; optional snippets); graph neighbors of a spelled name.                                                           |
+| `rem_graph_flow`     | The project's declared business flows: compact 1-line list, `query`-filtered lookup (returns clear top-1 flow's full steps inline in 1 turn), or one flow's skeleton via `id` (listed in `tools/list` when the default project declares flows).                               |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
@@ -704,14 +704,19 @@ reach an agent through the tools it already calls, with no extra call:
   compact 1-line-per-flow list (``- `id` title (state)``) via a single batched
   4-column lookup without over-marking answer files; with `query` (mutually
   exclusive with `id`) it runs a deterministic multi-field scorer (`id`, `title`,
-  `phrases`, `description`, honoring `[terms] ignore_diacritics`), appends a
-  one-line description (≤ 120 chars) when `≤ 10` flows match, and returns
-  not-found on zero matches; with `id` it prints the skeleton, as `rem-graph
-flows show` prints it. With `id`, `detail: "outline"` keeps the title,
+  `phrases`, `description`, honoring `[terms] ignore_diacritics`): when one flow
+  clearly dominates (exact `id` match, a strong single match, or a strong top-1
+  lead over rank 2) it returns that top-1 flow's skeleton inline in 1 turn
+  (honoring `detail`, plus up to 5 compact other matching flows) instead of
+  forcing a second `id` round-trip; otherwise it returns the filtered list
+  (appending a one-line description ≤ 120 chars when `≤ 10` flows match) and
+  returns not-found on zero matches; with `id` it prints the skeleton, as
+  `rem-graph flows show` prints it. With `id` or an inline `query` match,
+  `detail: "outline"` keeps the title,
   description, every step's role, name, place or state, `via` and the related
   flows, leaves out notes and signatures, and ends by saying how to read the
   whole flow. `detail` defaults to `"full"`; any value other than those two is
-  an error, and the list ignores it;
+  an error, and the unfiltered/ambiguous list ignores it;
 - `rem_graph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.
