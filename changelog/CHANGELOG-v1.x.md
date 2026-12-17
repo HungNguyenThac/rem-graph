@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/HungNguyenThac/rem-graph/compare/v1.0.0...v1.1.0) (2026-12-17)
+
+
+### Features
+
+* **site:** update Harbor 0.28.0 benchmarks, viewer screens, and sync 61.2% metrics across EN/VI/ZH ([661cd9d](https://github.com/HungNguyenThac/rem-graph/commit/661cd9de7d6cd5618318ecde990d06f7720861be))
+
 ## [1.0.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.65.0...v1.0.0) (2026-12-17)
 
 
