@@ -33,6 +33,7 @@ deprioritize = ["vendor/**"]
 | `explore.max_chars`         | `6000`（skeleton 模式）                                          | 未显式传入 `maxChars` 时 `explore` 在 `"skeleton"` 模式下的默认字符上限（限制在 `2000`..项目 full 模式预算之间，不会限制显式 `"full"` 模式）。                   |
 | `node.large_file_lines`     | `200`                                                            | 文件行数超过该阈值且未传 `offset`/`limit` 时，`node` 先返回符号地图而非整文件源码。设为 `0` 关闭（仍受 2000 行上限约束）。                                       |
 | `node.max_slice_lines`      | `200`                                                            | `node` 显式文件切片（`limit` 或行号范围）单次返回的最大行数。设为 `0` 关闭。                                                                                     |
+| `node.max_output_chars`     | `9600`                                                           | `node` 内联输出字节上限（`2000`–`50000`；3 个以上符号批量读取时自动折叠超 120 行的函数体）。设为 `0` 恢复 50,000 字节上限并关闭自动折叠。                        |
 | `terms.file`                | `.rem-graph/terms.json`                                          | 相对项目根目录的术语表路径，供 `search`、`explore` 与 `semantic` 使用。                                                                                          |
 | `terms.ignore_diacritics`   | `false`                                                          | 匹配术语短语时忽略变音符号。                                                                                                                                     |
 | `terms.explore_note`        | `false`                                                          | 在 `explore` 输出中注明本次查询命中的术语。                                                                                                                      |
@@ -65,15 +66,16 @@ deprioritize = ["vendor/**"]
 
 ## 环境变量
 
-| 变量                               | 用途                                              |
-| ---------------------------------- | ------------------------------------------------- |
-| `REM_GRAPH_NO_DAEMON=1`            | 在前台运行，不启动后台进程，适用于 CI 和脚本。    |
-| `REM_GRAPH_NO_WATCH=1`             | 保留后台进程，但不再监听文件。                    |
-| `REM_GRAPH_WATCH_DEBOUNCE_MS`      | 监听的等待时间，单位为毫秒。                      |
-| `REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS` | 最后一个使用者离开后，后台进程继续保留的时间。    |
-| `REM_GRAPH_MCP_TOOLS`              | Agent 工具列表中显示哪些 MCP 工具。               |
-| `REM_GRAPH_EXPLORE_MODE`           | 覆盖 `explore` 默认模式（`skeleton` 或 `full`）。 |
-| `REM_GRAPH_DIR`                    | 在项目中改用其他目录名代替 `.rem-graph`。         |
-| `REM_GRAPH_UI=1`                   | 开启浏览器查看器（预览）。                        |
+| 变量                               | 用途                                                           |
+| ---------------------------------- | -------------------------------------------------------------- |
+| `REM_GRAPH_NO_DAEMON=1`            | 在前台运行，不启动后台进程，适用于 CI 和脚本。                 |
+| `REM_GRAPH_NO_WATCH=1`             | 保留后台进程，但不再监听文件。                                 |
+| `REM_GRAPH_WATCH_DEBOUNCE_MS`      | 监听的等待时间，单位为毫秒。                                   |
+| `REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS` | 最后一个使用者离开后，后台进程继续保留的时间。                 |
+| `REM_GRAPH_MCP_TOOLS`              | Agent 工具列表中显示哪些 MCP 工具。                            |
+| `REM_GRAPH_EXPLORE_MODE`           | 覆盖 `explore` 默认模式（`skeleton` 或 `full`）。              |
+| `REM_GRAPH_NODE_MAX_CHARS`         | 覆盖 `node` 内联字节上限（`0` 为 50,000，或 `2000`–`50000`）。 |
+| `REM_GRAPH_DIR`                    | 在项目中改用其他目录名代替 `.rem-graph`。                      |
+| `REM_GRAPH_UI=1`                   | 开启浏览器查看器（预览）。                                     |
 
 完整列表、取值范围和默认值见 [CLI 参考](../../cli.md#environment-variable-reference)。

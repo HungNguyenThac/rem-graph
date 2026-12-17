@@ -836,8 +836,8 @@ CLI `rem-graph search --json`) or `symbols` (an array of 1–10
 names/`file#Symbol`/IDs in one call; mutually exclusive with `symbol` and
 `line`; for cross-file sibling batching such as `PageA.tsx#PageA`,
 `PageB.tsx#PageB`, omit top-level `file` because it intersects with every entry,
-and pass `trail: false` when reading 3+ large pages near the 24,000-character
-cap). `includeCode` defaults to `true` (must be a boolean; pass
+and pass `trail: false` when reading 3+ large bodies within the 9,600-character
+inline-safe cap). `includeCode` defaults to `true` (must be a boolean; pass
 `includeCode: false` for location, signature, and trail only in symbol mode, or
 for the symbol map / heading outline in file mode when no positive `offset`,
 `limit`, `line`, or line selector is given). `file` pins overloaded definitions
@@ -854,9 +854,16 @@ are capped before reading disk or querying trails: a single `symbol` with more
 than 10 definitions, or a batch entry with more than 3 definitions, returns a
 compact location list (at most 12 rows plus a pin hint) instead of dumping
 files. Batch `symbols` calls deduplicate by `node.id`, stream within a
-24,000-character budget (stopping cleanly at target boundaries with a footer
-listing any omitted targets), and compute staleness, flow, and term labels only
-for nodes actually rendered. Each symbol's caller/callee trail is grouped by
+9,600-character inline-safe budget (stopping cleanly at target boundaries with a
+footer listing any omitted targets, auto-folding >120-line or >4.8 KB fresh
+bodies into numbered head + omission marker + tail when batching 3+ targets, and
+fitting any `### Business flows` footer within the same budget so client
+harnesses keep responses inline; single `symbol` calls also obey the 9,600-byte
+inline cap with a closed fence and `file` + `offset`/`limit` continuation;
+override per call via `maxChars`, per session via `REM_GRAPH_NODE_MAX_CHARS`, or
+per project via `[node] max_output_chars` — `0` restores the 50,000-byte ceiling
+and disables smart-folding), and compute staleness,
+flow, and term labels only for nodes actually rendered. Each symbol's caller/callee trail is grouped by
 file (`path: sym:line, …`), omits edges between symbols queried in the same
 batch before applying the 8-entry cap, and can be suppressed with `trail: false`.
 Containers (classes, interfaces) render a member outline whose footer suggests a
@@ -885,14 +892,17 @@ response ends with a note naming the clamp, the `offset` to continue from, and
 up to three symbols (headings, for Markdown) to read by name. A name is offered
 only when it starts in the withheld part, or is the callable or section cut in
 two, and reading it stays within the ceiling (a type answers with its member
-list); a source file changed since its last sync gets none. A slice also stops
-at 45,000 bytes of numbered lines, with the same note; a single line longer than
-that is cut. A request that only overshoots the end of the file is not clamped.
-`max_slice_lines = 0` removes the ceiling, up to the 2,000-line cap, and the
-byte bound for source files (Markdown keeps it); a value that is not a
-non-negative integer makes the whole `[node]` section fall back to its defaults
-with a warning. The ceiling does not apply to calls without `limit`, which
-`large_file_lines` governs.
+list); a source file changed since its last sync gets none. A slice also obeys
+the active inline output ceiling (default 9,600 bytes total / up to 8,600 bytes
+of numbered lines, or 45,000 bytes when `maxChars: 0` / `[node] max_output_chars = 0` /
+`REM_GRAPH_NODE_MAX_CHARS=0`), with the same continuation note; a single line
+longer than the byte limit is cut. A request that only overshoots the end of the
+file is not clamped. `max_slice_lines = 0` removes the 200-line ceiling (up to
+the 2,000-line cap) while keeping the active byte ceiling unless `max_output_chars = 0`
+or `maxChars: 0` is also set (Markdown always keeps its byte bound); a value
+that is not a non-negative integer makes the whole `[node]` section fall back to
+its defaults with a warning. The line ceiling does not apply to calls without
+`limit`, which `large_file_lines` governs.
 
 Source symbol maps omit function and method signatures by default. Set
 `fullSignatures: true` to include them (up to 120 characters). Single-line
@@ -903,7 +913,8 @@ lines fail closed and omit the RHS. Reading a symbol still returns its source,
 including call arguments. In a file with more than 20 symbols besides imports,
 the map counts instead of listing the properties, fields and enum members
 declared inside a type it does list; call `rem_graph_node` with that type's name
-and the file to see them. The rows stop at 2,000 or 45,000 bytes, and the map
+and the file to see them. The rows stop at 2,000 or 8,600 bytes by default (or
+45,000 bytes when `[node] max_output_chars = 0` / `REM_GRAPH_NODE_MAX_CHARS=0`), and the map
 then says how many are left and the line they start at. The dependents note
 names up to four files in path order; a view starting past line 1 (`offset`, a
 `path:start-end` selector, or a code-mode `line > 1` fallback) gives only their

@@ -4,10 +4,11 @@
 //! gone must read as missing, not as whatever looks closest.
 
 mod list;
-pub use list::{normalize_ws_truncated, normalize_ws_truncated_bounded};
 pub(crate) use list::{
-    render_flow_list, render_no_declared_flows, render_no_flow_matches, render_unknown_flow,
+    FLOW_INLINE_OTHER_CAP, render_flow_inline, render_flow_list, render_no_declared_flows,
+    render_no_flow_matches, render_unknown_flow,
 };
+pub use list::{normalize_ws_truncated, normalize_ws_truncated_bounded};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -502,6 +503,18 @@ fn may_be(step: &Step, node: &Node) -> bool {
             .as_deref()
             .is_some_and(|file| index_path(file) == node.file_path),
     }
+}
+
+/// Zero-SQL pre-check: whether any step in `flows` could match any node in
+/// `nodes`. Lets batch renderers skip reserving `### Business flows` headroom
+/// when none of the target nodes can belong to a declared flow.
+pub(crate) fn any_step_may_match(flows: &Flows, nodes: &[Node]) -> bool {
+    !nodes.is_empty()
+        && flows.flows.iter().any(|flow| {
+            flow.steps
+                .iter()
+                .any(|step| nodes.iter().any(|node| may_be(step, node)))
+        })
 }
 
 /// The flows `asked` names (see [`Flows::asked_about`]), then those holding

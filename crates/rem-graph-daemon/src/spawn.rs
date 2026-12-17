@@ -92,10 +92,12 @@ fn spawn_detached_daemon_inner(
         .arg("--path")
         .arg(root)
         .env(REM_GRAPH_DAEMON_INTERNAL, "1")
-        // Never inherit a transient caller's explore-mode override into the
+        // Never inherit a transient caller's session overrides into the
         // project-wide shared daemon; each client propagates its own
-        // `REM_GRAPH_EXPLORE_MODE` per request via `tool_client`.
+        // `REM_GRAPH_EXPLORE_MODE` / `REM_GRAPH_NODE_MAX_CHARS` per request
+        // via `tool_client`.
         .env_remove(rem_graph_core::config::EXPLORE_MODE_ENV)
+        .env_remove(rem_graph_core::config::NODE_MAX_CHARS_ENV)
         .stdin(Stdio::null())
         .stdout(log_target(&log_path))
         .stderr(log_target(&log_path));
@@ -382,29 +384,42 @@ mod tests {
         static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         struct EnvGuard {
             _lock: std::sync::MutexGuard<'static, ()>,
-            prev: Option<std::ffi::OsString>,
+            prev_explore: Option<std::ffi::OsString>,
+            prev_node: Option<std::ffi::OsString>,
         }
         impl Drop for EnvGuard {
             fn drop(&mut self) {
                 // SAFETY: serialized by ENV_LOCK across this test.
                 unsafe {
-                    match &self.prev {
+                    match &self.prev_explore {
                         Some(val) => {
                             std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, val);
                         }
                         None => std::env::remove_var(rem_graph_core::config::EXPLORE_MODE_ENV),
+                    }
+                    match &self.prev_node {
+                        Some(val) => {
+                            std::env::set_var(rem_graph_core::config::NODE_MAX_CHARS_ENV, val);
+                        }
+                        None => std::env::remove_var(rem_graph_core::config::NODE_MAX_CHARS_ENV),
                     }
                 }
             }
         }
 
         let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let prev = std::env::var_os(rem_graph_core::config::EXPLORE_MODE_ENV);
+        let prev_explore = std::env::var_os(rem_graph_core::config::EXPLORE_MODE_ENV);
+        let prev_node = std::env::var_os(rem_graph_core::config::NODE_MAX_CHARS_ENV);
         // SAFETY: serialized by ENV_LOCK.
         unsafe {
             std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, "full");
+            std::env::set_var(rem_graph_core::config::NODE_MAX_CHARS_ENV, "7500");
         }
-        let _guard = EnvGuard { _lock: lock, prev };
+        let _guard = EnvGuard {
+            _lock: lock,
+            prev_explore,
+            prev_node,
+        };
 
         let project = temp_root("strip-explore-mode");
         let log = crate::paths::daemon_log_path(&project).expect("resolve daemon log");
@@ -417,7 +432,7 @@ mod tests {
         let probe_exe = project.join("print-env.sh");
         fs::write(
             &probe_exe,
-            "#!/bin/sh\nprintf 'EXPLORE_MODE=[%s]\\n' \"${REM_GRAPH_EXPLORE_MODE:-}\"\n",
+            "#!/bin/sh\nprintf 'EXPLORE_MODE=[%s]\\nNODE_MAX_CHARS=[%s]\\n' \"${REM_GRAPH_EXPLORE_MODE:-}\" \"${REM_GRAPH_NODE_MAX_CHARS:-}\"\n",
         )
         .expect("write probe script");
         fs::set_permissions(&probe_exe, fs::Permissions::from_mode(0o755))
@@ -433,8 +448,8 @@ mod tests {
 
         let logged = fs::read_to_string(&log).expect("read daemon log");
         assert!(
-            logged.contains("EXPLORE_MODE=[]"),
-            "detached daemon must NOT inherit REM_GRAPH_EXPLORE_MODE from spawner; log: {logged:?}"
+            logged.contains("EXPLORE_MODE=[]") && logged.contains("NODE_MAX_CHARS=[]"),
+            "detached daemon must NOT inherit REM_GRAPH_EXPLORE_MODE or REM_GRAPH_NODE_MAX_CHARS from spawner; log: {logged:?}"
         );
         let _ = fs::remove_dir_all(project);
     }

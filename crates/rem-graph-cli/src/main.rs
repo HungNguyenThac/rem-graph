@@ -725,6 +725,11 @@ enum Command {
         /// Symbol mode: omit the caller/callee trail block.
         #[arg(long = "no-trail")]
         no_trail: bool,
+        /// Inline output byte cap (`0` disables the 9,600-byte cap and restores
+        /// 50,000 bytes without smart-folding; positive values clamp to
+        /// `2000..=50000`).
+        #[arg(long = "max-chars")]
+        max_chars: Option<usize>,
         #[arg(short = 'j', long = "json")]
         json: bool,
         /// Exit non-zero when the symbol/file is not found (default exits 0).
@@ -1089,6 +1094,7 @@ fn run(cli: Cli) -> Result<()> {
             offset,
             limit,
             no_trail,
+            max_chars,
             json,
             strict,
         } => cmd_node(NodeCliOpts {
@@ -1100,6 +1106,7 @@ fn run(cli: Cli) -> Result<()> {
             offset,
             limit,
             no_trail,
+            max_chars,
             json_output: json,
             strict,
         }),
@@ -4339,7 +4346,7 @@ fn cmd_serve(
                 // process: its embeddings are read once and shared, and it must
                 // never apply a spawner's `REM_GRAPH_EXPLORE_MODE` to clients.
                 rem_graph_mcp::share_embeddings_in_memory();
-                rem_graph_mcp::disable_process_explore_mode_env();
+                rem_graph_mcp::disable_process_session_env();
                 let gate = |root: &Path| authorize_daemon_startup(root);
                 return rem_graph_daemon::run_foreground_gated(
                     &project_root,
@@ -6407,6 +6414,7 @@ struct NodeCliOpts {
     offset: Option<usize>,
     limit: Option<usize>,
     no_trail: bool,
+    max_chars: Option<usize>,
     json_output: bool,
     strict: bool,
 }
@@ -6435,6 +6443,7 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
         offset,
         limit,
         no_trail,
+        max_chars,
         json_output,
         strict,
     } = opts;
@@ -6469,7 +6478,7 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
     let engine = rem_graph_mcp::RemGraphEngine::open(&project)?;
     let has_file_flags = symbols_only || full_signatures || offset.is_some() || limit.is_some();
 
-    let args = if targets.len() > 1 {
+    let mut args = if targets.len() > 1 {
         if has_file_flags {
             bail!(
                 "rem-graph node: --symbols-only, --offset, and --limit apply to file mode (one file target) only"
@@ -6541,6 +6550,12 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
             serde_json::Value::Object(obj)
         }
     };
+
+    if let Some(cap) = max_chars
+        && let Some(obj) = args.as_object_mut()
+    {
+        obj.insert("maxChars".to_string(), json!(cap));
+    }
 
     let query_label = targets.join(", ");
     let result = engine.execute("rem_graph_node", &args);

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use rem_graph_core::config::{Config, NodeConfig};
+use rem_graph_core::config::{Config, NodeConfig, NodeOutputBudget};
 use rem_graph_core::source_file::{SourceText, read_source_file};
 use rem_graph_extract::markdown::{HeadingIndex, MdSection, outline};
 use rem_graph_extract::{AdmissionError, ExtensionOverrides, ExtractOptions, document_admission};
@@ -16,9 +16,9 @@ use serde_json::Value;
 
 use crate::engine::{FILE_MODE_MAX_LINES, FileLineSelector};
 use crate::node::{
-    HINT_SYMBOL_CAP, OutlineTrigger, format_clamped_slice_note, logical_line_count,
-    number_source_lines_at, parse_optional_bool, plural, serve_slice, truncate_batch_output,
-    truncate_chars_ellipsis, truncate_output,
+    HINT_SYMBOL_CAP, MAX_OUTPUT_LENGTH, OutlineTrigger, cut_fenced_with_suffix, cut_to_byte_budget,
+    format_clamped_slice_note, logical_line_count, number_source_lines_at, parse_optional_bool,
+    plural, serve_slice_bounded, truncate_batch_output_bounded, truncate_chars_ellipsis,
 };
 use crate::protocol::ToolResult;
 
@@ -41,6 +41,7 @@ pub(crate) fn handle_markdown_file_view(
     project_root: &Path,
     config: &Config,
     settings: &NodeConfig,
+    budget: NodeOutputBudget,
     raw_path: &str,
     selector: Option<FileLineSelector>,
     args: &Value,
@@ -49,9 +50,9 @@ pub(crate) fn handle_markdown_file_view(
         return ToolResult::error(msg);
     }
     match load_markdown(project_root, config, raw_path) {
-        Ok((rel_path, content)) => {
-            render_markdown_file_view(&rel_path, &content, settings, selector, args)
-        }
+        Ok((rel_path, content)) => render_markdown_file_view_with_budget(
+            &rel_path, &content, settings, budget, selector, args,
+        ),
         Err(refused) => refused,
     }
 }
@@ -62,14 +63,20 @@ pub(crate) fn handle_markdown_sections(
     project_root: &Path,
     config: &Config,
     large_file_limit: usize,
+    budget: NodeOutputBudget,
     raw_path: &str,
     queries: &[&str],
     include_code: bool,
 ) -> ToolResult {
     match load_markdown(project_root, config, raw_path) {
-        Ok((rel_path, content)) => {
-            render_markdown_sections(&rel_path, &content, large_file_limit, queries, include_code)
-        }
+        Ok((rel_path, content)) => render_markdown_sections_with_budget(
+            &rel_path,
+            &content,
+            large_file_limit,
+            budget,
+            queries,
+            include_code,
+        ),
         Err(refused) => refused,
     }
 }
@@ -100,10 +107,11 @@ fn load_markdown(
     }
 }
 
-fn render_markdown_sections(
+fn render_markdown_sections_with_budget(
     rel_path: &str,
     content: &str,
     large_file_limit: usize,
+    budget: NodeOutputBudget,
     queries: &[&str],
     include_code: bool,
 ) -> ToolResult {
@@ -169,9 +177,13 @@ fn render_markdown_sections(
     if missed == queries.len() {
         let mut out: Vec<String> = parts.into_iter().map(|(_, text)| text).collect();
         out.push("> Pass only `file` with `symbolsOnly: true` to list the headings.".to_string());
-        return ToolResult::not_found_text(truncate_output(&out.join("\n")));
+        return ToolResult::not_found_text(cut_to_byte_budget(
+            &out.join("\n"),
+            budget.max_bytes,
+            "\n\n... (output truncated)",
+        ));
     }
-    ToolResult::text(truncate_batch_output(&parts))
+    ToolResult::text(truncate_batch_output_bounded(&parts, budget.max_bytes))
 }
 
 /// One section: its numbered lines, or, past `large_file_limit` (`0` disables),
@@ -270,10 +282,11 @@ fn admission_error_result(raw_path: &str, err: AdmissionError) -> ToolResult {
     }
 }
 
-fn render_markdown_file_view(
+fn render_markdown_file_view_with_budget(
     rel_path: &str,
     content: &str,
     settings: &NodeConfig,
+    budget: NodeOutputBudget,
     selector: Option<FileLineSelector>,
     args: &Value,
 ) -> ToolResult {
@@ -327,7 +340,12 @@ fn render_markdown_file_view(
             outline_trigger,
             FILE_MODE_MAX_LINES,
         );
-        return ToolResult::text(truncate_output(&rendered));
+        let text = if rendered.len() > budget.max_bytes {
+            cut_fenced_with_suffix(&rendered, budget.max_bytes, "\n\n... (output truncated)")
+        } else {
+            rendered
+        };
+        return ToolResult::text(text);
     }
 
     if !has_positive_offset && !has_positive_limit && exceeds_large && !sections.is_empty() {
@@ -340,7 +358,12 @@ fn render_markdown_file_view(
             OutlineTrigger::LargeFileAuto,
             FILE_MODE_MAX_LINES,
         );
-        return ToolResult::text(truncate_output(&rendered));
+        let text = if rendered.len() > budget.max_bytes {
+            cut_fenced_with_suffix(&rendered, budget.max_bytes, "\n\n... (output truncated)")
+        } else {
+            rendered
+        };
+        return ToolResult::text(text);
     }
 
     let file_lines: Vec<&str> = body.lines().collect();
@@ -361,7 +384,25 @@ fn render_markdown_file_view(
         ));
     }
 
-    let slice = serve_slice(&file_lines, offset, limit, logical_lines, settings, true);
+    let file_view_cap = budget.max_bytes;
+    let raw_slice_limit = budget.slice_max_bytes;
+    let slice_limit = if file_view_cap < MAX_OUTPUT_LENGTH {
+        // Reserve header + clamped-slice note (with up to 3 quoted headings) so
+        // `serve_slice_bounded` keeps its `offset` pagination footer intact.
+        let overhead = header.len() + 2 + 380;
+        raw_slice_limit.min(file_view_cap.saturating_sub(overhead).max(400))
+    } else {
+        raw_slice_limit
+    };
+    let slice = serve_slice_bounded(
+        &file_lines,
+        offset,
+        limit,
+        logical_lines,
+        settings,
+        true,
+        slice_limit,
+    );
     let end_idx = slice.end;
     let complete = offset == 1 && end_idx == total;
 
@@ -397,7 +438,49 @@ fn render_markdown_file_view(
             ));
         }
     }
-    ToolResult::text(truncate_output(&out.join("\n")))
+    let joined = out.join("\n");
+    let final_text = if joined.len() > file_view_cap {
+        cut_fenced_with_suffix(&joined, file_view_cap, "\n\n... (output truncated)")
+    } else {
+        joined
+    };
+    ToolResult::text(final_text)
+}
+
+#[cfg(test)]
+fn render_markdown_sections(
+    rel_path: &str,
+    content: &str,
+    large_file_limit: usize,
+    queries: &[&str],
+    include_code: bool,
+) -> ToolResult {
+    render_markdown_sections_with_budget(
+        rel_path,
+        content,
+        large_file_limit,
+        NodeConfig::default().resolve_output_budget(None),
+        queries,
+        include_code,
+    )
+}
+
+#[cfg(test)]
+fn render_markdown_file_view(
+    rel_path: &str,
+    content: &str,
+    settings: &NodeConfig,
+    selector: Option<FileLineSelector>,
+    args: &Value,
+) -> ToolResult {
+    render_markdown_file_view_with_budget(
+        rel_path,
+        content,
+        settings,
+        settings.resolve_output_budget(None),
+        selector,
+        args,
+    )
 }
 
 fn format_markdown_header(rel_path: &str, logical_lines: usize, heading_count: usize) -> String {
@@ -942,10 +1025,12 @@ mod tests {
         );
 
         // Non-boolean `includeCode` fails closed before disk I/O.
+        let cfg = node_cfg(200);
         let bad_type = handle_markdown_file_view(
             Path::new("/nonexistent-project-root"),
             &Config::default(),
-            &node_cfg(200),
+            &cfg,
+            cfg.resolve_output_budget(None),
             "docs/missing.md",
             None,
             &serde_json::json!({"includeCode": "false"}),
@@ -1052,10 +1137,13 @@ mod tests {
         let mut cfg = Config::default();
         cfg.indexing.max_file_size = 32;
 
+        let ncfg = node_cfg(200);
+        let budget = ncfg.resolve_output_budget(None);
         let oversize = handle_markdown_file_view(
             &root,
             &cfg,
-            &node_cfg(200),
+            &ncfg,
+            budget,
             "docs/big.md",
             None,
             &serde_json::json!({}),
@@ -1070,7 +1158,8 @@ mod tests {
         let missing = handle_markdown_file_view(
             &root,
             &Config::default(),
-            &node_cfg(200),
+            &ncfg,
+            budget,
             "docs/missing.md",
             None,
             &serde_json::json!({}),
@@ -1086,7 +1175,8 @@ mod tests {
         let escaped = handle_markdown_file_view(
             &root,
             &Config::default(),
-            &node_cfg(200),
+            &ncfg,
+            budget,
             "../outside.md",
             None,
             &serde_json::json!({}),
@@ -1099,5 +1189,61 @@ mod tests {
         );
 
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn markdown_node_output_budget_preserves_pagination_footer_and_caps_all_missed() {
+        use rem_graph_core::config::NodeMaxCharsOverride;
+
+        let mut cfg = node_cfg(200);
+        cfg.max_output_chars = Some(2_000);
+        let tight = cfg.resolve_output_budget(None);
+        let long_doc = format!(
+            "# Guide\n{}\n## Section Alpha\n{}\n## Section Beta\n{}\n",
+            "intro paragraph text padding here\n".repeat(40),
+            "alpha details line\n".repeat(40),
+            "beta details line\n".repeat(40),
+        );
+        let sliced = render_markdown_file_view_with_budget(
+            "docs/very/nested/architecture/overview-guide.md",
+            &long_doc,
+            &cfg,
+            tight,
+            None,
+            &serde_json::json!({ "offset": 1, "limit": 120 }),
+        );
+        let txt = text_of(&sliced);
+        assert!(
+            txt.len() <= 2_000 && txt.contains("continue with `offset:"),
+            "tight markdown budget must stay <= 2,000 B while keeping pagination footer:\n{txt}"
+        );
+
+        // All-missed heading queries stay strictly within `budget.single_max_bytes`.
+        let huge_q = "é".repeat(120);
+        let qs: Vec<&str> = vec![huge_q.as_str(); 10];
+        let missed = render_markdown_sections_with_budget(
+            "docs/a.md",
+            "# Only\nbody\n",
+            200,
+            tight,
+            &qs,
+            true,
+        );
+        assert_eq!(missed.not_found, Some(true));
+        assert!(
+            text_of(&missed).len() <= 2_000,
+            "all-missed headings must stay <= 2,000 B: len={}",
+            text_of(&missed).len()
+        );
+
+        // Explicit `Unlimited` (`0`) restores 50 KB cap.
+        let unlim = cfg.resolve_output_budget(Some(NodeMaxCharsOverride::Unlimited));
+        let big_sec = format!("## Big\n{}\n", "line padding 1234567890\n".repeat(500));
+        let full =
+            render_markdown_sections_with_budget("docs/b.md", &big_sec, 0, unlim, &["Big"], true);
+        assert!(
+            text_of(&full).len() > 10_000 && !text_of(&full).contains("output truncated"),
+            "maxChars: 0 must restore 50 KB single-section markdown"
+        );
     }
 }

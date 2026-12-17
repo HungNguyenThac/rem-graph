@@ -625,6 +625,7 @@ fn node_file_mode_matches_golden() {
 
 #[test]
 fn rem_graph_node_markdown_matches_golden_byte_for_byte() {
+    let _env = ExploreModeEnvGuard::unset();
     let project = setup_mini_project();
     let (req, golden_resp) = load_golden("rem_graph_node_markdown");
     // Stricter than the line-set comparison: section order and bytes are ours.
@@ -763,6 +764,7 @@ fn explore_default_mode_returns_bounded_skeleton_contract() {
 }
 
 fn run_tool_case(name: &str) {
+    let _env = ExploreModeEnvGuard::unset();
     let project = setup_mini_project();
     let (req, golden_resp) = load_golden(name);
     let resp = roundtrip(project.path(), req);

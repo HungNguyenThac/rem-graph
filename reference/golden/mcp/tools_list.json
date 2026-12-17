@@ -44,9 +44,7 @@
                 "description": "Other project root"
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -84,9 +82,7 @@
                 "description": "Other project root"
               }
             },
-            "required": [
-              "symbol"
-            ]
+            "required": ["symbol"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -112,7 +108,7 @@
                 },
                 "minItems": 1,
                 "maxItems": 10,
-                "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (prefer over parallel single-symbol calls; omit top-level file across files)."
+                "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (9.6K cap, 3+ fold >120L; omit file across files)."
               },
               "includeCode": {
                 "type": "boolean",
@@ -150,6 +146,11 @@
                 "type": "number",
                 "description": "Enclosing line for single symbol."
               },
+              "maxChars": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Byte cap (9600; 0=50000; 2000-50000)."
+              },
               "projectPath": {
                 "type": "string",
                 "description": "Other project root"
@@ -180,10 +181,7 @@
               },
               "mode": {
                 "type": "string",
-                "enum": [
-                  "full",
-                  "skeleton"
-                ],
+                "enum": ["full", "skeleton"],
                 "description": "Default: skeleton (or [explore] default_mode)."
               },
               "maxChars": {
@@ -196,9 +194,7 @@
                 "description": "Other project root"
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -226,10 +222,7 @@
                 "default": 5
               },
               "maxSnippetLines": {
-                "type": [
-                  "number",
-                  "null"
-                ],
+                "type": ["number", "null"],
                 "description": "Lines/hit (0: locations; null: full chunk).",
                 "default": 0
               },
@@ -238,9 +231,7 @@
                 "description": "Other project root"
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "annotations": {
             "readOnlyHint": true,
