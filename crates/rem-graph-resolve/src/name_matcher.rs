@@ -3292,6 +3292,12 @@ pub fn match_by_qualified_name(
     {
         return crate::cpp_namespaces::match_cpp_global_name(reference, context);
     }
+    // A leading `::` in Rust names an extern/workspace crate root exclusively
+    // (handled by `resolve_rust_path_reference`) and must never partial-suffix
+    // match an unrelated `AnyType::member` or nested `outer::Enum::Variant`.
+    if reference.language == Language::Rust && reference.reference_name.starts_with("::") {
+        return None;
+    }
 
     let mut candidates = context.get_nodes_by_qualified_name_shared(&reference.reference_name);
     // A C# `using X.Y;` names a namespace: one the project declares, else it
@@ -16282,5 +16288,38 @@ mod tests {
         let ctx = Ctx::default().lower("vue", vec![statement]);
         let reference = refv("vue", EdgeKind::Calls, "src/App.vue", Language::Vue, 6);
         assert_eq!(match_fuzzy(&reference, &ctx), None);
+    }
+
+    #[test]
+    fn rust_leading_colon_paths_never_partial_suffix_match_arbitrary_members() {
+        let method = mk(
+            "method:PolyMesh::new",
+            NodeKind::Method,
+            "new",
+            "PolyMesh::new",
+            "crates/core/src/mesh.rs",
+            Language::Rust,
+        );
+        let nested_variant = mk(
+            "enum:outer::Mode::Fast",
+            NodeKind::EnumMember,
+            "Fast",
+            "outer::Mode::Fast",
+            "crates/core/src/mode.rs",
+            Language::Rust,
+        );
+        let ctx = Ctx::default()
+            .name("new", vec![method])
+            .name("Fast", vec![nested_variant]);
+        let r_single = refv("::new", EdgeKind::Calls, "src/main.rs", Language::Rust, 10);
+        assert_eq!(match_by_qualified_name(&r_single, &ctx), None);
+        let r_double = refv(
+            "::Mode::Fast",
+            EdgeKind::References,
+            "src/main.rs",
+            Language::Rust,
+            11,
+        );
+        assert_eq!(match_by_qualified_name(&r_double, &ctx), None);
     }
 }

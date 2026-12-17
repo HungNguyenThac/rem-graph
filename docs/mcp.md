@@ -109,8 +109,8 @@ is rejected so user-wide configs are never modified). Running
 `rem-graph install --target=codex --yes` from the project root writes:
 
 - `<project>/.codex/config.toml` (MCP server entry);
-- `<project>/AGENTS.md` (managed RemGraph instructions block);
-- `<project>/.agents/skills/rem-graph` (embedded skill) and project-local hooks.
+- `<project>/AGENTS.md` (compact managed RemGraph instructions block);
+- project-local hooks (`.codex/hooks.json`, unless `--no-hooks`); pass `--with-skill` to also install `<project>/.agents/skills/rem-graph` (opt-in authoring/recovery skill).
 
 `--print-config=codex` prints the project snippet without writing. `rem-graph
 uninstall --target=codex` removes only local RemGraph markers/files and never
@@ -357,20 +357,20 @@ so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
 
 ## All 12 Tools
 
-| Tool                 | Purpose                                                                                                                                                                                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rem_graph_explore`  | How code connects: blast radius + relationship map + dynamic-dispatch boundaries + a source-free skeleton by default, or verbatim source with `mode: "full"` (output is size-adaptive to project scale).                                                |
-| `rem_graph_search`   | Qualified `Type::method` / `Class.method` lookup, `terms.json` domain-phrase resolution, and FTS5 + multi-signal scored symbol search (locations only + batch-read hint).                                                                               |
-| `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]` with `file#Symbol` pins, overload cap, streaming 24,000-char batch cap, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first).                    |
-| `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                                                                                                                                             |
-| `rem_graph_callees`  | Targets a symbol calls.                                                                                                                                                                                                                                 |
-| `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                                                                                                                                           |
-| `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                                                                                                                                           |
-| `rem_graph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal. |
-| `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                                                                                                                                            |
-| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export; always includes PageRank centrality over MCP (accepts only `projectPath`; `--no-centrality` is CLI-only).                                                                                                   |
-| `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names, `matched` terms, and `batchRead` hints (default `maxSnippetLines: 0`; optional snippets); graph neighbors of a spelled name.                                     |
-| `rem_graph_flow`     | The project's declared business flows: compact 1-line list, `query`-filtered subset, or one flow's skeleton via `id` (listed in `tools/list` when the default project declares flows).                                                                  |
+| Tool                 | Purpose                                                                                                                                                                                                                                                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rem_graph_explore`  | How code connects: blast radius + relationship map + dynamic-dispatch boundaries + a source-free skeleton by default, or verbatim source with `mode: "full"` (output is size-adaptive to project scale).                                                                      |
+| `rem_graph_search`   | Qualified `Type::method` / `Class.method` lookup, `terms.json` domain-phrase resolution, and FTS5 + multi-signal scored symbol search (locations only + batch-read hint).                                                                                                     |
+| `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]` with `file#Symbol` pins, overload cap, 9,600-char inline-safe cap, auto-fold for >120-line bodies in 3+ batches, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first). |
+| `rem_graph_callers`  | Direct callers of a symbol (actual calls/references/instantiations; omits import-only files by default unless `includeImports: true`).                                                                                                                                        |
+| `rem_graph_callees`  | Targets a symbol calls.                                                                                                                                                                                                                                                       |
+| `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                                                                                                                                                                 |
+| `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                                                                                                                                                                 |
+| `rem_graph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal.                       |
+| `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                                                                                                                                                                  |
+| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export; always includes PageRank centrality over MCP (accepts only `projectPath`; `--no-centrality` is CLI-only).                                                                                                                         |
+| `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names, `matched` terms, and `batchRead` hints (default `maxSnippetLines: 0`; optional snippets); graph neighbors of a spelled name.                                                           |
+| `rem_graph_flow`     | The project's declared business flows: compact 1-line list, `query`-filtered lookup (returns clear top-1 flow's full steps inline in 1 turn), or one flow's skeleton via `id` (listed in `tools/list` when the default project declares flows).                               |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
@@ -704,14 +704,19 @@ reach an agent through the tools it already calls, with no extra call:
   compact 1-line-per-flow list (``- `id` title (state)``) via a single batched
   4-column lookup without over-marking answer files; with `query` (mutually
   exclusive with `id`) it runs a deterministic multi-field scorer (`id`, `title`,
-  `phrases`, `description`, honoring `[terms] ignore_diacritics`), appends a
-  one-line description (≤ 120 chars) when `≤ 10` flows match, and returns
-  not-found on zero matches; with `id` it prints the skeleton, as `rem-graph
-flows show` prints it. With `id`, `detail: "outline"` keeps the title,
+  `phrases`, `description`, honoring `[terms] ignore_diacritics`): when one flow
+  clearly dominates (exact `id` match, a strong single match, or a strong top-1
+  lead over rank 2) it returns that top-1 flow's skeleton inline in 1 turn
+  (honoring `detail`, plus up to 5 compact other matching flows) instead of
+  forcing a second `id` round-trip; otherwise it returns the filtered list
+  (appending a one-line description ≤ 120 chars when `≤ 10` flows match) and
+  returns not-found on zero matches; with `id` it prints the skeleton, as
+  `rem-graph flows show` prints it. With `id` or an inline `query` match,
+  `detail: "outline"` keeps the title,
   description, every step's role, name, place or state, `via` and the related
   flows, leaves out notes and signatures, and ends by saying how to read the
   whole flow. `detail` defaults to `"full"`; any value other than those two is
-  an error, and the list ignores it;
+  an error, and the unfiltered/ambiguous list ignores it;
 - `rem_graph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.
@@ -836,8 +841,8 @@ CLI `rem-graph search --json`) or `symbols` (an array of 1–10
 names/`file#Symbol`/IDs in one call; mutually exclusive with `symbol` and
 `line`; for cross-file sibling batching such as `PageA.tsx#PageA`,
 `PageB.tsx#PageB`, omit top-level `file` because it intersects with every entry,
-and pass `trail: false` when reading 3+ large pages near the 24,000-character
-cap). `includeCode` defaults to `true` (must be a boolean; pass
+and pass `trail: false` when reading 3+ large bodies within the 9,600-character
+inline-safe cap). `includeCode` defaults to `true` (must be a boolean; pass
 `includeCode: false` for location, signature, and trail only in symbol mode, or
 for the symbol map / heading outline in file mode when no positive `offset`,
 `limit`, `line`, or line selector is given). `file` pins overloaded definitions
@@ -854,9 +859,16 @@ are capped before reading disk or querying trails: a single `symbol` with more
 than 10 definitions, or a batch entry with more than 3 definitions, returns a
 compact location list (at most 12 rows plus a pin hint) instead of dumping
 files. Batch `symbols` calls deduplicate by `node.id`, stream within a
-24,000-character budget (stopping cleanly at target boundaries with a footer
-listing any omitted targets), and compute staleness, flow, and term labels only
-for nodes actually rendered. Each symbol's caller/callee trail is grouped by
+9,600-character inline-safe budget (stopping cleanly at target boundaries with a
+footer listing any omitted targets, auto-folding >120-line or >4.8 KB fresh
+bodies into numbered head + omission marker + tail when batching 3+ targets, and
+fitting any `### Business flows` footer within the same budget so client
+harnesses keep responses inline; single `symbol` calls also obey the 9,600-byte
+inline cap with a closed fence and `file` + `offset`/`limit` continuation;
+override per call via `maxChars`, per session via `REM_GRAPH_NODE_MAX_CHARS`, or
+per project via `[node] max_output_chars` — `0` restores the 50,000-byte ceiling
+and disables smart-folding), and compute staleness,
+flow, and term labels only for nodes actually rendered. Each symbol's caller/callee trail is grouped by
 file (`path: sym:line, …`), omits edges between symbols queried in the same
 batch before applying the 8-entry cap, and can be suppressed with `trail: false`.
 Containers (classes, interfaces) render a member outline whose footer suggests a
@@ -885,14 +897,17 @@ response ends with a note naming the clamp, the `offset` to continue from, and
 up to three symbols (headings, for Markdown) to read by name. A name is offered
 only when it starts in the withheld part, or is the callable or section cut in
 two, and reading it stays within the ceiling (a type answers with its member
-list); a source file changed since its last sync gets none. A slice also stops
-at 45,000 bytes of numbered lines, with the same note; a single line longer than
-that is cut. A request that only overshoots the end of the file is not clamped.
-`max_slice_lines = 0` removes the ceiling, up to the 2,000-line cap, and the
-byte bound for source files (Markdown keeps it); a value that is not a
-non-negative integer makes the whole `[node]` section fall back to its defaults
-with a warning. The ceiling does not apply to calls without `limit`, which
-`large_file_lines` governs.
+list); a source file changed since its last sync gets none. A slice also obeys
+the active inline output ceiling (default 9,600 bytes total / up to 8,600 bytes
+of numbered lines, or 45,000 bytes when `maxChars: 0` / `[node] max_output_chars = 0` /
+`REM_GRAPH_NODE_MAX_CHARS=0`), with the same continuation note; a single line
+longer than the byte limit is cut. A request that only overshoots the end of the
+file is not clamped. `max_slice_lines = 0` removes the 200-line ceiling (up to
+the 2,000-line cap) while keeping the active byte ceiling unless `max_output_chars = 0`
+or `maxChars: 0` is also set (Markdown always keeps its byte bound); a value
+that is not a non-negative integer makes the whole `[node]` section fall back to
+its defaults with a warning. The line ceiling does not apply to calls without
+`limit`, which `large_file_lines` governs.
 
 Source symbol maps omit function and method signatures by default. Set
 `fullSignatures: true` to include them (up to 120 characters). Single-line
@@ -903,7 +918,8 @@ lines fail closed and omit the RHS. Reading a symbol still returns its source,
 including call arguments. In a file with more than 20 symbols besides imports,
 the map counts instead of listing the properties, fields and enum members
 declared inside a type it does list; call `rem_graph_node` with that type's name
-and the file to see them. The rows stop at 2,000 or 45,000 bytes, and the map
+and the file to see them. The rows stop at 2,000 or 8,600 bytes by default (or
+45,000 bytes when `[node] max_output_chars = 0` / `REM_GRAPH_NODE_MAX_CHARS=0`), and the map
 then says how many are left and the line they start at. The dependents note
 names up to four files in path order; a view starting past line 1 (`offset`, a
 `path:start-end` selector, or a code-mode `line > 1` fallback) gives only their
@@ -935,7 +951,11 @@ with an exact project-relative path or suffix to select one definition. A
 non-matching filter is disclosed and falls back to all definitions instead of
 returning a misleading empty result. Caller/callee limits apply per definition;
 when a cap hides rows, the response reports `Showing N of M` and tells the host
-to widen `limit` (up to 100).
+to widen `limit` (up to 100). `rem_graph_callers` returns actual call,
+reference, and instantiation sites and omits import-only files by default
+(reporting an omitted count when non-zero); pass `includeImports: true` to list
+import-only files in a separate `Import-only` subsection (or use
+`rem_graph_impact` for full transitive dependents including imports).
 
 **`rem_graph_impact`** returns the transitive incoming dependency set — every
 symbol that would break if the queried symbol changed. Use it before a refactor

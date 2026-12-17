@@ -1308,6 +1308,47 @@ impl Store {
         Ok(out)
     }
 
+    /// Distinct `file_path` values of source nodes connected to any of
+    /// `target_ids` via an `imports` edge. Projection-only query (zero full
+    /// `Node` hydration) used by `rem_graph_callers` / CLI `callers` when
+    /// `include_imports` is false to count omitted import-only files and track
+    /// drift-safety paths without loading every importing `File` node.
+    pub fn importing_source_file_paths(
+        &self,
+        target_ids: &[&str],
+    ) -> rusqlite::Result<Vec<String>> {
+        if target_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique: Vec<&str> = target_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE.saturating_sub(1).max(1);
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut out: Vec<String> = Vec::new();
+        for chunk in unique.chunks(chunk_size) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT DISTINCT n.file_path \
+                 FROM edges e \
+                 JOIN nodes n ON n.id = e.source \
+                 WHERE e.kind = 'imports' AND e.target IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let params: Vec<&dyn ToSql> = chunk.iter().map(|id| id as &dyn ToSql).collect();
+            let mut rows = stmt.query(params.as_slice())?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                if seen.insert(path.clone()) {
+                    out.push(path);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Remember that this layer's working tree has `path` at `size` and
     /// `modified_at`, for a file whose content the sync found unchanged.
     /// Stats are a fact about a checkout (`file_stats`), not about content: a
@@ -1369,6 +1410,36 @@ impl Store {
             .prepare_cached("SELECT * FROM files WHERE path = ?")?
             .query_row([file_path], row_to_file)
             .optional()
+    }
+
+    /// Batched 2-column projection of [`Self::file_by_path`] returning
+    /// `path -> content_hash` for all present indexed paths in one chunked SQL
+    /// round-trip (avoids N+1 queries and skips `file_stats` subqueries).
+    pub fn file_hashes_by_paths<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> rusqlite::Result<HashMap<String, String>> {
+        let mut unique: Vec<&str> = paths.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        if unique.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut out = HashMap::with_capacity(unique.len());
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql =
+                format!("SELECT path, content_hash FROM files WHERE path IN ({placeholders})");
+            let params = chunk.iter().map(|p| p as &dyn ToSql).collect::<Vec<_>>();
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let mut rows = stmt.query(params.as_slice())?;
+            while let Some(row) = rows.next()? {
+                out.insert(row.get(0)?, row.get(1)?);
+            }
+        }
+        Ok(out)
     }
 
     /// The indexed paths `path` names, in path order: that exact path, else
@@ -2521,7 +2592,7 @@ impl Store {
         // a row read only for the ones chosen (W5-08): the same rows, the
         // same order.
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, reference_name, reference_kind FROM unresolved_refs \
+            "SELECT id, reference_name, reference_kind, language FROM unresolved_refs \
              WHERE instr(reference_name, '.') > 0 OR instr(reference_name, ':') > 0 ORDER BY id",
         )?;
         let rows = stmt
@@ -2532,12 +2603,22 @@ impl Store {
                 } else {
                     parse_edge_kind(raw_kind)?
                 };
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, kind))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    kind,
+                    row.get::<_, String>(3)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (index, (_, name, kind)) in rows.iter().enumerate() {
-            let tail = reference_name_tail(name, *kind);
+        for (index, (_, name, kind, language)) in rows.iter().enumerate() {
+            let effective = if language == Language::Rust.as_str() {
+                rem_graph_core::types::strip_rust_turbofish(name)
+            } else {
+                std::borrow::Cow::Borrowed(name.as_str())
+            };
+            let tail = reference_name_tail(&effective, *kind);
             if tail != *name && names.contains(tail.as_str()) {
                 buckets.entry(tail).or_default().push(index);
             }
@@ -2816,7 +2897,8 @@ impl Store {
     /// `edges` reads every row of the store, so a query never asks for them.
     pub fn file_count(&self) -> rusqlite::Result<i64> {
         self.conn
-            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+            .prepare_cached("SELECT COUNT(*) FROM files")?
+            .query_row([], |row| row.get(0))
     }
 
     /// Total visible edges in the current layer lens.
@@ -2965,11 +3047,8 @@ impl Store {
     /// Ports `getMetadata` from `upstream db/queries.ts:1798-1804`.
     pub fn get_project_metadata(&self, key: &str) -> rusqlite::Result<Option<String>> {
         self.conn
-            .query_row(
-                "SELECT value FROM project_metadata WHERE key = ?",
-                [key],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT value FROM project_metadata WHERE key = ?")?
+            .query_row([key], |row| row.get(0))
             .optional()
     }
 
@@ -3951,8 +4030,13 @@ pub(crate) fn retry_keys(
     raw_kind: &str,
     language: &str,
 ) -> rusqlite::Result<RetryKeys> {
-    let tail = if name.contains(['.', ':']) {
-        let tail = reference_name_tail_of(name, edge_kind_of(raw_kind)?);
+    let effective = if language == Language::Rust.as_str() {
+        rem_graph_core::types::strip_rust_turbofish(name)
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    let tail = if effective.contains(['.', ':']) || effective.as_ref() != name {
+        let tail = reference_name_tail_of(&effective, edge_kind_of(raw_kind)?);
         (tail != name).then(|| tail.to_string())
     } else {
         None
@@ -8180,5 +8264,76 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retry_keys_strips_rust_turbofish_so_parked_calls_wake_on_incremental_sync() {
+        let k1 = retry_keys(
+            "sculta_core::boolean::boolean_op::<Vec<fn() -> u8>>",
+            "calls",
+            "rust",
+        )
+        .unwrap();
+        assert_eq!(k1.tail.as_deref(), Some("boolean_op"));
+
+        let k2 = retry_keys("sculta_core::f::<Other::Type>", "calls", "rust").unwrap();
+        assert_eq!(k2.tail.as_deref(), Some("f"));
+
+        let k3 = retry_keys("my_crate::f::<{ N > 0 }>", "calls", "rust").unwrap();
+        assert_eq!(k3.tail.as_deref(), Some("f"));
+
+        let k4 = retry_keys("bare_fn::<u32>", "calls", "rust").unwrap();
+        assert_eq!(k4.tail.as_deref(), Some("bare_fn"));
+    }
+
+    #[test]
+    fn file_hashes_by_paths_batches_across_chunk_boundary_and_deduplicates() {
+        let db_path = temp_db_path("file_hashes_by_paths");
+        let store = Store::open(&db_path).unwrap();
+        let total = SQLITE_PARAM_CHUNK_SIZE + 5;
+        let mut paths = Vec::with_capacity(total + 2);
+        for idx in 0..total {
+            let path = format!("src/f{idx:04}.ts");
+            let hash = format!("hash-{idx:04}");
+            store
+                .upsert_file(&FileRecord {
+                    path: path.clone(),
+                    content_hash: hash,
+                    language: Language::TypeScript,
+                    size: 10,
+                    modified_at: 1,
+                    indexed_at: 1,
+                    node_count: 1,
+                    errors: Vec::new(),
+                    generated: false,
+                })
+                .unwrap();
+            paths.push(path);
+        }
+        paths.push("src/f0000.ts".to_string()); // duplicate
+        paths.push("src/missing.ts".to_string()); // absent
+
+        let got = store
+            .file_hashes_by_paths(paths.iter().map(String::as_str))
+            .unwrap();
+        assert_eq!(got.len(), total);
+        assert_eq!(
+            got.get("src/f0000.ts").map(String::as_str),
+            Some("hash-0000")
+        );
+        assert_eq!(
+            got.get(&format!("src/f{:04}.ts", total - 1))
+                .map(String::as_str),
+            Some(format!("hash-{:04}", total - 1).as_str())
+        );
+        assert!(!got.contains_key("src/missing.ts"));
+        assert!(
+            store
+                .file_hashes_by_paths(std::iter::empty())
+                .unwrap()
+                .is_empty()
+        );
+        drop(store);
+        let _ = std::fs::remove_file(&db_path);
     }
 }

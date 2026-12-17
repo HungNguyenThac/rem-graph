@@ -352,15 +352,7 @@ fn is_js_specifier_language(language: Language) -> bool {
     )
 }
 
-/// Module-path roots that always name a crate OUTSIDE the repository for a Rust
-/// `use` (#1536).
-///
-/// Keyed on stdlib roots rather than on "the path does not resolve to a file",
-/// because a workspace crate can re-export another crate's modules
-/// (`pub use pupil_core::ports;`), so `crate::ports::X` has no local file and is
-/// nonetheless entirely in-repo. Upstream measured the broader rule deleting 13
-/// real trait implementations.
-const RUST_OUT_OF_REPO_ROOTS: [&str; 4] = ["std", "core", "alloc", "proc_macro"];
+use crate::rust_scope::RUST_OUT_OF_REPO_ROOTS;
 
 /// Check if an import is external (`isExternalImport`, `import-resolver.ts:123-202`).
 fn is_external_import(
@@ -1456,7 +1448,8 @@ fn rust_use_path_is_out_of_repo(
     }
     if segments.len() >= 2 {
         let module_segments = &segments[..segments.len() - 1];
-        if resolve_rust_module_file(module_segments, &reference.file_path, context).is_some() {
+        if resolve_rust_local_module_file(module_segments, &reference.file_path, context).is_some()
+        {
             return false;
         }
     }
@@ -2062,6 +2055,16 @@ pub fn resolve_via_import(
         return None;
     }
 
+    // Rust qualified path: resolve `crate::m::Item`, `self::sub::Item`,
+    // `super::m::func`, or workspace cross-crate `my_crate::m::Item` /
+    // `my_crate::Type::assoc` without needing caller-file import mappings
+    // or disk reads.
+    if reference.language == Language::Rust && reference.reference_name.contains("::") {
+        if let Some(rust_result) = resolve_rust_path_reference(reference, context) {
+            return Some(rust_result);
+        }
+    }
+
     let imports = context.get_import_mappings(&reference.file_path, reference.language);
     if imports.is_empty() && !context.is_file_readable(&reference.file_path) {
         return None;
@@ -2099,15 +2102,6 @@ pub fn resolve_via_import(
         }
         if let Some(py_mod) = resolve_python_absolute_module(reference, context) {
             return Some(py_mod);
-        }
-    }
-
-    // Rust qualified path: resolve the module prefix of `crate::m::Item` /
-    // `self::sub::Item` / `super::m::func` to a file, then find the leaf symbol
-    // (import-resolver.ts:1243-1248).
-    if reference.language == Language::Rust && reference.reference_name.contains("::") {
-        if let Some(rust_result) = resolve_rust_path_reference(reference, context) {
-            return Some(rust_result);
         }
     }
 
@@ -3621,76 +3615,304 @@ fn find_python_module_file(
         .map(|n| n.file_path.clone())
 }
 
+/// Zero-allocation check whether `qname` equals `"{owner}::{leaf}"` or ends
+/// with `"::{owner}::{leaf}"`.
+#[inline]
+fn qualified_ends_with_owner_leaf(qname: &str, owner: &str, leaf: &str) -> bool {
+    let Some(before_leaf) = qname.strip_suffix(leaf) else {
+        return false;
+    };
+    let Some(before_sep) = before_leaf.strip_suffix("::") else {
+        return false;
+    };
+    let Some(before_owner) = before_sep.strip_suffix(owner) else {
+        return false;
+    };
+    before_owner.is_empty() || before_owner.ends_with("::")
+}
+
+/// Resolve a Rust module path or bare `["crate"]` root to its `.rs` file.
+fn resolve_rust_module_or_crate_root(
+    mod_segs: &[&str],
+    from_file: &str,
+    extern_rooted: bool,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    if !extern_rooted && mod_segs == ["crate"] {
+        rust_crate_root_file(from_file, context)
+    } else {
+        resolve_rust_module_file(mod_segs, from_file, extern_rooted, context)
+    }
+}
+
 /// Rust qualified path `A::B::C` → leaf `C` in the file the module prefix
-/// `A::B` resolves to. Ports `resolveRustPathReference`.
+/// `A::B` resolves to (local `crate`/`self`/`super`/submodule or workspace
+/// crate root from `Cargo.toml`), following bounded `pub use` re-exports at
+/// module/crate roots and file top-level `use` module bindings, and falling
+/// back to `A::B::Owner::leaf` for associated items / enum variants when
+/// `segments.len() >= 3`.
 fn resolve_rust_path_reference(
     reference: &RefView,
     context: &dyn ResolutionContext,
 ) -> Option<ResolvedRef> {
-    let segments: Vec<&str> = reference
-        .reference_name
-        .split("::")
-        .filter(|s| !s.is_empty())
-        .collect();
-    if segments.len() < 2 {
-        return None;
-    }
-    let leaf = *segments.last()?;
-    let mod_segs = &segments[..segments.len() - 1];
-
-    let file = resolve_rust_module_file(mod_segs, &reference.file_path, context)?;
-    if file == reference.file_path {
-        return None;
-    }
-    let target = context
-        .get_nodes_in_file_shared(&file)
-        .into_iter()
-        .find(|n| {
-            n.name == leaf
-                && matches!(
-                    n.kind,
-                    NodeKind::Function
-                        | NodeKind::Struct
-                        | NodeKind::Union
-                        | NodeKind::Enum
-                        | NodeKind::Trait
-                        | NodeKind::TypeAlias
-                        | NodeKind::Constant
-                        | NodeKind::Method
-                        | NodeKind::Class
-                        | NodeKind::Interface
-                )
-        })?;
+    let cleaned = rem_graph_core::types::strip_rust_turbofish(&reference.reference_name);
+    let mut visited: Vec<(String, String)> = Vec::new();
+    let target_node_id = resolve_rust_path_str(
+        &cleaned,
+        &reference.file_path,
+        &reference.file_path,
+        context,
+        0,
+        &mut visited,
+    )?;
     Some(ResolvedRef {
         original: reference.clone(),
-        target_node_id: target.id.clone(),
+        target_node_id,
         confidence: 0.9,
         resolved_by: ResolvedBy::Import,
     })
 }
 
+fn resolve_rust_path_str(
+    path: &str,
+    from_file: &str,
+    origin_file: &str,
+    context: &dyn ResolutionContext,
+    depth: usize,
+    visited: &mut Vec<(String, String)>,
+) -> Option<String> {
+    const MAX_RUST_PATH_SEGMENTS: usize = 32;
+    const MAX_RUST_REEXPORT_DEPTH: usize = 4;
+    if depth > MAX_RUST_REEXPORT_DEPTH {
+        return None;
+    }
+    let extern_rooted = path.starts_with("::");
+    // Collect path segments into a fixed stack buffer (zero heap allocation).
+    let mut seg_buf = [""; MAX_RUST_PATH_SEGMENTS];
+    let mut seg_len = 0usize;
+    for seg in path.split("::").filter(|s| !s.is_empty()) {
+        if seg_len >= MAX_RUST_PATH_SEGMENTS {
+            return None;
+        }
+        seg_buf[seg_len] = seg;
+        seg_len += 1;
+    }
+    if seg_len < 2 {
+        return None;
+    }
+    let segments = &seg_buf[..seg_len];
+    // Fast O(1) rejection for `::std::...` / `::core::...` / `::alloc::...`.
+    if extern_rooted && RUST_OUT_OF_REPO_ROOTS.contains(&segments[0]) {
+        return None;
+    }
+    if depth > 0 {
+        if visited.iter().any(|(f, p)| f == from_file && p == path) {
+            return None;
+        }
+        visited.push((from_file.to_string(), path.to_string()));
+    }
+
+    // Attempt 1: `<module_path>::<item>` where `<item>` is a module-level item
+    // (`!n.qualified_name.contains("::")` excludes trait associated types and
+    // nested functions inside function bodies). Handles bare `crate::item` as
+    // well as local submodules and workspace crate roots, then follows
+    // top-level `pub use` re-exports in the resolved module/crate file.
+    let leaf = segments[seg_len - 1];
+    let mod_segs = &segments[..seg_len - 1];
+    if let Some(file) =
+        resolve_rust_module_or_crate_root(mod_segs, from_file, extern_rooted, context)
+    {
+        if file != origin_file {
+            // ponytail: linear scan over cached `nodes_in_file(&file)`; add a
+            // per-file name index on `ResolutionContext` if huge files become hot.
+            let nodes = context.nodes_in_file(&file);
+            let mut matches = nodes.iter().filter(|n| {
+                n.name == leaf
+                    && !n.qualified_name.contains("::")
+                    && matches!(
+                        n.kind,
+                        NodeKind::Function
+                            | NodeKind::Struct
+                            | NodeKind::Union
+                            | NodeKind::Enum
+                            | NodeKind::Trait
+                            | NodeKind::TypeAlias
+                            | NodeKind::Constant
+                            | NodeKind::Variable
+                            | NodeKind::Class
+                            | NodeKind::Interface
+                    )
+            });
+            if let (Some(target), None) = (matches.next(), matches.next()) {
+                return Some(target.id.clone());
+            }
+        }
+        if depth < MAX_RUST_REEXPORT_DEPTH
+            && let Some(facts) = context.source_facts(&file)
+            && let Some(reexport_path) = facts.rust_pub_reexport(leaf)
+            && let Some(resolved) = resolve_rust_path_str(
+                reexport_path,
+                &file,
+                origin_file,
+                context,
+                depth + 1,
+                visited,
+            )
+        {
+            return Some(resolved);
+        }
+    }
+
+    // Attempt 2: `<module_path>::<Owner>::<member>` for associated items or enum
+    // variants (e.g. `my_crate::Type::new`, `my_crate::m::Enum::Variant`,
+    // `crate::Type::new`), following `pub use` re-exports of `<Owner>` at the
+    // resolved module/crate root when `<Owner>` is re-exported from a submodule.
+    if seg_len >= 3 {
+        let owner = segments[seg_len - 2];
+        let owner_mod_segs = &segments[..seg_len - 2];
+        if let Some(file) =
+            resolve_rust_module_or_crate_root(owner_mod_segs, from_file, extern_rooted, context)
+        {
+            if file != origin_file {
+                let nodes = context.nodes_in_file(&file);
+                let mut matches = nodes.iter().filter(|n| {
+                    n.name == leaf
+                        && matches!(
+                            n.kind,
+                            NodeKind::Method
+                                | NodeKind::Function
+                                | NodeKind::Constant
+                                | NodeKind::Variable
+                                | NodeKind::EnumMember
+                                | NodeKind::TypeAlias
+                        )
+                        && qualified_ends_with_owner_leaf(&n.qualified_name, owner, leaf)
+                });
+                if let (Some(target), None) = (matches.next(), matches.next()) {
+                    return Some(target.id.clone());
+                }
+            }
+            if depth < MAX_RUST_REEXPORT_DEPTH
+                && let Some(facts) = context.source_facts(&file)
+                && let Some(owner_reexport) = facts.rust_pub_reexport(owner)
+            {
+                let expanded = format!("{owner_reexport}::{leaf}");
+                if let Some(resolved) = resolve_rust_path_str(
+                    &expanded,
+                    &file,
+                    origin_file,
+                    context,
+                    depth + 1,
+                    visited,
+                ) {
+                    return Some(resolved);
+                }
+            }
+        }
+    }
+
+    // Attempt 3: expand a file top-level `use` binding for `segments[0]`
+    // (e.g. `use sculta_core::render;` + `render::render_quad_png_bytes()`,
+    // `use sculta_core::render as r;` + `r::render_quad_png_bytes()`, or
+    // `use sculta_core::PolyMesh;` + `PolyMesh::new()`).
+    if depth == 0
+        && !extern_rooted
+        && !matches!(segments[0], "crate" | "self" | "super")
+        && !RUST_OUT_OF_REPO_ROOTS.contains(&segments[0])
+        && let Some(facts) = context.source_facts(from_file)
+        && let Some(bound_prefix) = facts.rust_top_level_use_binding(segments[0])
+    {
+        let bound_root = bound_prefix
+            .trim_start_matches("::")
+            .split("::")
+            .next()
+            .unwrap_or_default();
+        if !RUST_OUT_OF_REPO_ROOTS.contains(&bound_root) {
+            let mut expanded = String::with_capacity(bound_prefix.len() + path.len());
+            expanded.push_str(bound_prefix);
+            for seg in &segments[1..] {
+                expanded.push_str("::");
+                expanded.push_str(seg);
+            }
+            return resolve_rust_path_str(
+                &expanded,
+                from_file,
+                origin_file,
+                context,
+                depth + 1,
+                visited,
+            );
+        }
+    }
+
+    None
+}
+
 /// The crate-root directory (holds `lib.rs`/`main.rs`), walking up from a file.
-/// Paths are project-relative POSIX. Ports `rustCrateRootDir`.
+/// Paths are project-relative POSIX. Uses one reusable scratch buffer instead
+/// of allocating two `String`s per ancestor directory.
 fn rust_crate_root_dir(from_file: &str, context: &dyn ResolutionContext) -> Option<String> {
-    let mut dir = pathutil::dirname(from_file);
+    let mut dir = from_file.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut probe = String::with_capacity(dir.len() + 8);
     for _ in 0..64 {
-        let lib = if dir.is_empty() {
-            "lib.rs".to_string()
-        } else {
-            format!("{dir}/lib.rs")
-        };
-        let main = if dir.is_empty() {
-            "main.rs".to_string()
-        } else {
-            format!("{dir}/main.rs")
-        };
-        if context.file_exists(&lib) || context.file_exists(&main) {
-            return Some(dir);
+        probe.clear();
+        if !dir.is_empty() {
+            probe.push_str(dir);
+            probe.push('/');
+        }
+        let base_len = probe.len();
+        probe.push_str("lib.rs");
+        if context.file_exists(&probe) {
+            return Some(dir.to_string());
+        }
+        probe.truncate(base_len);
+        probe.push_str("main.rs");
+        if context.file_exists(&probe) {
+            return Some(dir.to_string());
         }
         if dir.is_empty() {
             return None;
         }
-        dir = pathutil::dirname(&dir);
+        dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+    None
+}
+
+/// The crate-root file (`lib.rs` or `main.rs`) for `from_file`, in one upward walk.
+///
+/// Crate roots themselves (`lib.rs`, `main.rs`, and binary targets under `src/bin/`)
+/// are their own crate roots — a dual lib+bin package's `src/main.rs` must never
+/// resolve `crate::Type::assoc` into `src/lib.rs`.
+fn rust_crate_root_file(from_file: &str, context: &dyn ResolutionContext) -> Option<String> {
+    let base = pathutil::basename(from_file);
+    if matches!(base, "lib.rs" | "main.rs")
+        || from_file.starts_with("src/bin/")
+        || from_file.contains("/src/bin/")
+    {
+        return Some(from_file.to_string());
+    }
+    let mut dir = from_file.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut probe = String::with_capacity(dir.len() + 8);
+    for _ in 0..64 {
+        probe.clear();
+        if !dir.is_empty() {
+            probe.push_str(dir);
+            probe.push('/');
+        }
+        let base_len = probe.len();
+        probe.push_str("lib.rs");
+        if context.file_exists(&probe) {
+            return Some(probe);
+        }
+        probe.truncate(base_len);
+        probe.push_str("main.rs");
+        if context.file_exists(&probe) {
+            return Some(probe);
+        }
+        if dir.is_empty() {
+            return None;
+        }
+        dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
     }
     None
 }
@@ -3711,8 +3933,57 @@ fn rust_self_module_dir(from_file: &str) -> String {
     }
 }
 
-/// Walk module segments to the leaf module's file. Ports `resolveRustModuleFile`.
-fn resolve_rust_module_file(
+/// Walk relative Rust module segments beneath `start_dir` (`{seg}.rs` or `{seg}/mod.rs`)
+/// using a single reusable path buffer (zero per-segment heap allocations).
+fn resolve_rust_segments_under(
+    start_dir: Option<String>,
+    rest: &[&str],
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    let mut buf = start_dir?;
+    if rest.is_empty() {
+        return None;
+    }
+    let extra: usize = rest.iter().map(|s| s.len() + 1).sum::<usize>() + 8;
+    buf.reserve(extra);
+    let mut matched_len: Option<usize> = None;
+    let mut matched_is_mod = false;
+    for &seg in rest {
+        if matches!(seg, "self" | "crate" | "super") {
+            continue;
+        }
+        if !buf.is_empty() {
+            buf.push('/');
+        }
+        buf.push_str(seg);
+        let seg_end = buf.len();
+
+        buf.push_str(".rs");
+        if context.file_exists(&buf) {
+            matched_len = Some(seg_end);
+            matched_is_mod = false;
+        } else {
+            buf.truncate(seg_end);
+            buf.push_str("/mod.rs");
+            if context.file_exists(&buf) {
+                matched_len = Some(seg_end);
+                matched_is_mod = true;
+            } else {
+                return None;
+            }
+        }
+        buf.truncate(seg_end);
+    }
+    let end = matched_len?;
+    buf.truncate(end);
+    buf.push_str(if matched_is_mod { "/mod.rs" } else { ".rs" });
+    Some(buf)
+}
+
+/// Walk module segments to a file strictly within the caller's own crate
+/// (`crate::`, `self::`, `super::`, or local submodules). Never consults
+/// cross-crate workspace manifests.
+fn resolve_rust_local_module_file(
     segments: &[&str],
     from_file: &str,
     context: &dyn ResolutionContext,
@@ -3720,45 +3991,20 @@ fn resolve_rust_module_file(
     if segments.is_empty() {
         return None;
     }
-    let resolve_under = |start_dir: Option<String>, rest: &[&str]| -> Option<String> {
-        let mut dir = start_dir?;
-        let mut target_file: Option<String> = None;
-        for seg in rest {
-            if matches!(*seg, "self" | "crate" | "super") {
-                continue;
-            }
-            let as_file = if dir.is_empty() {
-                format!("{seg}.rs")
-            } else {
-                format!("{dir}/{seg}.rs")
-            };
-            let as_mod = if dir.is_empty() {
-                format!("{seg}/mod.rs")
-            } else {
-                format!("{dir}/{seg}/mod.rs")
-            };
-            if context.file_exists(&as_file) {
-                target_file = Some(as_file);
-            } else if context.file_exists(&as_mod) {
-                target_file = Some(as_mod);
-            } else {
-                return None;
-            }
-            dir = if dir.is_empty() {
-                (*seg).to_string()
-            } else {
-                format!("{dir}/{seg}")
-            };
-        }
-        target_file
-    };
-
     let first = segments[0];
     if first == "crate" {
-        return resolve_under(rust_crate_root_dir(from_file, context), &segments[1..]);
+        return resolve_rust_segments_under(
+            rust_crate_root_dir(from_file, context),
+            &segments[1..],
+            context,
+        );
     }
     if first == "self" {
-        return resolve_under(Some(rust_self_module_dir(from_file)), &segments[1..]);
+        return resolve_rust_segments_under(
+            Some(rust_self_module_dir(from_file)),
+            &segments[1..],
+            context,
+        );
     }
     if first == "super" {
         let supers = segments.iter().take_while(|s| **s == "super").count();
@@ -3766,11 +4012,53 @@ fn resolve_rust_module_file(
         for _ in 0..supers {
             dir = dir.filter(|d| !d.is_empty()).map(|d| pathutil::dirname(&d));
         }
-        return resolve_under(dir, &segments[supers..]);
+        return resolve_rust_segments_under(dir, &segments[supers..], context);
     }
     // Bare path: try self-relative (2018 edition submodule) first, then crate.
-    resolve_under(Some(rust_self_module_dir(from_file)), segments)
-        .or_else(|| resolve_under(rust_crate_root_dir(from_file, context), segments))
+    resolve_rust_segments_under(Some(rust_self_module_dir(from_file)), segments, context).or_else(
+        || resolve_rust_segments_under(rust_crate_root_dir(from_file, context), segments, context),
+    )
+}
+
+/// Walk cross-crate module segments `crate_ident::m1::m2` via workspace
+/// `Cargo.toml` library roots (`RustCrates::crate_roots`).
+fn resolve_rust_crate_module_file(
+    segments: &[&str],
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    let first = *segments.first()?;
+    if RUST_OUT_OF_REPO_ROOTS.contains(&first) || matches!(first, "crate" | "self" | "super") {
+        return None;
+    }
+    let crates = context.get_rust_crates();
+    if crates.crate_roots.is_empty() {
+        return None;
+    }
+    let crate_root = crates.crate_roots.get(first)?.as_ref()?;
+    if segments.len() == 1 {
+        return context
+            .file_exists(&crate_root.lib_file)
+            .then(|| crate_root.lib_file.clone());
+    }
+    resolve_rust_segments_under(Some(crate_root.src_dir.clone()), &segments[1..], context)
+}
+
+/// Walk module segments to the leaf module's file (local first, then workspace
+/// cross-crate; `extern_rooted = true` skips local lookup for `::crate::...`).
+fn resolve_rust_module_file(
+    segments: &[&str],
+    from_file: &str,
+    extern_rooted: bool,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    if segments.is_empty() {
+        return None;
+    }
+    if extern_rooted {
+        return resolve_rust_crate_module_file(segments, context);
+    }
+    resolve_rust_local_module_file(segments, from_file, context)
+        .or_else(|| resolve_rust_crate_module_file(segments, context))
 }
 
 /// Lua / Luau `require("a.b.c")` dotted module path → module file. Ports
@@ -3850,6 +4138,7 @@ mod tests {
         workspace_packages: Option<WorkspacePackages>,
         go_module: Option<GoModule>,
         cpp_include_dirs: Vec<String>,
+        rust_crates: Option<std::sync::Arc<crate::rust_scope::RustCrates>>,
         /// Files on disk that the index does not hold (a `node_modules` file).
         disk_only_files: BTreeSet<String>,
     }
@@ -3925,6 +4214,11 @@ mod tests {
         }
         fn get_cpp_include_dirs(&self) -> Vec<String> {
             self.cpp_include_dirs.clone()
+        }
+        fn get_rust_crates(&self) -> std::sync::Arc<crate::rust_scope::RustCrates> {
+            self.rust_crates
+                .clone()
+                .unwrap_or_else(crate::rust_scope::no_rust_crates)
         }
     }
 
@@ -7063,14 +7357,445 @@ export default defaultTarget;
             ..Default::default()
         };
         assert_eq!(
-            resolve_rust_module_file(&["self", "sub"], "src/app.rs", &ctx),
+            resolve_rust_module_file(&["self", "sub"], "src/app.rs", false, &ctx),
             Some("src/app/sub.rs".to_string())
         );
         assert_eq!(
-            resolve_rust_module_file(&["super", "sibling"], "src/app/mod.rs", &ctx),
+            resolve_rust_module_file(&["super", "sibling"], "src/app/mod.rs", false, &ctx),
             Some("src/sibling.rs".to_string())
         );
-        assert!(resolve_rust_module_file(&[], "src/app.rs", &ctx).is_none());
+        assert!(resolve_rust_module_file(&[], "src/app.rs", false, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_rust_cross_crate_qualified_paths_associated_items_turbofish_and_guards() {
+        use crate::rust_scope::{RustCrateRoot, RustCrates};
+        let mut crates = RustCrates::default();
+        crates.crate_roots.insert(
+            "sculta_core".into(),
+            Some(RustCrateRoot {
+                src_dir: "crates/sculta-core/src".into(),
+                lib_file: "crates/sculta-core/src/lib.rs".into(),
+            }),
+        );
+        crates.crate_roots.insert(
+            "shadow_crate".into(),
+            Some(RustCrateRoot {
+                src_dir: "crates/shadow-crate/src".into(),
+                lib_file: "crates/shadow-crate/src/lib.rs".into(),
+            }),
+        );
+        crates.crate_roots.insert("dup_crate".into(), None);
+
+        let mut existing = BTreeSet::new();
+        for f in [
+            "crates/sculta-core/src/lib.rs",
+            "crates/sculta-core/src/render.rs",
+            "crates/sculta-core/src/boolean/mod.rs",
+            "crates/shadow-crate/src/lib.rs",
+            "crates/sculta-cad/src/main.rs",
+            "crates/sculta-cad/src/cli.rs",
+            "crates/sculta-cad/src/shadow_crate.rs",
+            "crates/sculta-cad/src/lib.rs",
+            "crates/sculta-core/src/error.rs",
+        ] {
+            existing.insert(f.to_string());
+        }
+
+        let mut assoc_new = node(
+            "method:sculta_core:PolyMesh::new",
+            "new",
+            NodeKind::Method,
+            "crates/sculta-core/src/lib.rs",
+            Language::Rust,
+        );
+        assoc_new.qualified_name = "PolyMesh::new".into();
+
+        let mut mode_variant = node(
+            "enum:sculta_core:Mode::Fast",
+            "Fast",
+            NodeKind::EnumMember,
+            "crates/sculta-core/src/boolean/mod.rs",
+            Language::Rust,
+        );
+        mode_variant.qualified_name = "Mode::Fast".into();
+
+        let mut local_assoc = node(
+            "method:cad:App::build",
+            "build",
+            NodeKind::Method,
+            "crates/sculta-cad/src/lib.rs",
+            Language::Rust,
+        );
+        local_assoc.qualified_name = "App::build".into();
+
+        let mut trait_assoc_err = node(
+            "type:sculta_core:Parser::Error",
+            "Error",
+            NodeKind::TypeAlias,
+            "crates/sculta-core/src/error.rs",
+            Language::Rust,
+        );
+        trait_assoc_err.qualified_name = "Parser::Error".into();
+
+        let mut trait_only_assoc = node(
+            "type:sculta_core:Parser::Item",
+            "Item",
+            NodeKind::TypeAlias,
+            "crates/sculta-core/src/error.rs",
+            Language::Rust,
+        );
+        trait_only_assoc.qualified_name = "Parser::Item".into();
+
+        let ctx = TestContext {
+            existing_files: existing,
+            // Intentionally leave `file_contents` empty: cross-crate qualified
+            // resolution must succeed even when the caller file is unreadable.
+            nodes: vec![
+                node(
+                    "fn:render_quad",
+                    "render_quad_png_bytes",
+                    NodeKind::Function,
+                    "crates/sculta-core/src/render.rs",
+                    Language::Rust,
+                ),
+                node(
+                    "var:DEFAULT_DPI",
+                    "DEFAULT_DPI",
+                    NodeKind::Variable,
+                    "crates/sculta-core/src/render.rs",
+                    Language::Rust,
+                ),
+                node(
+                    "fn:boolean_op",
+                    "boolean_op",
+                    NodeKind::Function,
+                    "crates/sculta-core/src/boolean/mod.rs",
+                    Language::Rust,
+                ),
+                node(
+                    "fn:local_shadow",
+                    "shadowed",
+                    NodeKind::Function,
+                    "crates/sculta-cad/src/shadow_crate.rs",
+                    Language::Rust,
+                ),
+                node(
+                    "fn:crate_shadow",
+                    "shadowed",
+                    NodeKind::Function,
+                    "crates/shadow-crate/src/lib.rs",
+                    Language::Rust,
+                ),
+                node(
+                    "struct:sculta_core:Error",
+                    "Error",
+                    NodeKind::Struct,
+                    "crates/sculta-core/src/error.rs",
+                    Language::Rust,
+                ),
+                assoc_new,
+                mode_variant,
+                local_assoc,
+                trait_assoc_err,
+                trait_only_assoc,
+            ],
+            rust_crates: Some(std::sync::Arc::new(crates)),
+            ..Default::default()
+        };
+
+        // 1. Cross-crate submodule function (`sculta_core::render::render_quad_png_bytes`).
+        let r = reference(
+            "sculta_core::render::render_quad_png_bytes",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r, &ctx).map(|x| x.target_node_id),
+            Some("fn:render_quad".to_string())
+        );
+
+        // 2. Cross-crate `mod.rs` function + turbofish with nested generics and `fn() -> u8`.
+        let r_turbo = reference(
+            "sculta_core::boolean::boolean_op::<Vec<fn() -> u8>>",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_turbo, &ctx).map(|x| x.target_node_id),
+            Some("fn:boolean_op".to_string())
+        );
+
+        // 3. Cross-crate `const`/`static` extracted as `NodeKind::Variable`.
+        let r_const = reference(
+            "sculta_core::render::DEFAULT_DPI",
+            EdgeKind::References,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_const, &ctx).map(|x| x.target_node_id),
+            Some("var:DEFAULT_DPI".to_string())
+        );
+
+        // 4. Cross-crate associated method (`sculta_core::PolyMesh::new`) & enum variant.
+        let r_assoc = reference(
+            "sculta_core::PolyMesh::new",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_assoc, &ctx).map(|x| x.target_node_id),
+            Some("method:sculta_core:PolyMesh::new".to_string())
+        );
+        let r_variant = reference(
+            "sculta_core::boolean::Mode::Fast",
+            EdgeKind::References,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_variant, &ctx).map(|x| x.target_node_id),
+            Some("enum:sculta_core:Mode::Fast".to_string())
+        );
+
+        // 5. Same-crate `crate::App::build` from a submodule (`cli.rs`) resolves into `lib.rs`,
+        //    whereas `src/main.rs` is a separate binary crate and MUST NOT resolve into `lib.rs`.
+        let r_crate_assoc = reference(
+            "crate::App::build",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/cli.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_crate_assoc, &ctx).map(|x| x.target_node_id),
+            Some("method:cad:App::build".to_string())
+        );
+        let r_main_crate_assoc = reference(
+            "crate::App::build",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert!(
+            resolve_via_import(&r_main_crate_assoc, &ctx).is_none(),
+            "dual lib+bin src/main.rs must not hijack src/lib.rs on crate::Type::assoc"
+        );
+
+        // 6. Bare `shadow_crate::shadowed` prefers local submodule `shadow_crate.rs`,
+        //    whereas leading `::shadow_crate::shadowed` skips local and hits the workspace crate.
+        let r_local = reference(
+            "shadow_crate::shadowed",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_local, &ctx).map(|x| x.target_node_id),
+            Some("fn:local_shadow".to_string())
+        );
+        let r_extern = reference(
+            "::shadow_crate::shadowed",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_extern, &ctx).map(|x| x.target_node_id),
+            Some("fn:crate_shadow".to_string())
+        );
+
+        // 7. Attempt 1 must NOT match an unrelated `Method` named `new` as `sculta_core::new`.
+        let r_bad_method = reference(
+            "sculta_core::new",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert!(resolve_via_import(&r_bad_method, &ctx).is_none());
+
+        // 8. Ambiguous crate (`None`) fails closed.
+        let r_ambig = reference(
+            "dup_crate::foo",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert!(resolve_via_import(&r_ambig, &ctx).is_none());
+
+        // 9. Attempt 1 excludes qualified nested items (`Parser::Error`, `Parser::Item`)
+        //    so a trait associated type neither drops top-level `struct Error` nor falsely
+        //    matches `sculta_core::error::Item`.
+        let r_mod_err = reference(
+            "sculta_core::error::Error",
+            EdgeKind::References,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_mod_err, &ctx).map(|x| x.target_node_id),
+            Some("struct:sculta_core:Error".to_string())
+        );
+        let r_trait_only = reference(
+            "sculta_core::error::Item",
+            EdgeKind::References,
+            "crates/sculta-cad/src/main.rs",
+            Language::Rust,
+        );
+        assert!(resolve_via_import(&r_trait_only, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_rust_crate_root_items_pub_use_reexports_use_prefixes_and_cycles() {
+        use crate::rust_scope::{RustCrateRoot, RustCrates};
+        let mut crates = RustCrates::default();
+        crates.crate_roots.insert(
+            "sculta_core".into(),
+            Some(RustCrateRoot {
+                src_dir: "crates/sculta-core/src".into(),
+                lib_file: "crates/sculta-core/src/lib.rs".into(),
+            }),
+        );
+        let existing: BTreeSet<String> = [
+            "crates/sculta-core/src/lib.rs",
+            "crates/sculta-core/src/render.rs",
+            "crates/sculta-core/src/mesh.rs",
+            "crates/sculta-core/src/cycle_a.rs",
+            "crates/sculta-core/src/cycle_b.rs",
+            "crates/sculta-cad/src/lib.rs",
+            "crates/sculta-cad/src/cli.rs",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+        let mut file_contents = BTreeMap::new();
+        file_contents.insert(
+            "crates/sculta-core/src/lib.rs".to_string(),
+            "pub mod render;\npub mod mesh;\npub use render::render_quad_png_bytes;\npub use mesh::PolyMesh;\npub use render::render_quad_png_bytes as render_png;\n"
+                .to_string(),
+        );
+        file_contents.insert(
+            "crates/sculta-core/src/cycle_a.rs".to_string(),
+            "pub use crate::cycle_b::Loop;\n".to_string(),
+        );
+        file_contents.insert(
+            "crates/sculta-core/src/cycle_b.rs".to_string(),
+            "pub use crate::cycle_a::Loop;\n".to_string(),
+        );
+        file_contents.insert(
+            "crates/sculta-cad/src/cli.rs".to_string(),
+            "use sculta_core::render;\nuse sculta_core::render as r_alias;\nuse sculta_core::PolyMesh;\n"
+                .to_string(),
+        );
+
+        let mut poly_new = node(
+            "method:sculta_core:PolyMesh::new",
+            "new",
+            NodeKind::Method,
+            "crates/sculta-core/src/mesh.rs",
+            Language::Rust,
+        );
+        poly_new.qualified_name = "PolyMesh::new".into();
+
+        let ctx = TestContext {
+            existing_files: existing,
+            file_contents,
+            nodes: vec![
+                node(
+                    "fn:render_quad",
+                    "render_quad_png_bytes",
+                    NodeKind::Function,
+                    "crates/sculta-core/src/render.rs",
+                    Language::Rust,
+                ),
+                node(
+                    "fn:cad_root_helper",
+                    "root_helper",
+                    NodeKind::Function,
+                    "crates/sculta-cad/src/lib.rs",
+                    Language::Rust,
+                ),
+                poly_new,
+            ],
+            rust_crates: Some(std::sync::Arc::new(crates)),
+            ..Default::default()
+        };
+
+        // 1. Same-crate `crate::root_helper` from submodule (`cli.rs`) resolves to `lib.rs`.
+        let r_crate_fn = reference(
+            "crate::root_helper",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/cli.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_crate_fn, &ctx).map(|x| x.target_node_id),
+            Some("fn:cad_root_helper".to_string())
+        );
+
+        // 2. Crate-root `pub use` re-exports (direct, aliased, and owner type for assoc fn).
+        for path in [
+            "sculta_core::render_quad_png_bytes",
+            "sculta_core::render_png",
+            "sculta_core::render_png::<u8>",
+        ] {
+            let r = reference(
+                path,
+                EdgeKind::Calls,
+                "crates/sculta-cad/src/cli.rs",
+                Language::Rust,
+            );
+            assert_eq!(
+                resolve_via_import(&r, &ctx).map(|x| x.target_node_id),
+                Some("fn:render_quad".to_string()),
+                "re-exported path {path}"
+            );
+        }
+        let r_reexport_assoc = reference(
+            "sculta_core::PolyMesh::new",
+            EdgeKind::Calls,
+            "crates/sculta-cad/src/cli.rs",
+            Language::Rust,
+        );
+        assert_eq!(
+            resolve_via_import(&r_reexport_assoc, &ctx).map(|x| x.target_node_id),
+            Some("method:sculta_core:PolyMesh::new".to_string())
+        );
+
+        // 3. Top-level `use` prefix expansion (`use sculta_core::render; render::...`, alias, type).
+        for (path, expected) in [
+            ("render::render_quad_png_bytes", "fn:render_quad"),
+            (
+                "r_alias::render_quad_png_bytes::<Vec<u8>>",
+                "fn:render_quad",
+            ),
+            ("PolyMesh::new", "method:sculta_core:PolyMesh::new"),
+        ] {
+            let r = reference(
+                path,
+                EdgeKind::Calls,
+                "crates/sculta-cad/src/cli.rs",
+                Language::Rust,
+            );
+            assert_eq!(
+                resolve_via_import(&r, &ctx).map(|x| x.target_node_id),
+                Some(expected.to_string()),
+                "use-expanded path {path}"
+            );
+        }
+
+        // 4. Cyclic `pub use` terminates cleanly and fails closed.
+        let r_cycle = reference(
+            "sculta_core::cycle_a::Loop",
+            EdgeKind::References,
+            "crates/sculta-cad/src/cli.rs",
+            Language::Rust,
+        );
+        assert!(resolve_via_import(&r_cycle, &ctx).is_none());
     }
 
     // ---- Imported-singleton instance-method calls (#1292 / upstream 2ec877b) --

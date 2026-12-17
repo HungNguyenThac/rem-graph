@@ -513,6 +513,9 @@ enum Command {
         /// file (exact project-relative path or a trailing path suffix).
         #[arg(long, value_name = "FILE")]
         file: Option<String>,
+        /// Include import-only files (omitted by default so only actual call/usage sites appear).
+        #[arg(long = "include-imports")]
+        include_imports: bool,
     },
     // Upstream flags/output shape: upstream bin/codegraph.ts:1280-1284, 1298-1345.
     Callees {
@@ -722,6 +725,11 @@ enum Command {
         /// Symbol mode: omit the caller/callee trail block.
         #[arg(long = "no-trail")]
         no_trail: bool,
+        /// Inline output byte cap (`0` disables the 9,600-byte cap and restores
+        /// 50,000 bytes without smart-folding; positive values clamp to
+        /// `2000..=50000`).
+        #[arg(long = "max-chars")]
+        max_chars: Option<usize>,
         #[arg(short = 'j', long = "json")]
         json: bool,
         /// Exit non-zero when the symbol/file is not found (default exits 0).
@@ -751,6 +759,9 @@ enum Command {
         /// Skip installing project-local agent hooks (search guard, read guard, ponytail).
         #[arg(long = "no-hooks")]
         no_hooks: bool,
+        /// Also install the RemGraph authoring/recovery SKILL.md (off by default; MCP initialize instructions cover daily usage).
+        #[arg(long = "with-skill")]
+        with_skill: bool,
         #[arg(long = "print-config")]
         print_config: Option<String>,
     },
@@ -991,7 +1002,8 @@ fn run(cli: Cli) -> Result<()> {
             json,
             strict,
             file,
-        } => cmd_callers(symbol, path, limit, json, strict, file),
+            include_imports,
+        } => cmd_callers(symbol, path, limit, json, strict, file, include_imports),
         Command::Callees {
             symbol,
             path,
@@ -1085,6 +1097,7 @@ fn run(cli: Cli) -> Result<()> {
             offset,
             limit,
             no_trail,
+            max_chars,
             json,
             strict,
         } => cmd_node(NodeCliOpts {
@@ -1096,6 +1109,7 @@ fn run(cli: Cli) -> Result<()> {
             offset,
             limit,
             no_trail,
+            max_chars,
             json_output: json,
             strict,
         }),
@@ -1109,6 +1123,7 @@ fn run(cli: Cli) -> Result<()> {
             no_permissions,
             prompt_hook,
             no_hooks,
+            with_skill,
             print_config,
         } => {
             let print_only = print_config.is_some();
@@ -1119,6 +1134,7 @@ fn run(cli: Cli) -> Result<()> {
                 permissions: if no_permissions { Some(false) } else { None },
                 front_load_hook: prompt_hook,
                 with_hooks: !no_hooks,
+                with_skill,
                 print_config,
             })?;
             if init && !print_only {
@@ -4335,7 +4351,7 @@ fn cmd_serve(
                 // process: its embeddings are read once and shared, and it must
                 // never apply a spawner's `REM_GRAPH_EXPLORE_MODE` to clients.
                 rem_graph_mcp::share_embeddings_in_memory();
-                rem_graph_mcp::disable_process_explore_mode_env();
+                rem_graph_mcp::disable_process_session_env();
                 let gate = |root: &Path| authorize_daemon_startup(root);
                 return rem_graph_daemon::run_foreground_gated(
                     &project_root,
@@ -6004,6 +6020,7 @@ fn cmd_callers(
     json_output: bool,
     strict: bool,
     file: Option<String>,
+    include_imports: bool,
 ) -> Result<()> {
     let project = resolve_required_project(path)?;
     let store = open_store(&project)?;
@@ -6014,6 +6031,7 @@ fn cmd_callers(
         limit,
         Related::Callers,
         file.as_deref(),
+        include_imports,
     )?;
     let godot = godot_honesty_for_symbol(&store, &project, &symbol)?;
     if json_output {
@@ -6036,11 +6054,12 @@ fn cmd_callers(
             "total": report.total,
             "limit": report.limit,
             "truncated": report.total > report.limit,
+            "omittedImportOnlyFiles": report.omitted_import_only_files,
             "godotDynamic": godot.as_json(),
         }))?;
     } else {
         print_related_report("Callers", "callers", &symbol, &report, Related::Callers);
-        godot.print_cli(report.union.is_empty());
+        godot.print_cli(!report.has_actual_callers);
     }
     if strict && report.union.is_empty() {
         bail!("rem-graph callers: no callers found for \"{symbol}\"");
@@ -6065,6 +6084,7 @@ fn cmd_callees(
         limit,
         Related::Callees,
         file.as_deref(),
+        true,
     )?;
     if json_output {
         let targets = report
@@ -6399,6 +6419,7 @@ struct NodeCliOpts {
     offset: Option<usize>,
     limit: Option<usize>,
     no_trail: bool,
+    max_chars: Option<usize>,
     json_output: bool,
     strict: bool,
 }
@@ -6427,6 +6448,7 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
         offset,
         limit,
         no_trail,
+        max_chars,
         json_output,
         strict,
     } = opts;
@@ -6461,7 +6483,7 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
     let engine = rem_graph_mcp::RemGraphEngine::open(&project)?;
     let has_file_flags = symbols_only || full_signatures || offset.is_some() || limit.is_some();
 
-    let args = if targets.len() > 1 {
+    let mut args = if targets.len() > 1 {
         if has_file_flags {
             bail!(
                 "rem-graph node: --symbols-only, --offset, and --limit apply to file mode (one file target) only"
@@ -6533,6 +6555,12 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
             serde_json::Value::Object(obj)
         }
     };
+
+    if let Some(cap) = max_chars
+        && let Some(obj) = args.as_object_mut()
+    {
+        obj.insert("maxChars".to_string(), json!(cap));
+    }
 
     let query_label = targets.join(", ");
     let result = engine.execute("rem_graph_node", &args);
@@ -8403,6 +8431,7 @@ struct RelatedDefinitionReport {
     roots: Vec<Node>,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    omitted_import_only_files: usize,
 }
 
 #[derive(Debug)]
@@ -8413,6 +8442,8 @@ struct RelatedReport {
     limit: usize,
     filtered_out: bool,
     note: Option<String>,
+    omitted_import_only_files: usize,
+    has_actual_callers: bool,
 }
 
 struct ImpactDefinitionReport {
@@ -8493,6 +8524,7 @@ fn related_report_for_symbol(
     limit: usize,
     related: Related,
     file: Option<&str>,
+    include_imports: bool,
 ) -> Result<RelatedReport> {
     let matches = symbol_matches(store, project, symbol)?;
     let exact_matches = exact_or_top_matches(&matches, symbol);
@@ -8511,40 +8543,82 @@ fn related_report_for_symbol(
     let mut definitions = Vec::new();
     let mut union = Vec::new();
     let mut union_seen = HashSet::new();
+    let mut union_actual_files: HashSet<String> = HashSet::new();
+    let mut total_omitted_files: BTreeSet<String> = BTreeSet::new();
+    let mut has_actual_callers = false;
     for roots in grouped.groups {
-        let mut nodes = Vec::new();
-        let mut edges = Vec::new();
-        let mut node_seen = HashSet::new();
-        let mut edge_seen = HashSet::new();
-        for root in &roots {
-            let related_edges = match related {
-                Related::Callers => traverser.get_callers(&root.id, 1)?,
-                Related::Callees => traverser.get_callees(&root.id, 1)?,
-            };
-            for entry in related_edges {
-                if node_seen.insert(entry.node.id.clone()) {
-                    if union_seen.insert(entry.node.id.clone()) {
-                        union.push(entry.node.clone());
+        let root_ids: Vec<&str> = roots.iter().map(|r| r.id.as_str()).collect();
+        let (nodes, edges, omitted_files_here_count) = if matches!(related, Related::Callees) {
+            let by_root = traverser.get_direct_callees_batch(&root_ids)?;
+            let mut nodes = Vec::new();
+            let mut edges = Vec::new();
+            let mut node_seen: HashSet<String> = HashSet::new();
+            let mut edge_seen: HashSet<(String, String, rem_graph_core::types::EdgeKind)> =
+                HashSet::new();
+            for id in &root_ids {
+                if let Some(entries) = by_root.get(*id) {
+                    for entry in entries {
+                        if node_seen.insert(entry.node.id.clone()) {
+                            if union_seen.insert(entry.node.id.clone()) {
+                                union.push(entry.node.clone());
+                            }
+                            nodes.push(entry.node.clone());
+                        }
+                        if edge_seen.insert((
+                            entry.edge.source.clone(),
+                            entry.edge.target.clone(),
+                            entry.edge.kind,
+                        )) {
+                            edges.push(entry.edge.clone());
+                        }
                     }
-                    nodes.push(entry.node);
-                }
-                let key = format!(
-                    "{}\0{}\0{}",
-                    entry.edge.source,
-                    entry.edge.target,
-                    entry.edge.kind.as_str()
-                );
-                if edge_seen.insert(key) {
-                    edges.push(entry.edge);
                 }
             }
-        }
+            if !nodes.is_empty() {
+                has_actual_callers = true;
+            }
+            (nodes, edges, 0)
+        } else {
+            // Shared zero-hydration partition (exact parity with MCP):
+            // a File node with BOTH `Imports` and top-level `Calls` stays an actual caller.
+            let mut part =
+                traverser.get_direct_callers_partitioned(&root_ids, include_imports, None)?;
+            if !part.actual.is_empty() {
+                has_actual_callers = true;
+            }
+            for node in &part.actual {
+                union_actual_files.insert(node.file_path.clone());
+            }
+            let omitted_here = if include_imports {
+                0
+            } else {
+                let count = part.import_only_file_paths.len();
+                total_omitted_files.extend(part.import_only_file_paths);
+                count
+            };
+            let mut nodes = part.actual;
+            let mut edges = part.actual_edges;
+            if include_imports {
+                nodes.append(&mut part.import_only);
+                edges.append(&mut part.import_only_edges);
+            }
+            for node in &nodes {
+                if union_seen.insert(node.id.clone()) {
+                    union.push(node.clone());
+                }
+            }
+            (nodes, edges, omitted_here)
+        };
         definitions.push(RelatedDefinitionReport {
             roots,
             nodes,
             edges,
+            omitted_import_only_files: omitted_files_here_count,
         });
     }
+    // Never count a file as union-level import-only if another overload in the
+    // same symbol group has an actual caller in that file.
+    total_omitted_files.retain(|path| !union_actual_files.contains(path));
     let total = union.len();
     union.truncate(limit);
     Ok(RelatedReport {
@@ -8554,6 +8628,8 @@ fn related_report_for_symbol(
         limit,
         filtered_out: grouped.filtered_out,
         note,
+        omitted_import_only_files: total_omitted_files.len(),
+        has_actual_callers,
     })
 }
 
@@ -9684,6 +9760,17 @@ fn print_related_report(
             } else {
                 println!("No {label} found for \"{symbol}\"");
             }
+            if definition.omitted_import_only_files > 0 {
+                let s = if definition.omitted_import_only_files == 1 {
+                    ""
+                } else {
+                    "s"
+                };
+                println!(
+                    "({} import-only file{s} omitted; pass --include-imports or use `rem-graph impact`)",
+                    definition.omitted_import_only_files
+                );
+            }
             continue;
         }
         for node in definition.nodes.iter().take(report.limit) {
@@ -9704,6 +9791,17 @@ fn print_related_report(
             println!(
                 "Showing {shown} of {} {label}; pass --limit to widen.",
                 definition.nodes.len()
+            );
+        }
+        if definition.omitted_import_only_files > 0 {
+            let s = if definition.omitted_import_only_files == 1 {
+                ""
+            } else {
+                "s"
+            };
+            println!(
+                "({} import-only file{s} omitted; pass --include-imports or use `rem-graph impact`)",
+                definition.omitted_import_only_files
             );
         }
     }

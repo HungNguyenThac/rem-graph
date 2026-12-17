@@ -6,7 +6,10 @@
 //! or node ID, and is looked up when it is read.
 
 mod filter;
-pub use filter::{FLOW_QUERY_MAX_BYTES, MULTI_WORD_PHRASE_MIN_WORDS, active_filter_query};
+pub use filter::{
+    FLOW_QUERY_MAX_BYTES, MULTI_WORD_PHRASE_MIN_WORDS, ScoredFlow, active_filter_query,
+    is_clear_top_flow,
+};
 
 use crate::config::FlowsConfig;
 use crate::terms::{SaveError, contained, read_regular, revision, words, write_atomic};

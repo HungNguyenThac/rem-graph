@@ -127,7 +127,86 @@ pub const DEFAULT_NODE_LARGE_FILE_LINES: usize = 200;
 /// Default ceiling on the lines one explicit file-mode slice may return.
 pub const DEFAULT_NODE_MAX_SLICE_LINES: usize = 200;
 
-/// `[node]`: how `rem_graph_node` / `rem-graph node` behaves on large files.
+/// Environment override for the `rem_graph_node` inline output ceiling (UTF-8
+/// bytes). `0` disables the inline cap (restoring `MAX_NODE_MAX_OUTPUT_CHARS`);
+/// positive values are clamped to `[MIN_NODE_MAX_OUTPUT_CHARS, MAX_NODE_MAX_OUTPUT_CHARS]`.
+pub const NODE_MAX_CHARS_ENV: &str = "REM_GRAPH_NODE_MAX_CHARS";
+
+/// Default inline-safe byte ceiling for `rem_graph_node` responses, kept
+/// strictly beneath typical ~10 KB agent-harness inline truncation ceilings.
+pub const DEFAULT_NODE_INLINE_MAX_CHARS: usize = 9_600;
+
+/// Minimum configurable `rem_graph_node` output ceiling (bytes).
+pub const MIN_NODE_MAX_OUTPUT_CHARS: usize = 2_000;
+
+/// Maximum configurable `rem_graph_node` output ceiling (bytes), matching
+/// MCP `MAX_OUTPUT_LENGTH`.
+pub const MAX_NODE_MAX_OUTPUT_CHARS: usize = 50_000;
+
+/// Legacy byte ceiling for explicit file-mode slices and symbol maps when the
+/// inline ceiling is unset or disabled (`0`).
+pub const LEGACY_NODE_SLICE_MAX_BYTES: usize = MAX_NODE_MAX_OUTPUT_CHARS - 5_000;
+
+/// Explicit override for `rem_graph_node` output budget from
+/// [`NODE_MAX_CHARS_ENV`] or `[node] max_output_chars`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeMaxCharsOverride {
+    /// Explicit `0`: disable the 9.6 KB inline ceiling (restore 50 KB legacy cap).
+    Unlimited,
+    /// Explicit positive byte ceiling, clamped to
+    /// `[MIN_NODE_MAX_OUTPUT_CHARS, MAX_NODE_MAX_OUTPUT_CHARS]`.
+    Bytes(usize),
+}
+
+/// Resolved output ceilings for all `rem_graph_node` rendering modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeOutputBudget {
+    /// Overall response ceiling for symbol batches, single symbols, file views,
+    /// and Markdown reads (UTF-8 bytes).
+    pub max_bytes: usize,
+    /// Line-numbered slice and symbol-map row ceiling inside a file view (UTF-8 bytes).
+    pub slice_max_bytes: usize,
+    /// Whether file-mode slices must enforce a byte cap even when
+    /// `[node] max_slice_lines = 0`.
+    pub byte_bounded: bool,
+    /// Whether 3+ symbol batches smart-fold large (>120-line / >4.8 KB) bodies.
+    pub smart_fold_enabled: bool,
+}
+
+impl NodeOutputBudget {
+    /// Whether file-mode `serve_slice_bounded` must apply its byte bound.
+    #[must_use]
+    pub const fn slice_is_byte_bounded(&self, max_slice_lines: usize) -> bool {
+        max_slice_lines > 0 || self.byte_bounded
+    }
+}
+
+/// Parse a [`NODE_MAX_CHARS_ENV`] value (`"0"` => [`NodeMaxCharsOverride::Unlimited`],
+/// positive integer => clamped [`NodeMaxCharsOverride::Bytes`] including positive
+/// `usize` overflow, empty/invalid => `None`).
+#[must_use]
+pub fn parse_node_max_chars_env(raw: Option<&str>) -> Option<NodeMaxCharsOverride> {
+    let trimmed = raw?.trim();
+    match trimmed.parse::<usize>() {
+        Ok(0) => Some(NodeMaxCharsOverride::Unlimited),
+        Ok(bytes) => Some(NodeMaxCharsOverride::Bytes(
+            bytes.clamp(MIN_NODE_MAX_OUTPUT_CHARS, MAX_NODE_MAX_OUTPUT_CHARS),
+        )),
+        Err(err) if *err.kind() == std::num::IntErrorKind::PosOverflow => {
+            Some(NodeMaxCharsOverride::Bytes(MAX_NODE_MAX_OUTPUT_CHARS))
+        }
+        Err(_) => None,
+    }
+}
+
+/// Read [`NODE_MAX_CHARS_ENV`] from the current process environment.
+#[must_use]
+pub fn node_max_chars_from_env() -> Option<NodeMaxCharsOverride> {
+    parse_node_max_chars_env(std::env::var(NODE_MAX_CHARS_ENV).ok().as_deref())
+}
+
+/// `[node]`: how `rem_graph_node` / `rem-graph node` behaves on large files and
+/// output budgets.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct NodeConfig {
@@ -139,6 +218,11 @@ pub struct NodeConfig {
     /// Most lines an explicit file-mode `limit` or line range returns. `0`
     /// disables the ceiling (the 2000-line whole-file cap still applies).
     pub max_slice_lines: usize,
+    /// Optional inline output ceiling (UTF-8 bytes) for `rem_graph_node` /
+    /// `rem-graph node`. `None` uses the built-in 9,600-byte inline-safe cap;
+    /// `Some(0)` disables the inline cap (restoring 50,000 bytes); positive
+    /// values are clamped to `[MIN_NODE_MAX_OUTPUT_CHARS, MAX_NODE_MAX_OUTPUT_CHARS]`.
+    pub max_output_chars: Option<usize>,
     /// Keys not read here, kept so they can be warned about.
     #[serde(flatten)]
     pub unknown: BTreeMap<String, toml::Value>,
@@ -149,6 +233,7 @@ impl Default for NodeConfig {
         Self {
             large_file_lines: DEFAULT_NODE_LARGE_FILE_LINES,
             max_slice_lines: DEFAULT_NODE_MAX_SLICE_LINES,
+            max_output_chars: None,
             unknown: BTreeMap::new(),
         }
     }
@@ -161,6 +246,49 @@ impl NodeConfig {
         match self.max_slice_lines {
             0 => lines,
             max => lines.min(max),
+        }
+    }
+
+    /// Resolve effective output budgets with precedence:
+    /// `env_override` ([`NODE_MAX_CHARS_ENV`]) > `[node] max_output_chars` >
+    /// built-in inline-safe defaults.
+    #[must_use]
+    pub fn resolve_output_budget(
+        &self,
+        env_override: Option<NodeMaxCharsOverride>,
+    ) -> NodeOutputBudget {
+        let cfg_override = self.max_output_chars.map(|v| {
+            if v == 0 {
+                NodeMaxCharsOverride::Unlimited
+            } else {
+                NodeMaxCharsOverride::Bytes(
+                    v.clamp(MIN_NODE_MAX_OUTPUT_CHARS, MAX_NODE_MAX_OUTPUT_CHARS),
+                )
+            }
+        });
+        match env_override.or(cfg_override) {
+            Some(NodeMaxCharsOverride::Unlimited) => NodeOutputBudget {
+                max_bytes: MAX_NODE_MAX_OUTPUT_CHARS,
+                slice_max_bytes: LEGACY_NODE_SLICE_MAX_BYTES,
+                byte_bounded: false,
+                smart_fold_enabled: false,
+            },
+            other => {
+                let cap = match other {
+                    Some(NodeMaxCharsOverride::Bytes(cap)) => cap,
+                    _ => DEFAULT_NODE_INLINE_MAX_CHARS,
+                };
+                let body_cap = cap
+                    .saturating_sub(1_000)
+                    .max(cap * 4 / 5)
+                    .min(LEGACY_NODE_SLICE_MAX_BYTES);
+                NodeOutputBudget {
+                    max_bytes: cap,
+                    slice_max_bytes: body_cap,
+                    byte_bounded: true,
+                    smart_fold_enabled: cap < MAX_NODE_MAX_OUTPUT_CHARS,
+                }
+            }
         }
     }
 }
@@ -580,27 +708,49 @@ impl Config {
         }
     }
 
-    /// The `[node]` settings, and what to warn about: a section that cannot be
-    /// read falls back to defaults and an unknown key is warned about and ignored.
+    /// The `[node]` settings, and what to warn about: each field is parsed
+    /// fail-safely so one bad field resets only itself (leaving valid sibling
+    /// settings intact), and unknown keys are warned about and ignored.
     #[must_use]
     pub fn node_settings(&self) -> (NodeConfig, Vec<String>) {
         let Some(written) = &self.node else {
             return (NodeConfig::default(), Vec::new());
         };
-        match written.clone().try_into::<NodeConfig>() {
-            Ok(settings) => {
-                let warnings = settings
-                    .unknown
-                    .keys()
-                    .map(|key| format!("unknown [node] key `{key}` ignored"))
-                    .collect();
-                (settings, warnings)
-            }
-            Err(error) => (
+        let Some(table) = written.as_table() else {
+            return (
                 NodeConfig::default(),
-                vec![format!("[node] ignored, using the defaults: {error}")],
-            ),
+                vec!["[node] ignored, using the defaults: expected a TOML table".to_string()],
+            );
+        };
+        let mut settings = NodeConfig::default();
+        let mut warnings = Vec::new();
+        for (key, value) in table {
+            match key.as_str() {
+                "large_file_lines" => match value.clone().try_into::<usize>() {
+                    Ok(v) => settings.large_file_lines = v,
+                    Err(error) => warnings.push(format!(
+                        "[node] ignored `large_file_lines`, using default: {error}"
+                    )),
+                },
+                "max_slice_lines" => match value.clone().try_into::<usize>() {
+                    Ok(v) => settings.max_slice_lines = v,
+                    Err(error) => warnings.push(format!(
+                        "[node] ignored `max_slice_lines`, using default: {error}"
+                    )),
+                },
+                "max_output_chars" => match value.clone().try_into::<usize>() {
+                    Ok(v) => settings.max_output_chars = Some(v),
+                    Err(error) => warnings.push(format!(
+                        "[node] ignored `max_output_chars`, using default: {error}"
+                    )),
+                },
+                other => {
+                    settings.unknown.insert(other.to_string(), value.clone());
+                    warnings.push(format!("unknown [node] key `{other}` ignored"));
+                }
+            }
         }
+        (settings, warnings)
     }
 
     /// The `[explore]` settings, and what to warn about: each field is parsed
@@ -1113,6 +1263,99 @@ max_file_size = 2097152
             assert_eq!(fallback, NodeConfig::default());
             assert!(warnings[0].contains("[node] ignored"), "{warnings:?}");
         }
+    }
+
+    #[test]
+    fn node_max_output_chars_parses_clamps_precedence_and_opt_out() {
+        let settings = |text: &str| toml::from_str::<Config>(text).unwrap().node_settings();
+        let default_budget = NodeConfig::default().resolve_output_budget(None);
+        assert_eq!(default_budget.max_bytes, DEFAULT_NODE_INLINE_MAX_CHARS);
+        assert_eq!(
+            default_budget.slice_max_bytes,
+            DEFAULT_NODE_INLINE_MAX_CHARS - 1_000
+        );
+        assert!(default_budget.slice_is_byte_bounded(0));
+        assert!(default_budget.smart_fold_enabled);
+
+        // Config clamp floor/ceiling and `0` opt-out.
+        let (low, warnings) = settings("[node]\nmax_output_chars = 500\n");
+        assert!(warnings.is_empty());
+        let low_budget = low.resolve_output_budget(None);
+        assert_eq!(low_budget.max_bytes, MIN_NODE_MAX_OUTPUT_CHARS);
+        assert_eq!(low_budget.slice_max_bytes, 1_600);
+        assert!(low_budget.smart_fold_enabled);
+
+        let (high, _) = settings("[node]\nmax_output_chars = 999999\n");
+        let high_budget = high.resolve_output_budget(None);
+        assert_eq!(high_budget.max_bytes, MAX_NODE_MAX_OUTPUT_CHARS);
+        assert_eq!(high_budget.slice_max_bytes, LEGACY_NODE_SLICE_MAX_BYTES);
+        assert!(high_budget.slice_is_byte_bounded(0));
+        assert!(!high_budget.smart_fold_enabled);
+
+        // Sentinel-free `46_000..=50_000`: exact `max_bytes` and `byte_bounded`
+        // stay enforced even when `max_slice_lines = 0`.
+        let (cap46, _) = settings("[node]\nmax_output_chars = 46000\nmax_slice_lines = 0\n");
+        let b46 = cap46.resolve_output_budget(None);
+        assert_eq!(b46.max_bytes, 46_000);
+        assert_eq!(b46.slice_max_bytes, LEGACY_NODE_SLICE_MAX_BYTES);
+        assert!(b46.slice_is_byte_bounded(0));
+
+        // Per-field fail-safe: invalid `max_output_chars` preserves valid sibling fields.
+        let (partial, partial_warnings) = settings(
+            "[node]\nlarge_file_lines = 500\nmax_slice_lines = 0\nmax_output_chars = \"10k\"\n",
+        );
+        assert_eq!(partial.large_file_lines, 500);
+        assert_eq!(partial.max_slice_lines, 0);
+        assert_eq!(partial.max_output_chars, None);
+        assert_eq!(partial_warnings.len(), 1, "{partial_warnings:?}");
+
+        let (off, _) = settings("[node]\nmax_output_chars = 0\n");
+        let off_budget = off.resolve_output_budget(None);
+        assert_eq!(off_budget.max_bytes, MAX_NODE_MAX_OUTPUT_CHARS);
+        assert_eq!(off_budget.slice_max_bytes, LEGACY_NODE_SLICE_MAX_BYTES);
+        assert!(!off_budget.slice_is_byte_bounded(0));
+        assert!(!off_budget.smart_fold_enabled);
+
+        // Env override takes precedence over config; PosOverflow clamps to MAX; invalid falls back.
+        let (cfg_12k, _) = settings("[node]\nmax_output_chars = 12000\n");
+        assert_eq!(
+            parse_node_max_chars_env(Some("0")),
+            Some(NodeMaxCharsOverride::Unlimited)
+        );
+        assert_eq!(
+            parse_node_max_chars_env(Some(" 8500 ")),
+            Some(NodeMaxCharsOverride::Bytes(8_500))
+        );
+        assert_eq!(
+            parse_node_max_chars_env(Some("100")),
+            Some(NodeMaxCharsOverride::Bytes(MIN_NODE_MAX_OUTPUT_CHARS))
+        );
+        assert_eq!(
+            parse_node_max_chars_env(Some("999999999999999999999999999999")),
+            Some(NodeMaxCharsOverride::Bytes(MAX_NODE_MAX_OUTPUT_CHARS))
+        );
+        assert_eq!(parse_node_max_chars_env(Some("bogus")), None);
+        assert_eq!(parse_node_max_chars_env(Some("-5")), None);
+        assert_eq!(parse_node_max_chars_env(None), None);
+
+        assert_eq!(
+            cfg_12k
+                .resolve_output_budget(parse_node_max_chars_env(Some("7500")))
+                .max_bytes,
+            7_500
+        );
+        assert_eq!(
+            cfg_12k
+                .resolve_output_budget(parse_node_max_chars_env(Some("bogus")))
+                .max_bytes,
+            12_000
+        );
+        assert_eq!(
+            cfg_12k
+                .resolve_output_budget(parse_node_max_chars_env(Some("0")))
+                .max_bytes,
+            MAX_NODE_MAX_OUTPUT_CHARS
+        );
     }
 
     #[test]

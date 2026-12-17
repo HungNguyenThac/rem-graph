@@ -5,7 +5,10 @@ use rem_graph_core::flows::{FLOW_QUERY_MAX_BYTES, Flow, Flows};
 use rem_graph_core::terms::is_combining_mark;
 
 use super::{Status, summary_statuses};
-use crate::node::{MAX_OUTPUT_LENGTH, truncate_output};
+use crate::node::{MAX_OUTPUT_LENGTH, cut_to_byte_budget, truncate_output};
+
+/// Max sibling matching flows listed beneath an auto-inlined top-1 flow.
+pub(crate) const FLOW_INLINE_OTHER_CAP: usize = 5;
 
 const FLOW_QUERY_DESC_MAX_HITS: usize = 10;
 const FLOW_QUERY_DESC_MAX_CHARS: usize = 120;
@@ -294,6 +297,63 @@ pub(crate) fn render_flow_list(
     lines.push(footer.to_string());
     lines.extend(problem_lines);
     truncate_output(&lines.join("\n"))
+}
+
+/// Build the trailing sections (`Other matching flows` + bounded `⚠` problem
+/// warnings) appended beneath an auto-inlined top-1 flow.
+pub(crate) fn render_flow_inline_tail(
+    flows: &Flows,
+    others: &[&Flow],
+    other_statuses: &[Vec<Status>],
+    total_other_matches: usize,
+) -> String {
+    let mut tail_lines: Vec<String> = Vec::new();
+    if !others.is_empty() {
+        tail_lines.push(String::new());
+        tail_lines.push("### Other matching flows".to_string());
+        for (flow, statuses) in others.iter().zip(other_statuses) {
+            let title = normalize_ws_truncated(&flow.title, FLOW_TITLE_MAX_CHARS);
+            let state = summary_statuses(statuses);
+            tail_lines.push(format!("- `{}` {title} ({state})", flow.id));
+        }
+        let hidden = total_other_matches.saturating_sub(others.len());
+        if hidden > 0 {
+            tail_lines.push(format!(
+                "… (+{hidden} more matching flows; pass `id` or narrow `query`)"
+            ));
+        }
+        tail_lines.push("Pass `id` for another flow's steps.".to_string());
+    }
+    let problem_lines = build_problem_lines(flows);
+    if !problem_lines.is_empty() {
+        tail_lines.push(String::new());
+        tail_lines.extend(problem_lines);
+    }
+    tail_lines.join("\n")
+}
+
+/// Exact byte budget remaining for the auto-inlined top-1 flow body (including
+/// any optional verification footer) once `tail` is reserved within
+/// [`MAX_OUTPUT_LENGTH`].
+pub(crate) fn flow_inline_body_budget(tail: &str) -> usize {
+    if tail.is_empty() {
+        MAX_OUTPUT_LENGTH
+    } else {
+        MAX_OUTPUT_LENGTH.saturating_sub(1 + tail.len())
+    }
+}
+
+/// Join an auto-inlined top-1 flow body with its pre-rendered `tail`, cutting
+/// `top_rendered` strictly within [`flow_inline_body_budget`] so `Other
+/// matching flows` and `⚠` warnings are never clipped.
+pub(crate) fn render_flow_inline_with_tail(top_rendered: &str, tail: &str) -> String {
+    let body_budget = flow_inline_body_budget(tail);
+    let body = cut_to_byte_budget(top_rendered, body_budget, "\n\n... (output truncated)");
+    if tail.is_empty() {
+        body
+    } else {
+        truncate_output(&format!("{body}\n{tail}"))
+    }
 }
 
 #[cfg(test)]

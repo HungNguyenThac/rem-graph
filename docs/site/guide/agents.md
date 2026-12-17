@@ -16,7 +16,7 @@ rem-graph install --yes --init
 
 1. **MCP 配置**（`rem-graph serve --mcp`）：写入每个支持项目级 MCP 的 Agent 配置文件。
 2. **项目级 Hooks**（默认开启，传入 `--no-hooks` 可跳过）：为 **Claude Code**（`.claude/`）、**Antigravity**（`.agents/`）、**Codex**（`.codex/`）和 **Cursor / Grok Build**（`.cursor/`，`--target=cursor` 或 `--target=grok-build`）安装 `search-method-guard`、`large-read-guard` 和内置 `ponytail`（自动检测全局 Ponytail，避免重复注入）。
-3. **内置 RemGraph Skill**：写入各 Agent 的项目 skill 目录（`SKILL.md`、`references/{layers,queries,vocabulary}.md` 和 `.rem-graph-skill.json`）。
+3. **可选维护/恢复 Skill**（默认关闭，传 `--with-skill` 启用）：写入各 Agent 的项目 skill 目录（`SKILL.md`、`references/{layers,queries,vocabulary}.md` 和 `.rem-graph-skill.json`；日常代码检索已由 MCP `initialize` 指令覆盖）。
 4. **项目根目录指令文件**：自动创建或更新 `<project>/AGENTS.md` 与 `<project>/CLAUDE.md` 中的 RemGraph 标记块，保留所有既有内容。
 5. **项目索引**（传入 `--init` 时）：建立 `.rem-graph/` 索引，使查询与 guard hooks 立即生效。
 
@@ -24,8 +24,9 @@ rem-graph install --yes --init
 
 | 需要                                            | 运行                                                                          |
 | ----------------------------------------------- | ----------------------------------------------------------------------------- |
-| 一步安装 MCP、Hooks、Skill、根指令并建立索引    | `rem-graph install --target=auto --yes --init`                                |
+| 一步安装 MCP、Hooks、精简根指令并建立索引       | `rem-graph install --target=auto --yes --init`                                |
 | 指定多个 Agent                                  | `rem-graph install --target=claude,antigravity,codex,grok-build --yes --init` |
+| 按需同时安装维护/恢复 SKILL.md                  | `rem-graph install --target=auto --with-skill --yes`                          |
 | 跳过 Hooks 安装                                 | `rem-graph install --target=auto --no-hooks --yes`                            |
 | 只查看 MCP 配置片段，不写入文件                 | `rem-graph install --print-config cursor`                                     |
 | 卸载当前项目配置（MCP、Hooks、Skill、根标记块） | `rem-graph uninstall --target=auto --yes`                                     |
@@ -68,7 +69,7 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
    rem-graph status .
    ```
    确认输出 `OK (details: status -v | commands: --help)`（需要完整文件/节点/边统计或 `--json` 字段如 `fileCount`、`nodeCount`、`edgeCount` 时再加 `-v` 或 `--json`；仅当 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在时，guard hooks 才会生效）。
-2. **检查 Skill 状态：**
+2. **检查 Skill 状态（若传入了 `--with-skill`）：**
    ```sh
    rem-graph skill status
    ```
@@ -83,7 +84,7 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 ### 步骤 4 — 各客户端一次性激活步骤
 
 - **Codex CLI**：信任当前项目并在 Codex 中运行 `/hooks` 批准 `.codex/hooks.json` 中的 hook 哈希。
-- **Antigravity IDE / CLI**：Antigravity 的 MCP 仅从用户全局文件读取（`~/.gemini/config/mcp_config.json`，旧版为 `~/.gemini/antigravity/mcp_config.json`），因此 `rem-graph install` 不会改动全局文件，仅安装项目级 `.agents/skills/` 与 `.agents/hooks.json`。若本机尚未注册全局 MCP，在 `~/.gemini/config/mcp_config.json` 的 `mcpServers` 下添加一次即可（不要写 `type` 字段）：
+- **Antigravity IDE / CLI**：Antigravity 的 MCP 仅从用户全局文件读取（`~/.gemini/config/mcp_config.json`，旧版为 `~/.gemini/antigravity/mcp_config.json`），因此 `rem-graph install` 不会改动全局文件，仅安装项目级 `.agents/hooks.json`（如需 `.agents/skills/rem-graph/SKILL.md` 请加 `--with-skill`）。若本机尚未注册全局 MCP，在 `~/.gemini/config/mcp_config.json` 的 `mcpServers` 下添加一次即可（不要写 `type` 字段）：
   ```json
   {
     "mcpServers": {
@@ -98,9 +99,10 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
 ## 单独管理 Agent Skill
 
-`rem-graph install` 已自动安装内置 Skill。升级 `rem-graph` 后可通过以下子命令检查或刷新：
+内置维护/恢复 `SKILL.md` 为按需安装（可在 `rem-graph install` 时传 `--with-skill`，或运行 `rem-graph skill install`）。升级 `rem-graph` 后可通过以下子命令安装、检查或刷新：
 
 ```sh
+rem-graph skill install --yes
 rem-graph skill status
 rem-graph skill update --dry-run --diff
 rem-graph skill update

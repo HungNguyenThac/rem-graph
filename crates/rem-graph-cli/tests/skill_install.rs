@@ -201,8 +201,8 @@ fn skill_update_zuno_refreshes_managed_agents_without_touching_user_text() {
     let updated = fs::read_to_string(&agents).unwrap();
     assert!(updated.contains("user before"));
     assert!(updated.contains("user after"));
-    assert!(updated.contains("`rem_graph_status`"));
-    assert!(updated.contains("`rem_graph_search`"));
+    assert!(updated.contains("`rem-graph status .`"));
+    assert!(updated.contains("`rem-graph search \"<symbol>\" -p .`"));
     assert!(!updated.contains("old managed instructions"));
 }
 

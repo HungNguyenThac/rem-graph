@@ -312,13 +312,81 @@ fn codex_local_install_and_uninstall_are_project_scoped() {
             .unwrap()
             .contains("rem-graph explore")
     );
-    assert!(local_skill.exists());
+    assert!(
+        !local_skill.exists(),
+        "plain install must NOT write SKILL.md without --with-skill"
+    );
     assert!(!fx.home.join(".codex/config.toml").exists());
+
+    // Opt-in --with-skill installs SKILL.md locally, and uninstall removes it.
+    fx.run(&[
+        "install",
+        "--target=codex",
+        "--local",
+        "--with-skill",
+        "--yes",
+    ]);
+    assert!(local_skill.exists());
 
     fx.run(&["uninstall", "--target=codex", "--local", "--yes"]);
     assert!(!local_toml.exists());
     assert!(!local_skill.exists());
     assert!(!fx.home.join(".codex/config.toml").exists());
+}
+
+#[test]
+fn antigravity_local_assets_and_skill_skip_messages_match_flags() {
+    let fx = Fixture::new("antigravity-flags");
+    let hooks_json = fx.project.join(".agents/hooks.json");
+    let skill_md = fx.project.join(".agents/skills/rem-graph/SKILL.md");
+
+    // Global-only MCP + --no-hooks without --with-skill reports the flag reason,
+    // not "does not support --location=local".
+    let skipped = fx.run(&["install", "--target=antigravity", "--no-hooks", "--yes"]);
+    assert!(
+        skipped.contains("MCP config is global-only (hooks disabled via --no-hooks; pass --with-skill for SKILL.md)"),
+        "expected flag-specific global-only skip reason, got:\n{skipped}"
+    );
+    assert!(!skipped.contains("does not support --location=local"));
+    assert!(!hooks_json.exists());
+    assert!(!skill_md.exists());
+
+    // Default install writes hooks only and advertises --with-skill.
+    let hooks_only = fx.run(&["install", "--target=antigravity", "--yes"]);
+    assert!(
+        hooks_only.contains("installing project-local hooks (pass --with-skill for SKILL.md)."),
+        "expected hooks-only local_assets notice, got:\n{hooks_only}"
+    );
+    assert!(hooks_json.is_file());
+    assert!(!skill_md.exists());
+
+    // --no-hooks --with-skill writes SKILL.md only and reports skills-only.
+    let fx_skill = Fixture::new("antigravity-skill-only");
+    let skill_only = fx_skill.run(&[
+        "install",
+        "--target=antigravity",
+        "--no-hooks",
+        "--with-skill",
+        "--yes",
+    ]);
+    assert!(
+        skill_only.contains("installing project-local skills."),
+        "expected skills-only local_assets notice, got:\n{skill_only}"
+    );
+    assert!(!fx_skill.project.join(".agents/hooks.json").exists());
+    assert!(
+        fx_skill
+            .project
+            .join(".agents/skills/rem-graph/SKILL.md")
+            .is_file()
+    );
+
+    // Explicit --with-skill on a skill-less target reports a clear skip notice.
+    let zed_out = fx_skill.run(&["install", "--target=zed", "--with-skill", "--yes"]);
+    assert!(
+        zed_out.contains("Zed: skills skipped — not supported for --location=local."),
+        "expected explicit skills-skipped notice for Zed, got:\n{zed_out}"
+    );
 }
 
 fn user_prompt_groups(settings: &Value) -> Vec<Value> {

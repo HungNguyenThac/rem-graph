@@ -33,6 +33,7 @@ Mọi bảng và thiết lập đều là tùy chọn — `[app]` cùng tất c�
 | `explore.max_chars`         | `6000` (chế độ skeleton)                                                               | Trần ký tự mặc định cho `explore` ở chế độ `"skeleton"` khi không truyền `maxChars` (giới hạn trong `2000`..ngân sách full-mode của dự án; không giới hạn chế độ `"full"` tường minh).    |
 | `node.large_file_lines`     | `200`                                                                                  | Ngưỡng số dòng mà khi đọc file bằng `node` không kèm `offset`/`limit`, RemGraph trả về bản đồ symbol trước. Đặt `0` để tắt (vẫn áp dụng trần 2.000 dòng).                                 |
 | `node.max_slice_lines`      | `200`                                                                                  | Số dòng tối đa cho mỗi lát cắt tường minh (`limit` hoặc khoảng dòng) trong `node`. Đặt `0` để tắt.                                                                                        |
+| `node.max_output_chars`     | `9600`                                                                                 | Trần byte đầu ra inline cho `node` (`2000`–`50000`; batch từ 3 symbol trở lên tự thu gọn hàm >120 dòng). Đặt `0` để khôi phục trần 50.000 byte và tắt tự thu gọn.                         |
 | `terms.file`                | `.rem-graph/terms.json`                                                                | Đường dẫn tương đối tới bảng thuật ngữ dự án mà `search`, `explore` và `semantic` sử dụng.                                                                                                |
 | `terms.ignore_diacritics`   | `false`                                                                                | So khớp cụm thuật ngữ không phân biệt dấu (hữu ích cho tiếng Việt hoặc ngôn ngữ có dấu).                                                                                                  |
 | `terms.explore_note`        | `false`                                                                                | Hiển thị ghi chú trong kết quả `explore` về các thuật ngữ đã được áp dụng.                                                                                                                |
@@ -73,6 +74,7 @@ Bên cạnh `extensions`, `.rem-graph/rem-graph.json` còn hỗ trợ các trư�
 | `REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS` | Thời gian tiến trình nền ở lại sau khi client cuối cùng ngắt kết nối.             |
 | `REM_GRAPH_MCP_TOOLS`              | Danh sách tool MCP hiển thị cho agent.                                            |
 | `REM_GRAPH_EXPLORE_MODE`           | Ghi đè chế độ mặc định của `explore` (`skeleton` hoặc `full`).                    |
+| `REM_GRAPH_NODE_MAX_CHARS`         | Ghi đè trần byte inline cho `node` (`0` để lấy 50.000, hoặc `2000`–`50000`).      |
 | `REM_GRAPH_DIR`                    | Dùng tên thư mục khác thay cho `.rem-graph` bên trong dự án.                      |
 | `REM_GRAPH_UI=1`                   | Bật trình xem trình duyệt (bản xem trước).                                        |
 

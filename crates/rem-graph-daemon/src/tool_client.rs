@@ -118,6 +118,31 @@ fn apply_explore_mode_override(
     }
 }
 
+/// Inject the client session's `REM_GRAPH_NODE_MAX_CHARS` as an explicit
+/// `maxChars` argument on `rem_graph_node` calls forwarded to a shared daemon,
+/// keeping sibling sessions with different MCP client inline ceilings isolated.
+fn apply_node_max_chars_override(
+    arguments: &mut Value,
+    tool: &str,
+    env_override: Option<rem_graph_core::config::NodeMaxCharsOverride>,
+) {
+    if tool != "rem_graph_node" {
+        return;
+    }
+    let Some(override_val) = env_override else {
+        return;
+    };
+    if let Some(obj) = arguments.as_object_mut()
+        && obj.get("maxChars").is_none_or(Value::is_null)
+    {
+        let value = match override_val {
+            rem_graph_core::config::NodeMaxCharsOverride::Unlimited => 0,
+            rem_graph_core::config::NodeMaxCharsOverride::Bytes(bytes) => bytes,
+        };
+        obj.insert("maxChars".to_string(), json!(value));
+    }
+}
+
 /// Call `tool` with `arguments` on the daemon at `socket_path` and return the
 /// JSON-RPC `result` object. Fails when the daemon is another build, does not
 /// answer within `timeout` (Unix; elsewhere the call waits), or answers with
@@ -133,6 +158,11 @@ pub fn call_tool(
         &mut arguments,
         tool,
         rem_graph_core::config::explore_mode_from_env(),
+    );
+    apply_node_max_chars_override(
+        &mut arguments,
+        tool,
+        rem_graph_core::config::node_max_chars_from_env(),
     );
     let mut stream = connect(&Rendezvous::from_socket_path(socket_path))
         .with_context(|| format!("connecting to daemon socket {}", socket_path.display()))?;
@@ -358,6 +388,7 @@ fn forwarder_to(
     // each call.
     let env_semantic_off = std::env::var_os("REM_GRAPH_SEMANTIC").is_some_and(|v| v == "0");
     let env_explore_mode = rem_graph_core::config::explore_mode_from_env();
+    let env_node_max_chars = rem_graph_core::config::node_max_chars_from_env();
     let projects = Arc::new(Projects::default());
     Arc::new(move |project, tool, arguments, semantic_off| {
         if !crate::project_settings(project).0.share_queries {
@@ -368,6 +399,7 @@ fn forwarder_to(
             arguments.remove("projectPath");
         }
         apply_explore_mode_override(&mut params["arguments"], tool, env_explore_mode);
+        apply_node_max_chars_override(&mut params["arguments"], tool, env_node_max_chars);
         if semantic_off || env_semantic_off {
             params["_meta"] = json!({ rem_graph_mcp::SEMANTIC_OFF_META: true });
         }
@@ -774,5 +806,44 @@ mod tests {
             Some(ExploreDefaultMode::Skeleton),
         );
         assert!(other.get("mode").is_none());
+    }
+
+    #[test]
+    fn apply_node_max_chars_override_injects_only_when_omitted_on_node() {
+        use rem_graph_core::config::NodeMaxCharsOverride;
+
+        let mut omitted = json!({"symbol": "foo"});
+        apply_node_max_chars_override(
+            &mut omitted,
+            "rem_graph_node",
+            Some(NodeMaxCharsOverride::Bytes(8_000)),
+        );
+        assert_eq!(omitted["maxChars"], json!(8_000));
+
+        let mut null_cap = json!({"symbol": "foo", "maxChars": null});
+        apply_node_max_chars_override(
+            &mut null_cap,
+            "rem_graph_node",
+            Some(NodeMaxCharsOverride::Unlimited),
+        );
+        assert_eq!(null_cap["maxChars"], json!(0));
+
+        // Explicit caller `maxChars` MUST win over session env override.
+        let mut explicit = json!({"symbol": "foo", "maxChars": 12_000});
+        apply_node_max_chars_override(
+            &mut explicit,
+            "rem_graph_node",
+            Some(NodeMaxCharsOverride::Bytes(8_000)),
+        );
+        assert_eq!(explicit["maxChars"], json!(12_000));
+
+        // Other tools are never touched.
+        let mut other = json!({"query": "foo"});
+        apply_node_max_chars_override(
+            &mut other,
+            "rem_graph_search",
+            Some(NodeMaxCharsOverride::Bytes(8_000)),
+        );
+        assert!(other.get("maxChars").is_none());
     }
 }

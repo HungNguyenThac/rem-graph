@@ -92,20 +92,106 @@ fn bound_query_prefix(text: &str, max_bytes: usize) -> &str {
     }
 }
 
+/// A flow matched by [`Flows::filter_scored`], carrying the ranking signals
+/// callers need to tell a clear top-1 hit from an ambiguous list.
+#[derive(Debug, Clone, Copy)]
+pub struct ScoredFlow<'a> {
+    pub flow: &'a Flow,
+    /// True when the boundedly trimmed query equals `flow.id` (ASCII
+    /// case-insensitive, preserving `-`/`_`/`.` literally).
+    pub exact_id_match: bool,
+    /// Word count of the longest multi-word exact phrase match (`>= 2`), else `0`.
+    pub exact_phrase_tier: usize,
+    /// Distinct query tokens matched in at least one field.
+    pub matched_tokens: usize,
+    /// Total distinct query tokens evaluated (0 for blank queries).
+    pub total_query_tokens: usize,
+    /// Sum of highest exact/prefix field weights across matched query tokens.
+    pub score: u32,
+}
+
+/// Whether `scored[0]` is a clear, unambiguous top-1 match worthy of inlining
+/// its step skeleton directly in `rem_graph_flow(query: ...)`.
+///
+/// Fails closed to `false` on empty slices, blank-query outputs
+/// (`total_query_tokens == 0` / `score == 0`), weak partial single hits, and
+/// tied or near-tied multi-hit lists.
+pub fn is_clear_top_flow(scored: &[ScoredFlow<'_>]) -> bool {
+    let Some(top1) = scored.first() else {
+        return false;
+    };
+    if top1.total_query_tokens == 0 || (top1.score == 0 && !top1.exact_id_match) {
+        return false;
+    }
+    let has_min_coverage = top1.matched_tokens.saturating_mul(2) >= top1.total_query_tokens;
+    if scored.len() == 1 {
+        return top1.exact_id_match
+            || top1.exact_phrase_tier >= MULTI_WORD_PHRASE_MIN_WORDS
+            || (has_min_coverage && top1.score >= WEIGHT_PHRASES.0);
+    }
+    let top2 = &scored[1];
+    if top1.exact_id_match {
+        // Fail closed when two flows collide case-insensitively on `flow.id`.
+        return !top2.exact_id_match;
+    }
+    if top1.exact_phrase_tier >= MULTI_WORD_PHRASE_MIN_WORDS
+        && top1.exact_phrase_tier > top2.exact_phrase_tier
+    {
+        return true;
+    }
+    if !has_min_coverage {
+        return false;
+    }
+    if top1.matched_tokens > top2.matched_tokens
+        && top1.score >= top2.score
+        && top1.score >= WEIGHT_PHRASES.0
+    {
+        return true;
+    }
+    top1.exact_phrase_tier == top2.exact_phrase_tier
+        && top1.matched_tokens == top2.matched_tokens
+        && top1.matched_tokens >= MULTI_WORD_PHRASE_MIN_WORDS
+        && top1.score >= top2.score.saturating_mul(2)
+}
+
+/// Extract a single exact-ID candidate token from `after_ws` (already trimmed
+/// of leading whitespace) while scanning at most `max_bytes` UTF-8 bytes.
+///
+/// Returns `Some(token)` only when the entire remaining string within
+/// `max_bytes` consists of one non-empty run of non-whitespace bytes followed
+/// solely by optional whitespace. Any internal whitespace or overflow past
+/// `max_bytes` returns `None`, so `"order refund"` never matches `"order-refund"`
+/// and multi-MB trailing whitespace stays `O(max_bytes)`.
+fn bounded_exact_id_token(after_ws: &str, max_bytes: usize) -> Option<&str> {
+    if after_ws.len() > max_bytes {
+        // Only scan up to `max_bytes` bytes; if anything non-whitespace could
+        // sit beyond `max_bytes`, fail closed so oversized queries never spoof
+        // an exact ID match.
+        return None;
+    }
+    let trimmed = after_ws.trim_end();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(trimmed)
+}
+
 impl Flows {
     /// Filter flows by weighted multi-field match across `id`, `title`,
     /// pre-tokenized `phrases`, and `description`, with optional diacritic
     /// folding and deterministic ranking:
     ///
-    /// - Empty / whitespace-only `query` returns all flows sorted by `id`.
+    /// - Empty / whitespace-only `query` returns all flows sorted by `id`
+    ///   (with `total_query_tokens = 0, score = 0`).
     /// - Non-empty `query` with no alphanumeric tokens (e.g. `"???"`) returns empty.
-    /// - Multi-word exact phrase matches (`>= 2` words) earn Tier-1 boost, then
-    ///   higher query-token coverage, then higher weighted exact/prefix score
-    ///   (`id` 8/4, `title` 6/3, `phrases` 4/2, `description` 2/1; at most once
-    ///   per `(flow, query_token, field)`), then `flow.id` ascending.
+    /// - Exact ID matches rank first, then multi-word exact phrase matches
+    ///   (`>= 2` words), then higher query-token coverage, then higher weighted
+    ///   exact/prefix score (`id` 8/4, `title` 6/3, `phrases` 4/2, `description`
+    ///   2/1; at most once per `(flow, query_token, field)`), then `flow.id`
+    ///   ascending.
     /// - Bounded in time and memory ([`FLOW_QUERY_MAX_BYTES`],
     ///   `FILTER_MAX_QUERY_TOKENS`).
-    pub fn filter(&self, query: &str, ignore_diacritics: bool) -> Vec<&Flow> {
+    pub fn filter_scored(&self, query: &str, ignore_diacritics: bool) -> Vec<ScoredFlow<'_>> {
         if self.flows.is_empty() {
             return Vec::new();
         }
@@ -113,10 +199,22 @@ impl Flows {
         // non-empty query (e.g. `" " + "x".repeat(2048)`) that rolls back to
         // empty never falls through to returning all declared flows.
         let Some(after_ws) = active_filter_query(query) else {
-            let mut all: Vec<&Flow> = self.flows.iter().collect();
-            all.sort_by(|a, b| a.id.cmp(&b.id));
+            let mut all: Vec<ScoredFlow<'_>> = self
+                .flows
+                .iter()
+                .map(|flow| ScoredFlow {
+                    flow,
+                    exact_id_match: false,
+                    exact_phrase_tier: 0,
+                    matched_tokens: 0,
+                    total_query_tokens: 0,
+                    score: 0,
+                })
+                .collect();
+            all.sort_by(|a, b| a.flow.id.cmp(&b.flow.id));
             return all;
         };
+        let exact_id_candidate = bounded_exact_id_token(after_ws, FLOW_QUERY_MAX_BYTES);
         let bounded = bound_query_prefix(after_ws, FLOW_QUERY_MAX_BYTES);
         let asked_all = words_capped(bounded, ignore_diacritics, FILTER_MAX_QUERY_TOKENS);
         if asked_all.is_empty() {
@@ -156,14 +254,17 @@ impl Flows {
             }
         }
         let asked = &asked_all[..kept_words];
+        let total_query_tokens = query_tokens.len();
         debug_assert!(!query_tokens.is_empty());
         let any_ascii_query = query_tokens.iter().any(|q| q.first_ascii.is_some());
 
-        let mut scored: Vec<(usize, usize, u32, &Flow)> = Vec::new();
+        let mut scored: Vec<ScoredFlow<'_>> = Vec::new();
         let mut field_best = vec![MATCH_NONE; query_tokens.len()];
         let mut flow_matched = vec![false; query_tokens.len()];
 
         for flow in &self.flows {
+            let exact_id_match = exact_id_candidate
+                .is_some_and(|candidate| candidate.eq_ignore_ascii_case(&flow.id));
             let pre = flow.pretokenized(ignore_diacritics);
             let mut exact_phrase_tier = 0usize;
             if asked.len() >= MULTI_WORD_PHRASE_MIN_WORDS {
@@ -223,19 +324,38 @@ impl Flows {
             // guarantees all of its sub-tokens are in `query_tokens` and score
             // under `WEIGHT_PHRASES`, so `score > 0` holds whenever Tier-1 fires.
             debug_assert!(score > 0 || exact_phrase_tier == 0);
-            if score > 0 {
+            if score > 0 || exact_id_match {
                 let matched_tokens = flow_matched.iter().filter(|&&m| m).count();
-                scored.push((exact_phrase_tier, matched_tokens, score, flow));
+                scored.push(ScoredFlow {
+                    flow,
+                    exact_id_match,
+                    exact_phrase_tier,
+                    matched_tokens,
+                    total_query_tokens,
+                    score,
+                });
             }
         }
 
         scored.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| b.1.cmp(&a.1))
-                .then_with(|| b.2.cmp(&a.2))
-                .then_with(|| a.3.id.cmp(&b.3.id))
+            b.exact_id_match
+                .cmp(&a.exact_id_match)
+                .then_with(|| b.exact_phrase_tier.cmp(&a.exact_phrase_tier))
+                .then_with(|| b.matched_tokens.cmp(&a.matched_tokens))
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| a.flow.id.cmp(&b.flow.id))
         });
-        scored.into_iter().map(|(_, _, _, flow)| flow).collect()
+        scored
+    }
+
+    /// Filter flows by weighted multi-field match across `id`, `title`,
+    /// pre-tokenized `phrases`, and `description`. Convenience wrapper over
+    /// [`Self::filter_scored`] returning only the ranked flow references.
+    pub fn filter(&self, query: &str, ignore_diacritics: bool) -> Vec<&Flow> {
+        self.filter_scored(query, ignore_diacritics)
+            .into_iter()
+            .map(|hit| hit.flow)
+            .collect()
     }
 }
 
@@ -700,5 +820,208 @@ mod tests {
             first_ascii: Some(b'a'),
         };
         assert_eq!(match_ascii_token("", &q_tok), MATCH_NONE);
+    }
+
+    #[test]
+    fn filter_scored_and_is_clear_top_flow_enforce_dominance_and_fail_closed_rules() {
+        let flows = Flows {
+            flows: vec![
+                make_flow(
+                    "order-refund",
+                    "Order refund",
+                    "Handles order refund.",
+                    &["billing adjustment"],
+                ),
+                make_flow(
+                    "zeta-reversal",
+                    "Reversal",
+                    "Reverses payment.",
+                    &["order refund"],
+                ),
+                make_flow(
+                    "payment-checkout",
+                    "Payment checkout",
+                    "Checkout flow.",
+                    &["payment checkout"],
+                ),
+                make_flow(
+                    "payment-collection",
+                    "Payment collection",
+                    "Collection flow.",
+                    &["payment collection"],
+                ),
+                make_flow(
+                    "weak-only",
+                    "Unrelated title",
+                    "Mentions diagnostics once in description.",
+                    &[],
+                ),
+            ],
+            ..Flows::default()
+        };
+
+        // 1. Blank query returns all flows with score=0, total_query_tokens=0 -> never clear.
+        let blank = flows.filter_scored("", true);
+        assert_eq!(blank.len(), 5);
+        assert!(!is_clear_top_flow(&blank));
+        let solo_flows = Flows {
+            flows: vec![make_flow("solo", "Solo", "Desc", &[])],
+            ..Flows::default()
+        };
+        let single_blank = solo_flows.filter_scored("   ", true);
+        assert!(!is_clear_top_flow(&single_blank));
+
+        // 2. Exact flow ID beats Tier-1 phrase on another flow AND survives leading/trailing ws.
+        let by_id = flows.filter_scored("  order-refund  ", true);
+        assert_eq!(by_id[0].flow.id, "order-refund");
+        assert!(by_id[0].exact_id_match);
+        assert!(is_clear_top_flow(&by_id));
+
+        // Space-separated phrase does NOT trigger exact_id_match: Tier-1 phrase still wins.
+        let by_phrase = flows.filter_scored("order refund", true);
+        assert_eq!(by_phrase[0].flow.id, "zeta-reversal");
+        assert!(!by_phrase[0].exact_id_match);
+        assert!(is_clear_top_flow(&by_phrase));
+
+        // 3. Multi-word query with strict coverage + phrase dominance ("payment checkout") is clear.
+        let checkout = flows.filter_scored("payment checkout", true);
+        assert_eq!(checkout[0].flow.id, "payment-checkout");
+        assert!(is_clear_top_flow(&checkout));
+
+        // 4. Generic single-word query matching sibling flows ("payment") is ambiguous -> list only.
+        let generic = flows.filter_scored("payment", true);
+        assert!(generic.len() >= 2);
+        assert!(!is_clear_top_flow(&generic));
+
+        // 5. Weak partial 1-hit query (1/5 query tokens, description-only prefix) fails closed.
+        let weak = flows.filter_scored("diag alpha beta gamma delta", true);
+        assert_eq!(weak.len(), 1);
+        assert_eq!(weak[0].flow.id, "weak-only");
+        assert!(!is_clear_top_flow(&weak));
+
+        // 6. Weak description-only 2-token hit (score=4) must NOT claim clear dominance over
+        //    a strong single-token id+title+phrase hit (score=20).
+        let inv = Flows {
+            flows: vec![
+                make_flow("a-alpha", "Alpha pipeline", "Alpha only.", &["alpha"]),
+                make_flow(
+                    "z-covers-both",
+                    "General flow",
+                    "Handles alpha and beta.",
+                    &[],
+                ),
+            ],
+            ..Flows::default()
+        };
+        let inv_scored = inv.filter_scored("alpha beta", true);
+        assert_eq!(inv_scored[0].flow.id, "z-covers-both");
+        assert!(!is_clear_top_flow(&inv_scored));
+
+        // 7. Single-word id+title (14) vs sibling title-only (6) does NOT trigger 2x score branch.
+        let one_word = Flows {
+            flows: vec![
+                make_flow("lesson-a", "Lesson A", "Desc.", &[]),
+                make_flow("other-b", "Lesson B", "Desc.", &[]),
+            ],
+            ..Flows::default()
+        };
+        let one_word_scored = one_word.filter_scored("lesson", true);
+        assert_eq!(one_word_scored[0].flow.id, "lesson-a");
+        assert!(!is_clear_top_flow(&one_word_scored));
+
+        // 8. Exact-ID tie across case-differing IDs must fail closed (never fall through to score ratio).
+        let tie_flows = Flows {
+            flows: vec![
+                make_flow(
+                    "Order-Refund",
+                    "Order Refund Flow",
+                    "Handle order refund",
+                    &["order refund"],
+                ),
+                make_flow("order-refund", "Refund", "Refund", &[]),
+            ],
+            ..Flows::default()
+        };
+        let tie_scored = tie_flows.filter_scored("order-refund", false);
+        assert_eq!(tie_scored.len(), 2);
+        assert!(tie_scored[0].exact_id_match && tie_scored[1].exact_id_match);
+        assert!(!is_clear_top_flow(&tie_scored));
+
+        // 9. Monotonicity: adding a weaker 2nd flow must never promote a <50% partial hit.
+        let weak_multi = Flows {
+            flows: vec![
+                make_flow("flow-a", "Unrelated", "alpha beta", &[]),
+                make_flow("flow-b", "Other", "alpha", &[]),
+            ],
+            ..Flows::default()
+        };
+        let weak_scored = weak_multi.filter_scored("alpha beta gamma delta epsilon", false);
+        assert_eq!(weak_scored.len(), 2);
+        assert!(!is_clear_top_flow(&weak_scored[..1]));
+        assert!(!is_clear_top_flow(&weak_scored));
+
+        // 10. Strict token-coverage dominance without multi-word exact phrase match
+        //     (`matched_tokens > top2.matched_tokens && score >= top2.score && score >= WEIGHT_PHRASES.0`).
+        let coverage_lead = Flows {
+            flows: vec![
+                make_flow(
+                    "billing-retry",
+                    "Billing Retry",
+                    "Retries failed billing charges.",
+                    &[],
+                ),
+                make_flow("billing-audit", "Billing Audit", "Audits billing.", &[]),
+            ],
+            ..Flows::default()
+        };
+        let cov_scored = coverage_lead.filter_scored("billing retry", false);
+        assert_eq!(cov_scored.len(), 2);
+        assert_eq!(cov_scored[0].flow.id, "billing-retry");
+        assert_eq!(cov_scored[0].exact_phrase_tier, 0);
+        assert!(cov_scored[0].matched_tokens > cov_scored[1].matched_tokens);
+        assert!(is_clear_top_flow(&cov_scored));
+
+        // 11. Equal multi-token coverage + equal phrase tier with >=2x score dominance.
+        let score_lead = Flows {
+            flows: vec![
+                make_flow(
+                    "invoice-export",
+                    "Invoice Export",
+                    "Generates CSV exports.",
+                    &[],
+                ),
+                make_flow(
+                    "misc-audit",
+                    "Audit Log",
+                    "Records invoice and export timestamps.",
+                    &[],
+                ),
+            ],
+            ..Flows::default()
+        };
+        let score_scored = score_lead.filter_scored("invoice export", false);
+        assert_eq!(score_scored.len(), 2);
+        assert_eq!(score_scored[0].flow.id, "invoice-export");
+        assert_eq!(score_scored[0].exact_phrase_tier, 0);
+        assert_eq!(
+            score_scored[0].matched_tokens,
+            score_scored[1].matched_tokens
+        );
+        assert!(score_scored[0].score >= score_scored[1].score * 2);
+        assert!(is_clear_top_flow(&score_scored));
+
+        // Near-tied multi-token scores (< 2x ratio) still fail closed.
+        let near_tie = Flows {
+            flows: vec![
+                make_flow("invoice-export", "Monthly Job", "Runs nightly.", &[]),
+                make_flow("monthly-job", "Invoice Export", "Runs nightly.", &[]),
+            ],
+            ..Flows::default()
+        };
+        let near_scored = near_tie.filter_scored("invoice export", false);
+        assert_eq!(near_scored.len(), 2);
+        assert_eq!(near_scored[0].matched_tokens, near_scored[1].matched_tokens);
+        assert!(near_scored[0].score < near_scored[1].score * 2);
+        assert!(!is_clear_top_flow(&near_scored));
     }
 }

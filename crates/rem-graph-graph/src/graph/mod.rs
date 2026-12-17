@@ -26,6 +26,35 @@ const CONTAINER_KINDS: [NodeKind; 8] = [
     NodeKind::Enum,
 ];
 
+/// Incoming direct caller edge kinds excluding `EdgeKind::Imports` (used by
+/// `rem_graph_callers`, CLI `callers`, and `rem_graph_node` caller trails).
+pub const DIRECT_CALLER_KINDS_NO_IMPORTS: [EdgeKind; 3] = [
+    EdgeKind::Calls,
+    EdgeKind::References,
+    EdgeKind::Instantiates,
+];
+
+/// Partitioned direct callers (`max_depth == 1`) across a slice of target node IDs.
+///
+/// Separates actual usage callers (`Calls`, `References`, `Instantiates`) from
+/// import-only files (`Imports` with no actual caller in the same file) in one
+/// batched round, avoiding `File` `Node` hydration completely when
+/// `include_imports` is `false`.
+#[derive(Debug, Default)]
+pub struct DirectCallersPartition {
+    /// Distinct actual caller nodes in deterministic priority order.
+    pub actual: Vec<Node>,
+    /// Deduplicated `(source, target, kind)` actual edges.
+    pub actual_edges: Vec<Edge>,
+    /// Distinct import-only caller nodes (non-empty only when `include_imports` is true).
+    pub import_only: Vec<Node>,
+    /// Deduplicated `(source, target, kind)` import-only edges (when `include_imports` is true).
+    pub import_only_edges: Vec<Edge>,
+    /// Distinct `file_path`s of import-only files (always populated so callers can
+    /// report omitted counts and mark drift-safety answer files).
+    pub import_only_file_paths: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Outgoing,
@@ -1043,10 +1072,20 @@ impl<'store> GraphTraverser<'store> {
             EdgeKind::Imports,
             EdgeKind::Instantiates,
         ];
-        if node_ids.is_empty() {
+        self.get_direct_callers_batch_kinds(node_ids, &KINDS)
+    }
+
+    /// Like [`Self::get_direct_callers_batch`], restricted to `kinds` (e.g.
+    /// [`DIRECT_CALLER_KINDS_NO_IMPORTS`] for `rem_graph_node` trails).
+    pub fn get_direct_callers_batch_kinds(
+        &self,
+        node_ids: &[&str],
+        kinds: &[EdgeKind],
+    ) -> rusqlite::Result<HashMap<String, Vec<NodeEdge>>> {
+        if node_ids.is_empty() || kinds.is_empty() {
             return Ok(HashMap::new());
         }
-        let edges = self.store.edges_by_targets_kinds(node_ids, &KINDS)?;
+        let edges = self.store.edges_by_targets_kinds(node_ids, kinds)?;
         if edges.is_empty() {
             return Ok(HashMap::new());
         }
@@ -1095,6 +1134,181 @@ impl<'store> GraphTraverser<'store> {
             }
         }
         Ok(out)
+    }
+
+    /// Batched direct callers (`max_depth == 1`) partitioned into actual usage
+    /// callers (`Calls` / `References` / `Instantiates`) and import-only files.
+    ///
+    /// Shared single source of truth for MCP `rem_graph_callers` and CLI
+    /// `callers`:
+    /// - Executes 1 batched edge query + 1 batched node query for actual callers
+    ///   across all `target_ids` (no N+1 per root).
+    /// - When `!include_imports`, uses [`Store::importing_source_file_paths`]
+    ///   (zero `File` `Node` hydration) to compute import-only file paths/counts.
+    /// - When `include_imports`, hydrates only `Imports` sources, excludes any
+    ///   file already having an actual caller, and partially selects the first
+    ///   `import_limit` nodes in `O(M + L log L)` when bounded.
+    pub fn get_direct_callers_partitioned(
+        &self,
+        target_ids: &[&str],
+        include_imports: bool,
+        import_limit: Option<usize>,
+    ) -> rusqlite::Result<DirectCallersPartition> {
+        if target_ids.is_empty() {
+            return Ok(DirectCallersPartition::default());
+        }
+        let target_rank: HashMap<&str, usize> = target_ids
+            .iter()
+            .enumerate()
+            .map(|(idx, &id)| (id, idx))
+            .collect();
+
+        // Phase 1: actual callers (`Calls`, `References`, `Instantiates`).
+        let actual_raw_edges = self
+            .store
+            .edges_by_targets_kinds(target_ids, &DIRECT_CALLER_KINDS_NO_IMPORTS)?;
+        let mut actual_files: HashSet<String> = HashSet::new();
+        let mut actual: Vec<Node> = Vec::new();
+        let mut actual_edges: Vec<Edge> = Vec::new();
+        if !actual_raw_edges.is_empty() {
+            let mut src_ids: Vec<String> =
+                actual_raw_edges.iter().map(|e| e.source.clone()).collect();
+            src_ids.sort_unstable();
+            src_ids.dedup();
+            let caller_nodes = self.store.nodes_by_ids(&src_ids)?;
+            let mut resolved: Vec<(&Node, Edge)> = actual_raw_edges
+                .into_iter()
+                .filter_map(|edge| caller_nodes.get(&edge.source).map(|caller| (caller, edge)))
+                .collect();
+            resolved.sort_by(|(a_node, a_edge), (b_node, b_edge)| {
+                target_rank
+                    .get(a_edge.target.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX)
+                    .cmp(
+                        &target_rank
+                            .get(b_edge.target.as_str())
+                            .copied()
+                            .unwrap_or(usize::MAX),
+                    )
+                    .then_with(|| {
+                        call_edge_kind_rank(a_edge.kind).cmp(&call_edge_kind_rank(b_edge.kind))
+                    })
+                    .then_with(|| a_node.file_path.cmp(&b_node.file_path))
+                    .then_with(|| a_edge.line.unwrap_or(0).cmp(&b_edge.line.unwrap_or(0)))
+                    .then_with(|| a_edge.col.unwrap_or(0).cmp(&b_edge.col.unwrap_or(0)))
+                    .then_with(|| a_edge.source.cmp(&b_edge.source))
+            });
+            let mut seen_nodes: HashSet<&str> = HashSet::with_capacity(resolved.len());
+            let mut seen_edges: HashSet<(&str, &str, EdgeKind)> =
+                HashSet::with_capacity(resolved.len());
+            let mut keep_edges: Vec<usize> = Vec::with_capacity(resolved.len());
+            for (idx, (caller, edge)) in resolved.iter().enumerate() {
+                actual_files.insert(caller.file_path.clone());
+                if seen_nodes.insert(caller.id.as_str()) {
+                    actual.push((*caller).clone());
+                }
+                if seen_edges.insert((edge.source.as_str(), edge.target.as_str(), edge.kind)) {
+                    keep_edges.push(idx);
+                }
+            }
+            let mut edge_slots: Vec<Option<Edge>> =
+                resolved.into_iter().map(|(_, e)| Some(e)).collect();
+            actual_edges = keep_edges
+                .into_iter()
+                .filter_map(|idx| edge_slots[idx].take())
+                .collect();
+        }
+
+        // Phase 2: import-only files (zero Node hydration when `!include_imports`).
+        if !include_imports {
+            let mut import_only_file_paths: Vec<String> = self
+                .store
+                .importing_source_file_paths(target_ids)?
+                .into_iter()
+                .filter(|path| !actual_files.contains(path.as_str()))
+                .collect();
+            import_only_file_paths.sort_unstable();
+            return Ok(DirectCallersPartition {
+                actual,
+                actual_edges,
+                import_only: Vec::new(),
+                import_only_edges: Vec::new(),
+                import_only_file_paths,
+            });
+        }
+
+        let imp_raw_edges = self
+            .store
+            .edges_by_targets_kinds(target_ids, &[EdgeKind::Imports])?;
+        if imp_raw_edges.is_empty() {
+            return Ok(DirectCallersPartition {
+                actual,
+                actual_edges,
+                import_only: Vec::new(),
+                import_only_edges: Vec::new(),
+                import_only_file_paths: Vec::new(),
+            });
+        }
+        let mut imp_src_ids: Vec<String> = imp_raw_edges.iter().map(|e| e.source.clone()).collect();
+        imp_src_ids.sort_unstable();
+        imp_src_ids.dedup();
+        let imp_nodes = self.store.nodes_by_ids(&imp_src_ids)?;
+
+        let resolved_imp: Vec<(&Node, Edge)> = imp_raw_edges
+            .into_iter()
+            .filter_map(|edge| {
+                let caller = imp_nodes.get(&edge.source)?;
+                (!actual_files.contains(caller.file_path.as_str())).then_some((caller, edge))
+            })
+            .collect();
+        let mut imp_file_set: HashSet<&str> = HashSet::new();
+        let mut imp_node_seen: HashSet<&str> = HashSet::new();
+        let mut imp_edge_seen: HashSet<(&str, &str, EdgeKind)> = HashSet::new();
+        let mut import_only: Vec<Node> = Vec::new();
+        let mut keep_imp_edges: Vec<usize> = Vec::new();
+        for (idx, (caller, edge)) in resolved_imp.iter().enumerate() {
+            imp_file_set.insert(caller.file_path.as_str());
+            if imp_node_seen.insert(caller.id.as_str()) {
+                import_only.push((*caller).clone());
+            }
+            if imp_edge_seen.insert((edge.source.as_str(), edge.target.as_str(), edge.kind)) {
+                keep_imp_edges.push(idx);
+            }
+        }
+        let mut import_only_file_paths: Vec<String> =
+            imp_file_set.into_iter().map(str::to_string).collect();
+        import_only_file_paths.sort_unstable();
+        let mut imp_edge_slots: Vec<Option<Edge>> =
+            resolved_imp.into_iter().map(|(_, e)| Some(e)).collect();
+        let mut import_only_edges: Vec<Edge> = keep_imp_edges
+            .into_iter()
+            .filter_map(|idx| imp_edge_slots[idx].take())
+            .collect();
+        if import_only.len() > 1 {
+            let cmp = |a: &Node, b: &Node| {
+                (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
+            };
+            match import_limit {
+                Some(lim) if import_only.len() > lim => {
+                    import_only.select_nth_unstable_by(lim, cmp);
+                    import_only[..lim].sort_unstable_by(cmp);
+                }
+                _ => import_only.sort_unstable_by(cmp),
+            }
+        }
+        if import_only_edges.len() > 1 {
+            import_only_edges.sort_unstable_by(|a, b| {
+                (&a.source, &a.target, a.line, a.col).cmp(&(&b.source, &b.target, b.line, b.col))
+            });
+        }
+        Ok(DirectCallersPartition {
+            actual,
+            actual_edges,
+            import_only,
+            import_only_edges,
+            import_only_file_paths,
+        })
     }
 
     /// Level-synchronous batched direct callees (`max_depth == 1`) for a slice
@@ -2421,5 +2635,86 @@ mod tests {
             .map(|n| n.id.as_str())
             .collect();
         assert_eq!(child_ids, vec!["method:c2", "method:c1"]);
+    }
+
+    #[test]
+    fn direct_callers_partitioned_separates_actual_and_import_only_with_zero_hydration_parity() {
+        let mut store = Store::open(&temp_db_path("partitioned-callers")).expect("open store");
+        store
+            .upsert_nodes(&[
+                node("fn:target", NodeKind::Function, "target", "src/target.ts"),
+                node("file:active", NodeKind::File, "active.ts", "src/active.ts"),
+                node("fn:active_call", NodeKind::Function, "run", "src/active.ts"),
+                node(
+                    "file:top_call",
+                    NodeKind::File,
+                    "top_call.ts",
+                    "src/top_call.ts",
+                ),
+                node("file:imp_b", NodeKind::File, "imp_b.ts", "src/imp_b.ts"),
+                node("file:imp_a", NodeKind::File, "imp_a.ts", "src/imp_a.ts"),
+                node("file:imp_c", NodeKind::File, "imp_c.ts", "src/imp_c.ts"),
+            ])
+            .expect("insert nodes");
+
+        let mk = |s: &str, kind: EdgeKind, line: i64| Edge {
+            id: None,
+            source: s.to_string(),
+            target: "fn:target".to_string(),
+            kind,
+            metadata: None,
+            line: Some(line),
+            col: Some(0),
+            provenance: None,
+        };
+        store
+            .insert_edges(&[
+                // `src/active.ts` both imports and calls `target` -> actual caller only.
+                mk("file:active", EdgeKind::Imports, 1),
+                mk("fn:active_call", EdgeKind::Calls, 5),
+                // `src/top_call.ts` has top-level `File` Calls + Imports -> File stays in actual.
+                mk("file:top_call", EdgeKind::Imports, 1),
+                mk("file:top_call", EdgeKind::Calls, 3),
+                // Three import-only files inserted out of path order + duplicate edge.
+                mk("file:imp_c", EdgeKind::Imports, 1),
+                mk("file:imp_a", EdgeKind::Imports, 1),
+                mk("file:imp_a", EdgeKind::Imports, 2),
+                mk("file:imp_b", EdgeKind::Imports, 1),
+            ])
+            .expect("insert edges");
+
+        let traverser = GraphTraverser::new(&store);
+
+        // Zero-hydration `!include_imports` path.
+        let excl = traverser
+            .get_direct_callers_partitioned(&["fn:target"], false, None)
+            .unwrap();
+        let actual_ids: Vec<&str> = excl.actual.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(actual_ids, vec!["fn:active_call", "file:top_call"]);
+        assert!(excl.import_only.is_empty());
+        assert!(excl.import_only_edges.is_empty());
+        assert_eq!(
+            excl.import_only_file_paths,
+            vec!["src/imp_a.ts", "src/imp_b.ts", "src/imp_c.ts"]
+        );
+
+        // Hydrated `include_imports` with partial-selection `import_limit = Some(2)`:
+        // preserves total `import_only.len() == 3` for count headers while sorting
+        // the leading `..2` prefix deterministically.
+        let inc_lim = traverser
+            .get_direct_callers_partitioned(&["fn:target"], true, Some(2))
+            .unwrap();
+        assert_eq!(inc_lim.actual.len(), 2);
+        assert_eq!(inc_lim.import_only.len(), 3);
+        assert_eq!(
+            inc_lim.import_only_file_paths,
+            vec!["src/imp_a.ts", "src/imp_b.ts", "src/imp_c.ts"]
+        );
+        let imp_prefix: Vec<&str> = inc_lim.import_only[..2]
+            .iter()
+            .map(|n| n.file_path.as_str())
+            .collect();
+        assert_eq!(imp_prefix, vec!["src/imp_a.ts", "src/imp_b.ts"]);
+        assert_eq!(inc_lim.import_only_edges.len(), 3);
     }
 }

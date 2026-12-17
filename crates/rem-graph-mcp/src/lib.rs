@@ -29,8 +29,8 @@ mod semantic;
 pub mod server;
 
 pub use engine::{
-    RemGraphEngine, SearchWithTermsResult, disable_process_explore_mode_env,
-    format_terms_applied_note, is_dir_explore_query, is_markdown_target, search_with_terms,
+    RemGraphEngine, SearchWithTermsResult, disable_process_session_env, format_terms_applied_note,
+    is_dir_explore_query, is_markdown_target, search_with_terms,
 };
 pub use project_services::{
     MAX_SESSION_PROJECT_SERVICES, ProjectService, ProjectServiceBroker, ProjectServiceHandle,

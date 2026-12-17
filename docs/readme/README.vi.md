@@ -256,10 +256,11 @@ rem-graph init --target=zed .
 Lệnh từ chối `--global` và bỏ qua các biến đường dẫn cấp user (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`),
 nên cấu hình toàn máy của bạn không bao giờ bị sửa ngoài ý muốn.
 
-- **MCP cấp workspace, skill & hướng dẫn gốc:** ghi file MCP cấp dự án, skill nhúng sẵn và khối
-  hướng dẫn (`AGENTS.md` / `CLAUDE.md`) cho Claude Code, Cursor / Grok Build, Codex CLI, OpenCode,
-  Gemini CLI, Kiro, Zed, VS Code, Trae, Qoder và Zuno. Cấu hình Claude đặt sẵn `"alwaysLoad": true`
-  để tool sẵn sàng ngay từ prompt đầu tiên.
+- **MCP cấp workspace & hướng dẫn gốc gọn nhẹ:** ghi file MCP cấp dự án và khối hướng dẫn gốc
+  (`AGENTS.md` / `CLAUDE.md`) cho Claude Code, Cursor / Grok Build, Codex CLI, OpenCode, Gemini
+  CLI, Kiro, Zed, VS Code, Trae, Qoder và Zuno. Cấu hình Claude đặt sẵn `"alwaysLoad": true` để
+  tool sẵn sàng ngay từ prompt đầu tiên. Sổ tay authoring/khôi phục `SKILL.md` là tuỳ chọn qua
+  `--with-skill` (hoặc `rem-graph skill install`).
 - **Guard Hooks cấp dự án (4 client):** cài mặc định cho Claude Code (`.claude/`), Antigravity
   (`.agents/`), Codex (`.codex/`) và Cursor / Grok Build (`.cursor/`). Thêm `--no-hooks` để bỏ qua
   hook, hoặc gỡ sạch bằng `rem-graph uninstall --target=auto --yes`.
@@ -274,7 +275,7 @@ nên cấu hình toàn máy của bạn không bao giờ bị sửa ngoài ý mu
 3. Xác nhận:
    - `rem-graph status .` in `OK (...)` (read guard và search guard tự kích hoạt khi đã có
      `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`).
-   - `rem-graph skill status` in `current`.
+   - `rem-graph skill status` in `up to date` (nếu bạn đã bật tuỳ chọn `--with-skill`).
    - File hook có mặt ở `.claude/settings.json`, `.agents/hooks.json`, `.codex/hooks.json` hoặc
      `.cursor/hooks.json`.
    - `AGENTS.md` và `CLAUDE.md` chứa khối `<!-- REM_GRAPH_START -->` ... `<!-- REM_GRAPH_END -->`.
@@ -282,8 +283,8 @@ nên cấu hình toàn máy của bạn không bao giờ bị sửa ngoài ý mu
    - **Codex:** đánh dấu trust cho dự án rồi chạy `/hooks` bên trong Codex để duyệt
      `.codex/hooks.json`.
    - **Antigravity:** thêm `rem-graph` (`command: "rem-graph"`, `args: ["serve", "--mcp"]`, không
-     thêm trường `type`) một lần vào `~/.gemini/config/mcp_config.json`. Phần `.agents/skills/` và
-     `.agents/hooks.json` trong dự án đã được cài sẵn.
+     thêm trường `type`) một lần vào `~/.gemini/config/mcp_config.json`. File `.agents/hooks.json`
+     trong dự án đã được cài sẵn (thêm `--with-skill` nếu cần cài thêm `.agents/skills/rem-graph/SKILL.md`).
    - **Mọi client:** khởi động lại IDE hoặc agent để nạp MCP server và hooks mới.
 
 #### Plugin Claude Code (tuỳ chọn)

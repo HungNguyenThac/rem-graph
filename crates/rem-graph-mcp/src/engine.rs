@@ -14,20 +14,26 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::declarations::{DeclarationNames, LoadedDeclarations, check_terms};
-use rem_graph_core::config::{Config, ExploreDefaultMode, NodeConfig};
+use rem_graph_core::config::{
+    Config, ExploreDefaultMode, MAX_NODE_MAX_OUTPUT_CHARS, MIN_NODE_MAX_OUTPUT_CHARS, NodeConfig,
+    NodeMaxCharsOverride, NodeOutputBudget, node_max_chars_from_env,
+};
 use rem_graph_core::deprioritize::DeprioritizeMatcher;
 use rem_graph_core::file_class::{is_generated_file, is_test_file};
 use rem_graph_core::flows::Flows;
 use rem_graph_core::node_id::hash_content;
 use rem_graph_core::terms::{Expansion, Terms};
 use rem_graph_core::types::{EdgeKind, FileRecord, Node, NodeKind};
-use rem_graph_graph::graph::{GodotReach, GraphTraverser, NodeEdge, group_definitions};
+use rem_graph_graph::graph::{
+    DIRECT_CALLER_KINDS_NO_IMPORTS, GodotReach, GraphTraverser, NodeEdge, group_definitions,
+};
 use rem_graph_graph::query::{SearchOptions, search_nodes};
 use rem_graph_graph::segment_match::get_segment_matches;
 use rem_graph_graph::segments::extract_segment_search_words;
 use rem_graph_store::Store;
 use serde_json::Value;
 
+mod completeness;
 mod explore_dir;
 mod explore_skeleton;
 mod node_batch;
@@ -42,11 +48,14 @@ use crate::explore_budget::{
     ExploreOutputBudget, get_explore_output_budget, resolve_explore_max_chars,
 };
 use crate::node::{
-    HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, NodeRenderOpts, OVERLOAD_LIST_CAP, OutlineTrigger,
-    SINGLE_OVERLOAD_CAP, clamped_slice_names, file_symbol_map_section, format_clamped_slice_note,
-    format_large_file_guidance, format_node_details, format_overload_locator, format_trail_entries,
-    is_container, logical_line_count, number_source_lines_at, parse_optional_bool, plural,
-    renderable_one_line_type_alias_max_line, serve_slice, top_symbol_names, truncate_output,
+    HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, MAX_OUTPUT_LENGTH, NodeRenderOpts, OVERLOAD_LIST_CAP,
+    OutlineTrigger, SINGLE_OVERLOAD_CAP, clamped_slice_names, cut_fenced_with_suffix,
+    cut_single_node_to_budget, cut_to_byte_budget, file_symbol_map_section_bounded,
+    fit_flow_section, format_clamped_slice_note, format_large_file_guidance,
+    format_node_details_with_fold, format_overload_locator, format_trail_entries, is_container,
+    logical_line_count, number_source_lines_at, number_source_str_at, parse_optional_bool, plural,
+    renderable_one_line_type_alias_max_line, serve_slice_bounded, top_symbol_names,
+    truncate_output,
 };
 use crate::protocol::ToolResult;
 use crate::query_paths::{
@@ -169,6 +178,13 @@ const SIG_EDGE_KINDS: [EdgeKind; 3] = [EdgeKind::References, EdgeKind::TypeOf, E
 pub struct RemGraphEngine {
     store: Store,
     project_root: PathBuf,
+    /// Canonicalized `project_root` computed once on open so per-request
+    /// watcher health lookups never repeat `fs::canonicalize()`.
+    canonical_root: PathBuf,
+    /// Request-local watcher health snapshot populated once at the start of
+    /// [`Self::execute`] so banners, drift refusal, and completeness footers
+    /// cannot disagree under concurrent watcher state transitions.
+    request_watch_health: RefCell<Option<rem_graph_watch::WatchHealth>>,
     /// The ADDRESSED project's own immutable config, loaded per request from its
     /// resolved current index root. A server that answers for many projects (a
     /// global HTTP process) therefore honors each project's own settings without
@@ -228,9 +244,14 @@ impl RemGraphEngine {
         let deprioritize = Arc::new(DeprioritizeMatcher::load_for_paths(&paths, &config));
         let store =
             Store::open_for_read(&paths, Instant::now() + Self::READ_LEASE_TIMEOUT, || false)?;
+        let canonical_root = project_root
+            .canonicalize()
+            .unwrap_or_else(|_| project_root.to_path_buf());
         Ok(Self {
             store,
             project_root: project_root.to_path_buf(),
+            canonical_root,
+            request_watch_health: RefCell::new(None),
             config,
             deprioritize,
             source_probes: RefCell::new(HashMap::new()),
@@ -829,7 +850,8 @@ impl RemGraphEngine {
         self.answer_flows.borrow_mut().take();
         self.terms_cache.borrow_mut().take();
         self.headed_flows.borrow_mut().clear();
-        let health = rem_graph_watch::watch_health(&self.project_root);
+        let health = rem_graph_watch::watch_health_canonical(&self.canonical_root);
+        *self.request_watch_health.borrow_mut() = health.clone();
         let result = match tool_name {
             "rem_graph_search" => self.handle_search(args),
             "rem_graph_callers" => self.handle_callers(args),
@@ -877,6 +899,7 @@ impl RemGraphEngine {
             Ok(view) => view,
             Err(message) => return Ok(ToolResult::error(message)),
         };
+        let explicit_detail = matches!(args.get("detail"), Some(Value::String(_)));
         let id = match args.get("id") {
             None | Some(Value::Null) => None,
             Some(Value::String(s)) => Some(s.as_str()),
@@ -906,12 +929,22 @@ impl RemGraphEngine {
             };
             let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, flow)?;
             self.mark_answer_files(resolutions.iter().flat_map(|r| &r.nodes));
-            return Ok(ToolResult::text(truncate_output(&crate::flows::render(
+            let mut rendered = crate::flows::render(flow, &resolutions, view, &[]);
+            let watch_health = self.request_watch_health.borrow();
+            if let Some(footer) = completeness::flow_verified_footer(
+                &self.store,
+                &self.project_root,
+                self.config.indexing.max_file_size,
+                watch_health.as_ref(),
                 flow,
                 &resolutions,
                 view,
-                &[],
-            ))));
+                rendered.len(),
+                MAX_OUTPUT_LENGTH,
+            ) {
+                rendered.push_str(&footer);
+            }
+            return Ok(ToolResult::text(truncate_output(&rendered)));
         }
 
         let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
@@ -924,21 +957,86 @@ impl RemGraphEngine {
             });
         }
 
-        let selected: Vec<&rem_graph_core::flows::Flow> = match active_query {
-            Some(q) => {
-                let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
-                flows.filter(q, bare)
+        if let Some(q) = active_query {
+            let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
+            let scored = flows.filter_scored(q, bare);
+            if scored.is_empty() {
+                return Ok(ToolResult::not_found_text(
+                    crate::flows::render_no_flow_matches(q, &flows),
+                ));
             }
-            None => flows.flows.iter().collect(),
-        };
-        if let Some(q) = active_query
-            && selected.is_empty()
-        {
-            return Ok(ToolResult::not_found_text(
-                crate::flows::render_no_flow_matches(q, &flows),
-            ));
+            if rem_graph_core::flows::is_clear_top_flow(&scored) {
+                let top = scored[0].flow;
+                let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, top)?;
+                self.mark_answer_files(resolutions.iter().flat_map(|r| &r.nodes));
+                let mut effective_view = view;
+                let mut rendered = crate::flows::render(top, &resolutions, view, &[]);
+                // Auto-downgrade oversized implicit `full` inline skeletons to
+                // `outline` so large flows stay under typical inline harness
+                // truncation ceilings unless the caller explicitly asked for `"full"`.
+                if !explicit_detail
+                    && view == crate::flows::View::Full
+                    && rendered.len() > rem_graph_core::config::DEFAULT_NODE_INLINE_MAX_CHARS
+                {
+                    effective_view = crate::flows::View::Outline;
+                    rendered =
+                        crate::flows::render(top, &resolutions, crate::flows::View::Outline, &[]);
+                }
+                let others: Vec<&rem_graph_core::flows::Flow> = scored[1..]
+                    .iter()
+                    .take(crate::flows::FLOW_INLINE_OTHER_CAP)
+                    .map(|hit| hit.flow)
+                    .collect();
+                let other_statuses = if others.is_empty() {
+                    Vec::new()
+                } else {
+                    crate::flows::resolve_flows_status_batch(
+                        &self.store,
+                        &self.project_root,
+                        &others,
+                    )?
+                };
+                let tail = crate::flows::render_flow_inline_tail(
+                    &flows,
+                    &others,
+                    &other_statuses,
+                    scored.len() - 1,
+                );
+                let body_budget = crate::flows::flow_inline_body_budget(&tail);
+                let watch_health = self.request_watch_health.borrow();
+                if let Some(footer) = completeness::flow_verified_footer(
+                    &self.store,
+                    &self.project_root,
+                    self.config.indexing.max_file_size,
+                    watch_health.as_ref(),
+                    top,
+                    &resolutions,
+                    effective_view,
+                    rendered.len(),
+                    body_budget,
+                ) {
+                    rendered.push_str(&footer);
+                }
+                return Ok(ToolResult::text(
+                    crate::flows::render_flow_inline_with_tail(&rendered, &tail),
+                ));
+            }
+            let selected: Vec<&rem_graph_core::flows::Flow> =
+                scored.iter().map(|hit| hit.flow).collect();
+            let all_statuses = crate::flows::resolve_flows_status_batch(
+                &self.store,
+                &self.project_root,
+                &selected,
+            )?;
+            return Ok(ToolResult::text(crate::flows::render_flow_list(
+                &flows,
+                &selected,
+                &all_statuses,
+                Some(q),
+            )));
         }
 
+        let selected: Vec<&rem_graph_core::flows::Flow> = flows.flows.iter().collect();
         // Batch-resolve statuses in one projection query (no full `Node`
         // hydration, no N+1) and omit `mark_answer_files` in list/query mode.
         let all_statuses =
@@ -947,7 +1045,7 @@ impl RemGraphEngine {
             &flows,
             &selected,
             &all_statuses,
-            active_query,
+            None,
         )))
     }
 
@@ -1207,6 +1305,13 @@ impl RemGraphEngine {
             Ok(s) => s,
             Err(msg) => return Ok(ToolResult::error(msg)),
         };
+        let include_imports = match dir {
+            CallDir::Callers => match parse_optional_bool(args, "includeImports") {
+                Ok(v) => v.unwrap_or(false),
+                Err(msg) => return Ok(ToolResult::error(msg)),
+            },
+            CallDir::Callees => true,
+        };
         let limit = args
             .get("limit")
             .and_then(Value::as_i64)
@@ -1230,22 +1335,106 @@ impl RemGraphEngine {
             String::new()
         };
         let traverser = GraphTraverser::new(&self.store);
-        let collect = |roots: &[Node]| -> anyhow::Result<Vec<Node>> {
-            let mut related = Vec::new();
-            let mut seen = HashSet::new();
-            for node in roots {
-                let edges: Vec<NodeEdge> = match dir {
-                    CallDir::Callers => traverser.get_callers(&node.id, CALL_DEPTH)?,
-                    CallDir::Callees => traverser.get_callees(&node.id, CALL_DEPTH)?,
-                };
-                for entry in edges {
-                    if seen.insert(entry.node.id.clone()) {
-                        related.push(entry.node);
+        struct PartitionedRelated {
+            actual: Vec<Node>,
+            import_only: Vec<Node>,
+            import_only_files: usize,
+            import_only_file_paths: Vec<String>,
+        }
+        let collect =
+            |roots: &[Node], keep_import_paths: bool| -> anyhow::Result<PartitionedRelated> {
+                let root_ids: Vec<&str> = roots.iter().map(|n| n.id.as_str()).collect();
+                if matches!(dir, CallDir::Callees) {
+                    let mut related = Vec::new();
+                    let mut seen = HashSet::new();
+                    let by_root = traverser.get_direct_callees_batch(&root_ids)?;
+                    for id in &root_ids {
+                        if let Some(entries) = by_root.get(*id) {
+                            for entry in entries {
+                                if seen.insert(entry.node.id.as_str()) {
+                                    related.push(entry.node.clone());
+                                }
+                            }
+                        }
                     }
+                    self.mark_answer_files(&related);
+                    return Ok(PartitionedRelated {
+                        actual: related,
+                        import_only: Vec::new(),
+                        import_only_files: 0,
+                        import_only_file_paths: Vec::new(),
+                    });
                 }
+                let part = traverser.get_direct_callers_partitioned(
+                    &root_ids,
+                    include_imports,
+                    Some(limit),
+                )?;
+                let import_only_files = part.import_only_file_paths.len();
+                // Mark BOTH actual callers and import-only files so paused-sync
+                // drift detection still catches edits to importing files.
+                let import_only_file_paths = {
+                    let mut answer_files = self.answer_files.borrow_mut();
+                    for node in &part.actual {
+                        answer_files.insert(node.file_path.clone());
+                    }
+                    if keep_import_paths {
+                        for path in &part.import_only_file_paths {
+                            answer_files.insert(path.clone());
+                        }
+                        part.import_only_file_paths
+                    } else {
+                        for path in part.import_only_file_paths {
+                            answer_files.insert(path);
+                        }
+                        Vec::new()
+                    }
+                };
+                Ok(PartitionedRelated {
+                    actual: part.actual,
+                    import_only: part.import_only,
+                    import_only_files,
+                    import_only_file_paths,
+                })
+            };
+        let format_import_only_note = |count: usize| -> String {
+            if count == 0 {
+                String::new()
+            } else {
+                format!(
+                    "\n\n> {count} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact` for import dependents).",
+                    plural(count)
+                )
             }
-            self.mark_answer_files(&related);
-            Ok(related)
+        };
+        let format_import_only_section = |heading: &str, nodes: &[Node]| -> String {
+            let shown = nodes.len().min(limit);
+            let mut lines = vec![
+                String::new(),
+                format!("{heading} ({} found)", nodes.len()),
+                String::new(),
+            ];
+            for node in nodes.iter().take(shown) {
+                let loc = if node.start_line == 0 {
+                    String::new()
+                } else {
+                    format!(":{}", node.start_line)
+                };
+                lines.push(format!(
+                    "- {} ({}) - {}{} [import-only]",
+                    node.name,
+                    node.kind.as_str(),
+                    node.file_path,
+                    loc
+                ));
+            }
+            if nodes.len() > shown {
+                lines.push(format!(
+                    "\n> Showing {shown} of {} import-only entries; pass `limit` (up to 100) to widen.",
+                    nodes.len()
+                ));
+            }
+            lines.join("\n")
         };
         let selected = grouped.groups.iter().flatten().cloned().collect::<Vec<_>>();
         self.mark_answer_files(&selected);
@@ -1262,40 +1451,106 @@ impl RemGraphEngine {
             CallDir::Callees => "Callees",
         };
 
+        let watch_health = self.request_watch_health.borrow();
+
         if grouped.groups.len() == 1 {
-            let related = collect(&grouped.groups[0])?;
-            if related.is_empty() {
-                return Ok(ToolResult::not_found_text(format!(
-                    "No {label} found for \"{symbol}\"{}{}{}",
-                    if file_filter.is_some() && !grouped.filtered_out {
-                        ""
-                    } else {
-                        &all_matches.note
-                    },
-                    filter_note,
-                    godot.annotation(true)
-                )));
-            }
-            let shown = related.len().min(limit);
-            let cut = (related.len() > limit).then(|| {
-                format!(
-                    "\n\n> Showing {shown} of {} {label}; pass `limit` (up to 100) to widen.",
-                    related.len()
-                )
-            });
+            let part = collect(&grouped.groups[0], false)?;
             let note = if file_filter.is_some() && !grouped.filtered_out {
                 ""
             } else {
                 &all_matches.note
             };
-            let formatted = format!(
-                "{}{}{}{}{}",
-                format_node_list(&format!("{title} of {symbol}"), &related[..shown]),
+            if part.actual.is_empty() && (!include_imports || part.import_only.is_empty()) {
+                let imp_note = if include_imports {
+                    String::new()
+                } else {
+                    format_import_only_note(part.import_only_files)
+                };
+                let mut formatted = format!(
+                    "No {label} found for \"{symbol}\"{imp_note}{note}{filter_note}{}",
+                    godot.annotation(true)
+                );
+                if let Some(footer) = completeness::callers_completeness_footer(
+                    &self.store,
+                    watch_health.as_ref(),
+                    dir,
+                    include_imports,
+                    0,
+                    part.import_only_files,
+                    false,
+                    &godot,
+                    formatted.len(),
+                ) {
+                    formatted.push_str(&footer);
+                }
+                return Ok(ToolResult::not_found_text(formatted));
+            }
+            if part.actual.is_empty() && include_imports && !part.import_only.is_empty() {
+                let head = format!(
+                    "## {title} of {symbol} (0 direct callers; {} import-only)",
+                    part.import_only.len()
+                );
+                let imp_sec = format_import_only_section("### Import-only", &part.import_only);
+                let mut formatted = format!(
+                    "{head}\n{imp_sec}{note}{filter_note}{}",
+                    godot.annotation(true)
+                );
+                if let Some(footer) = completeness::callers_completeness_footer(
+                    &self.store,
+                    watch_health.as_ref(),
+                    dir,
+                    include_imports,
+                    0,
+                    part.import_only_files,
+                    part.import_only.len() > limit,
+                    &godot,
+                    formatted.len(),
+                ) {
+                    formatted.push_str(&footer);
+                }
+                return Ok(ToolResult::text(truncate_output(&formatted)));
+            }
+            let shown = part.actual.len().min(limit);
+            let cut = (part.actual.len() > limit).then(|| {
+                format!(
+                    "\n\n> Showing {shown} of {} {label}; pass `limit` (up to 100) to widen.",
+                    part.actual.len()
+                )
+            });
+            let imp_tail = if include_imports && !part.import_only.is_empty() {
+                format!(
+                    "\n{}",
+                    format_import_only_section("### Import-only", &part.import_only)
+                )
+            } else if !include_imports {
+                format_import_only_note(part.import_only_files)
+            } else {
+                String::new()
+            };
+            let mut formatted = format!(
+                "{}{}{}{}{}{}",
+                format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown]),
                 cut.as_deref().unwrap_or_default(),
+                imp_tail,
                 note,
                 filter_note,
                 godot.annotation(false)
             );
+            let truncated_by_limit =
+                part.actual.len() > limit || (include_imports && part.import_only.len() > limit);
+            if let Some(footer) = completeness::callers_completeness_footer(
+                &self.store,
+                watch_health.as_ref(),
+                dir,
+                include_imports,
+                part.actual.len(),
+                part.import_only_files,
+                truncated_by_limit,
+                &godot,
+                formatted.len(),
+            ) {
+                formatted.push_str(&footer);
+            }
             return Ok(ToolResult::text(truncate_output(&formatted)));
         }
 
@@ -1303,7 +1558,14 @@ impl RemGraphEngine {
             "**{title} of {symbol} — {} distinct definitions (narrow with `file`)**",
             grouped.groups.len()
         )];
-        let mut any = false;
+        let mut any_actual = false;
+        let mut any_truncated = false;
+        let track_footer = matches!(dir, CallDir::Callers)
+            && !godot.is_dynamically_reachable()
+            && godot.dynamic_unresolved.is_empty()
+            && completeness::is_index_healthy_for_completeness(&self.store, watch_health.as_ref());
+        let mut unique_actual_ids: HashSet<String> = HashSet::new();
+        let mut unique_import_only_files: HashSet<String> = HashSet::new();
         for group in &grouped.groups {
             let head = &group[0];
             let location = if head.start_line == 0 {
@@ -1319,39 +1581,88 @@ impl RemGraphEngine {
                 head.file_path,
                 location
             ));
-            let related = collect(group)?;
-            if related.is_empty() {
+            let keep_import_paths = track_footer && !any_truncated;
+            let part = collect(group, keep_import_paths)?;
+            if part.actual.len() > limit || (include_imports && part.import_only.len() > limit) {
+                any_truncated = true;
+            }
+            if track_footer && !any_truncated {
+                for node in &part.actual {
+                    unique_actual_ids.insert(node.id.clone());
+                }
+                unique_import_only_files.extend(part.import_only_file_paths);
+            }
+            if part.actual.is_empty() && (!include_imports || part.import_only.is_empty()) {
                 lines.push(format!("- (no {label})"));
+                if !include_imports && part.import_only_files > 0 {
+                    lines.push(format!(
+                        "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                        part.import_only_files,
+                        plural(part.import_only_files)
+                    ));
+                }
                 continue;
             }
-            any = true;
-            for node in related.iter().take(limit) {
-                let location = if node.start_line == 0 {
-                    String::new()
-                } else {
-                    format!(":{}", node.start_line)
-                };
-                lines.push(format!(
-                    "- {} ({}) - {}{}",
-                    node.name,
-                    node.kind.as_str(),
-                    node.file_path,
-                    location
-                ));
+            if part.actual.is_empty() {
+                lines.push(format!("- (no direct {label})"));
+            } else {
+                any_actual = true;
+                for node in part.actual.iter().take(limit) {
+                    let location = if node.start_line == 0 {
+                        String::new()
+                    } else {
+                        format!(":{}", node.start_line)
+                    };
+                    lines.push(format!(
+                        "- {} ({}) - {}{}",
+                        node.name,
+                        node.kind.as_str(),
+                        node.file_path,
+                        location
+                    ));
+                }
+                if part.actual.len() > limit {
+                    lines.push(format!(
+                        "- … +{} more (pass `limit` to widen)",
+                        part.actual.len() - limit
+                    ));
+                }
             }
-            if related.len() > limit {
+            if include_imports && !part.import_only.is_empty() {
+                lines.push(format_import_only_section(
+                    "#### Import-only",
+                    &part.import_only,
+                ));
+            } else if !include_imports && part.import_only_files > 0 {
                 lines.push(format!(
-                    "- … +{} more (pass `limit` to widen)",
-                    related.len() - limit
+                    "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                    part.import_only_files,
+                    plural(part.import_only_files)
                 ));
             }
         }
-        let formatted = format!(
+        let mut formatted = format!(
             "{}{}{}",
             lines.join("\n"),
             filter_note,
-            godot.annotation(!any)
+            godot.annotation(!any_actual)
         );
+        if track_footer
+            && !any_truncated
+            && let Some(footer) = completeness::callers_completeness_footer(
+                &self.store,
+                watch_health.as_ref(),
+                dir,
+                include_imports,
+                unique_actual_ids.len(),
+                unique_import_only_files.len(),
+                false,
+                &godot,
+                formatted.len(),
+            )
+        {
+            formatted.push_str(&footer);
+        }
         Ok(ToolResult::text(truncate_output(&formatted)))
     }
 
@@ -1490,6 +1801,12 @@ impl RemGraphEngine {
             Ok(value) => value,
             Err(msg) => return Ok(ToolResult::error(msg)),
         };
+        let asked_max_chars = match parse_node_max_chars(args) {
+            Ok(value) => value,
+            Err(msg) => return Ok(ToolResult::error(msg)),
+        };
+        let node_cfg = self.node_config();
+        let budget = self.resolve_node_budget(&node_cfg, asked_max_chars);
 
         if symbol_val.is_some() && symbols_val.is_some() {
             return Ok(ToolResult::error(
@@ -1532,10 +1849,17 @@ impl RemGraphEngine {
             }
             let include_code = include_code_opt.unwrap_or(true);
             let show_trail = args.get("trail").and_then(Value::as_bool).unwrap_or(true);
-            if let Some(result) = self.markdown_sections(file_hint, &names, include_code, false)? {
+            if let Some(result) = self.markdown_sections(
+                file_hint,
+                &names,
+                include_code,
+                false,
+                node_cfg.large_file_lines,
+                budget,
+            )? {
                 return Ok(result);
             }
-            return self.handle_node_symbols(&names, file_hint, include_code, show_trail);
+            return self.handle_node_symbols(&names, file_hint, include_code, show_trail, budget);
         }
 
         if symbol_val.is_none()
@@ -1543,7 +1867,7 @@ impl RemGraphEngine {
         {
             return match self.resolve_node_file_target(file_hint)? {
                 NodeFileDispatch::Indexed(target) => {
-                    self.handle_file_view(args, include_code_opt, target)
+                    self.handle_file_view(args, include_code_opt, target, &node_cfg, budget)
                 }
                 NodeFileDispatch::Markdown { raw_path, selector } => {
                     if line_val.is_some() {
@@ -1552,7 +1876,8 @@ impl RemGraphEngine {
                     Ok(crate::markdown::handle_markdown_file_view(
                         &self.project_root,
                         &self.config,
-                        &self.node_config(),
+                        &node_cfg,
+                        budget,
                         &raw_path,
                         selector,
                         args,
@@ -1581,6 +1906,8 @@ impl RemGraphEngine {
             &[effective_symbol],
             include_code,
             line_val.is_some(),
+            node_cfg.large_file_lines,
+            budget,
         )? {
             return Ok(result);
         }
@@ -1604,6 +1931,7 @@ impl RemGraphEngine {
             include_code,
             show_trail,
             compact_trail_header: false,
+            smart_fold: None,
             exclude_trail_ids: &empty_ids,
             prefetched_callers: None,
             prefetched_callees: None,
@@ -1611,26 +1939,87 @@ impl RemGraphEngine {
         let mut emitted_drifted = HashSet::new();
 
         // Single-symbol overload guard (> SINGLE_OVERLOAD_CAP = 10): return a
-        // compact locator list with 0 disk reads and 0 trail queries.
+        // compact locator list with 0 disk reads and 0 trail queries, still
+        // respecting `budget.max_bytes`.
+        let max_bytes = budget.max_bytes;
         if effective.len() > SINGLE_OVERLOAD_CAP {
-            return Ok(ToolResult::text(format_overload_locator(
-                symbol,
-                &effective,
-                OVERLOAD_LIST_CAP,
+            let locator = format_overload_locator(symbol, &effective, OVERLOAD_LIST_CAP);
+            return Ok(ToolResult::text(cut_to_byte_budget(
+                &locator,
+                max_bytes,
+                "\n\n... (output truncated)",
             )));
         }
 
+        // Resolve flow membership FIRST so unrelated project flows never waste
+        // 550 B of single-symbol headroom when this symbol belongs to no flow.
         self.note_symbols(&effective);
+        let flow_section = self.take_flow_section();
+        let flow_reserve = flow_section.as_deref().map_or(0, |section| {
+            (section.len() + 2).min(node_batch::BATCH_FLOW_SECTION_RESERVE.min(max_bytes / 5))
+        });
+        let body_budget = max_bytes.saturating_sub(flow_reserve);
+
         let labels = self.load_node_term_labels(&effective);
-        Ok(ToolResult::text(truncate_output(
-            &self.render_node_matches(
-                effective_symbol,
-                &effective,
-                &opts,
-                &labels,
-                &mut emitted_drifted,
-            )?,
-        )))
+        let saved_citations = std::mem::take(&mut *self.source_citations.borrow_mut());
+        let rendered = self.render_node_matches(
+            effective_symbol,
+            &effective,
+            &opts,
+            &labels,
+            &mut emitted_drifted,
+        )?;
+        let mut text = if rendered.len() > body_budget {
+            if !emitted_drifted.is_empty() {
+                // Never slice a drifted file while keeping a false "full CURRENT source" header.
+                let mut drifted_paths: Vec<String> = emitted_drifted.drain().collect();
+                drifted_paths.sort_unstable();
+                *self.source_citations.borrow_mut() = saved_citations;
+                let (combined, first_drifted) = self.render_drifted_overflow_safe(
+                    effective_symbol,
+                    &effective,
+                    &opts,
+                    &labels,
+                    &drifted_paths,
+                    max_bytes,
+                    "inline cap",
+                )?;
+                if combined.len() <= body_budget {
+                    combined
+                } else {
+                    let suffix = format!(
+                        "\n\n... (⚠ `{first_drifted}` changed on disk; output truncated at {max_bytes}-byte inline cap — call rem_graph_node with `file: \"{first_drifted}\"` and `offset`/`limit`, or Read it directly)"
+                    );
+                    cut_fenced_with_suffix(&combined, body_budget, &suffix)
+                }
+            } else {
+                let mut merged = saved_citations;
+                merged.extend(std::mem::take(&mut *self.source_citations.borrow_mut()));
+                *self.source_citations.borrow_mut() = merged;
+                let single_node = (effective.len() == 1).then_some(&effective[0]);
+                cut_single_node_to_budget(
+                    &rendered,
+                    single_node,
+                    body_budget,
+                    max_bytes,
+                    include_code,
+                )
+            }
+        } else {
+            let mut merged = saved_citations;
+            merged.extend(std::mem::take(&mut *self.source_citations.borrow_mut()));
+            *self.source_citations.borrow_mut() = merged;
+            rendered
+        };
+
+        if let Some(flow_section) = flow_section {
+            let room = max_bytes.saturating_sub(text.len() + 2);
+            if let Some(fitted) = fit_flow_section(&flow_section, room) {
+                text.push_str("\n\n");
+                text.push_str(&fitted);
+            }
+        }
+        Ok(ToolResult::text(text))
     }
 
     /// `Some` when `file` is an unindexed Markdown document, whose `names` are
@@ -1642,6 +2031,8 @@ impl RemGraphEngine {
         names: &[&str],
         include_code: bool,
         has_line: bool,
+        large_file_limit: usize,
+        budget: NodeOutputBudget,
     ) -> anyhow::Result<Option<ToolResult>> {
         let Some(file) = file.filter(|file| is_markdown_target(file)) else {
             return Ok(None);
@@ -1662,7 +2053,8 @@ impl RemGraphEngine {
         Ok(Some(crate::markdown::handle_markdown_sections(
             &self.project_root,
             &self.config,
-            self.node_config().large_file_lines,
+            large_file_limit,
+            budget,
             &raw_path,
             names,
             include_code,
@@ -1678,14 +2070,32 @@ impl RemGraphEngine {
         node_cfg
     }
 
+    /// Effective output budget for `rem_graph_node`, honoring per-call
+    /// `maxChars` > session `REM_GRAPH_NODE_MAX_CHARS` (ignored inside a shared
+    /// daemon) > `[node] max_output_chars` > built-in inline-safe defaults.
+    fn resolve_node_budget(
+        &self,
+        node_cfg: &NodeConfig,
+        asked_max_chars: Option<NodeMaxCharsOverride>,
+    ) -> NodeOutputBudget {
+        let env_override = if IGNORE_PROCESS_SESSION_ENV.load(std::sync::atomic::Ordering::Acquire)
+        {
+            None
+        } else {
+            node_max_chars_from_env()
+        };
+        node_cfg.resolve_output_budget(asked_max_chars.or(env_override))
+    }
+
     fn handle_node_symbols(
         &self,
         names: &[&str],
         file_hint: Option<&str>,
         include_code: bool,
         show_trail: bool,
+        budget: NodeOutputBudget,
     ) -> anyhow::Result<ToolResult> {
-        self.handle_node_symbols_batched(names, file_hint, include_code, show_trail)
+        self.handle_node_symbols_batched(names, file_hint, include_code, show_trail, budget)
     }
 
     fn load_node_term_labels(&self, nodes: &[Node]) -> HashMap<String, BTreeSet<String>> {
@@ -1730,7 +2140,9 @@ impl RemGraphEngine {
             None
         };
         let code = if outline.is_none() && opts.include_code {
-            self.get_code(node)?
+            let start_idx = usize::try_from(node.start_line.saturating_sub(1).max(0)).unwrap_or(0);
+            let end_idx = usize::try_from(node.end_line.max(0)).unwrap_or(usize::MAX);
+            source.line_slice(start_idx, end_idx)
         } else {
             None
         };
@@ -1740,7 +2152,7 @@ impl RemGraphEngine {
         };
         Ok(format!(
             "{}{}",
-            format_node_details(node, code.as_deref(), outline_text, hint_members),
+            format_node_details_with_fold(node, code, outline_text, hint_members, opts.smart_fold),
             self.format_trail(node, opts)?
         ))
     }
@@ -1791,10 +2203,7 @@ impl RemGraphEngine {
                     ));
                     lines.push(String::new());
                     lines.push(format!("```{}", node.language.as_str()));
-                    lines.push(number_source_lines_at(
-                        &body.split('\n').collect::<Vec<_>>(),
-                        1,
-                    ));
+                    lines.push(number_source_str_at(body, 1));
                     lines.push("```".to_string());
                 } else {
                     lines.push(format!(
@@ -1876,11 +2285,18 @@ impl RemGraphEngine {
                 .get(&node.id)
                 .into_iter()
                 .flatten()
-                .filter(|e| !opts.exclude_trail_ids.contains(&e.node.id))
+                .filter(|e| {
+                    e.edge.kind != EdgeKind::Imports && !opts.exclude_trail_ids.contains(&e.node.id)
+                })
                 .cloned()
                 .collect(),
             None => GraphTraverser::new(&self.store)
-                .get_callers(&node.id, CALL_DEPTH)?
+                .get_direct_callers_batch_kinds(
+                    &[node.id.as_str()],
+                    &DIRECT_CALLER_KINDS_NO_IMPORTS,
+                )?
+                .remove(&node.id)
+                .unwrap_or_default()
                 .into_iter()
                 .filter(|e| !opts.exclude_trail_ids.contains(&e.node.id))
                 .collect(),
@@ -1975,6 +2391,93 @@ impl RemGraphEngine {
         Ok(out.join("\n"))
     }
 
+    /// Safe metadata-only downgrade used when a single-symbol or batch target
+    /// emitted drifted whole-file source that exceeded `cap_bytes`. Avoids the
+    /// contradictory `"Re-query with includeCode: true"` prompt on multi-match
+    /// symbols and tags drifted definitions explicitly.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_drifted_overflow_safe(
+        &self,
+        symbol: &str,
+        matches: &[Node],
+        opts: &NodeRenderOpts<'_>,
+        labels: &HashMap<String, BTreeSet<String>>,
+        drifted_paths: &[String],
+        cap_bytes: usize,
+        cap_label: &str,
+    ) -> anyhow::Result<(String, String)> {
+        let first_drifted = drifted_paths.first().cloned().unwrap_or_default();
+        let files_display = drifted_paths
+            .iter()
+            .map(|p| format!("`{p}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let header = if let [node] = matches {
+            let no_code_opts = NodeRenderOpts {
+                include_code: false,
+                ..*opts
+            };
+            let mut safe_drifted = HashSet::new();
+            let mut text = self.render_node_section(node, &no_code_opts, &mut safe_drifted)?;
+            if let Some(phrases) = labels.get(&node.id) {
+                text.push_str("\n**Declared terms:** ");
+                text.push_str(
+                    &phrases
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            text
+        } else {
+            let drifted_set: HashSet<&str> = drifted_paths.iter().map(String::as_str).collect();
+            let mut out = vec![
+                format!("**{} definitions named \"{symbol}\"**", matches.len()),
+                String::new(),
+            ];
+            for n in matches {
+                let tag = if drifted_set.contains(n.file_path.as_str()) {
+                    " (⚠ changed on disk)"
+                } else {
+                    ""
+                };
+                let mut row = format!(
+                    "- `{}` ({}) — {}:{}{tag}",
+                    n.name,
+                    n.kind.as_str(),
+                    n.file_path,
+                    n.start_line
+                );
+                if let Some(phrases) = labels.get(&n.id) {
+                    row.push_str("\n**Declared terms:** ");
+                    row.push_str(
+                        &phrases
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                }
+                out.push(row);
+            }
+            out.join("\n")
+        };
+        let pin_hint = if matches.len() > 1 {
+            format!(
+                "Pin a single definition with `file#Symbol`, call rem_graph_node with `file: \"{first_drifted}\"` and `offset`/`limit`, or Read it directly."
+            )
+        } else {
+            format!(
+                "Call rem_graph_node with `file: \"{first_drifted}\"` and `offset`/`limit`, or Read it directly."
+            )
+        };
+        let note = format!(
+            "\n\n> ⚠ {files_display} changed on disk after it was last indexed — source omitted because the full current file exceeds the {cap_bytes}-byte {cap_label}. {pin_hint}"
+        );
+        Ok((format!("{header}{note}"), first_drifted))
+    }
+
     /// Match a file argument against the index. The literal spelling wins: an
     /// indexed file genuinely named `foo.rs:42` is never read as a line pointer.
     /// Only a literal miss retries without a supported line suffix. An absolute
@@ -2041,6 +2544,8 @@ impl RemGraphEngine {
         args: &Value,
         include_code_opt: Option<bool>,
         resolved_target: ResolvedFileViewTarget,
+        node_cfg: &NodeConfig,
+        budget: NodeOutputBudget,
     ) -> anyhow::Result<ToolResult> {
         // In code file mode (Markdown rejects `line` earlier), treat a positive
         // `line` as a 1-based start-offset fallback when both `offset` and any
@@ -2059,10 +2564,6 @@ impl RemGraphEngine {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        let (node_cfg, cfg_warnings) = self.config.node_settings();
-        for warning in cfg_warnings {
-            tracing::warn!("{warning}");
-        }
         let large_file_limit = node_cfg.large_file_lines;
 
         let candidates = &resolved_target.candidates;
@@ -2131,12 +2632,27 @@ impl RemGraphEngine {
         nodes.retain(|n| n.kind != NodeKind::File);
         nodes.sort_by_key(|n| n.start_line);
         self.note_symbols(&nodes);
+        let flow_section = self.take_flow_section();
         let mut dependents = self.store.dependent_file_paths(&file_path)?;
         // The query is unordered, and only the first few are named.
         dependents.sort_unstable();
         let dep_summary = dependents_summary(&dependents, symbols_only || offset == 1);
 
         let hint_symbols = top_symbol_names(&nodes, HINT_SYMBOL_CAP);
+        let map_flow_reserve = flow_section.as_deref().map_or(0, |section| {
+            (section.len() + 2)
+                .min(node_batch::BATCH_FLOW_SECTION_RESERVE.min(budget.max_bytes / 5))
+        });
+        let map_rows_cap = if budget.max_bytes < MAX_OUTPUT_LENGTH {
+            budget.slice_max_bytes.min(
+                budget
+                    .max_bytes
+                    .saturating_sub(map_flow_reserve + file_path.len() + dep_summary.len() + 360)
+                    .max(400),
+            )
+        } else {
+            budget.slice_max_bytes
+        };
 
         if symbols_only {
             let max_indexed_line = nodes
@@ -2178,11 +2694,12 @@ impl RemGraphEngine {
             if nodes.is_empty() {
                 out.push("_No indexed symbols in this file._".to_string());
             } else {
-                out.extend(file_symbol_map_section(
+                out.extend(file_symbol_map_section_bounded(
                     &nodes,
                     FILE_MODE_MAX_LINES,
                     full_signatures,
                     fresh_lines_storage.as_deref(),
+                    map_rows_cap,
                 ));
             }
             out.push(String::new());
@@ -2222,7 +2739,11 @@ impl RemGraphEngine {
                 };
                 out.push(guidance.to_string());
             }
-            return Ok(ToolResult::text(out.join("\n")));
+            return Ok(ToolResult::text(self.finalize_file_view_output(
+                out.join("\n"),
+                budget.max_bytes,
+                flow_section,
+            )));
         }
 
         let source = self.project_source(&file_path);
@@ -2237,18 +2758,23 @@ impl RemGraphEngine {
                     String::new(),
                 ];
                 if !nodes.is_empty() {
-                    out.extend(file_symbol_map_section(
+                    out.extend(file_symbol_map_section_bounded(
                         &nodes,
                         FILE_MODE_MAX_LINES,
                         full_signatures,
                         None,
+                        map_rows_cap,
                     ));
                 }
                 out.push(String::new());
                 out.push(format!(
                     "> Read `{file_path}` directly for its current content."
                 ));
-                return Ok(ToolResult::text(out.join("\n")));
+                return Ok(ToolResult::text(self.finalize_file_view_output(
+                    out.join("\n"),
+                    budget.max_bytes,
+                    flow_section,
+                )));
             }
         };
 
@@ -2274,11 +2800,12 @@ impl RemGraphEngine {
                 ),
                 String::new(),
             ];
-            out.extend(file_symbol_map_section(
+            out.extend(file_symbol_map_section_bounded(
                 &nodes,
                 FILE_MODE_MAX_LINES,
                 full_signatures,
                 (source.freshness == SourceFreshness::ProvenFresh).then_some(file_lines.as_slice()),
+                map_rows_cap,
             ));
             out.push(String::new());
             out.push(format_large_file_guidance(
@@ -2286,34 +2813,57 @@ impl RemGraphEngine {
                 &hint_symbols,
                 node_cfg.bounded_slice(large_file_limit),
             ));
-            return Ok(ToolResult::text(out.join("\n")));
-        }
-
-        if offset > total {
-            return Ok(ToolResult::text(format!(
-                "**{file_path}** has {total} line{} — offset {offset} is past the end. {dep_summary}",
-                plural(total)
+            return Ok(ToolResult::text(self.finalize_file_view_output(
+                out.join("\n"),
+                budget.max_bytes,
+                flow_section,
             )));
         }
 
-        let slice = serve_slice(
+        if offset > total {
+            let msg = format!(
+                "**{file_path}** has {total} line{} — offset {offset} is past the end. {dep_summary}",
+                plural(total)
+            );
+            return Ok(ToolResult::text(self.finalize_file_view_output(
+                msg,
+                budget.max_bytes,
+                flow_section,
+            )));
+        }
+
+        let file_view_cap = budget.max_bytes;
+        let header = format!(
+            "**{file_path}** — {total} lines, {} symbol{} · {dep_summary}",
+            nodes.len(),
+            plural(nodes.len())
+        );
+        let slice_flow_reserve = flow_section.as_deref().map_or(0, |section| {
+            (section.len() + 2).min(node_batch::BATCH_FLOW_SECTION_RESERVE.min(file_view_cap / 5))
+        });
+        let raw_slice_limit = budget.slice_max_bytes;
+        let slice_limit = if file_view_cap < MAX_OUTPUT_LENGTH {
+            // Reserve header, pagination note, and exact flow headroom so
+            // `serve_slice_bounded` stops cleanly with its `offset` footer intact.
+            let overhead = header.len() + 2 + 340 + slice_flow_reserve;
+            raw_slice_limit.min(file_view_cap.saturating_sub(overhead).max(400))
+        } else {
+            raw_slice_limit
+        };
+        let slice = serve_slice_bounded(
             &file_lines,
             offset,
             limit,
             logical_lines,
-            &node_cfg,
-            node_cfg.max_slice_lines > 0,
+            node_cfg,
+            budget.slice_is_byte_bounded(node_cfg.max_slice_lines),
+            slice_limit,
         );
         let complete = offset == 1 && slice.end == total;
         if slice.end >= offset {
             self.mark_source_cited(&file_path);
         }
 
-        let header = format!(
-            "**{file_path}** — {total} lines, {} symbol{} · {dep_summary}",
-            nodes.len(),
-            plural(nodes.len())
-        );
         let mut out = vec![header, String::new(), slice.numbered];
         if let Some(withheld) = &slice.withheld {
             // A symbol read of a changed file returns the whole file, so no
@@ -2321,7 +2871,7 @@ impl RemGraphEngine {
             let names = if drifted {
                 Vec::new()
             } else {
-                clamped_slice_names(&nodes, slice.end, withheld.asked_end, &node_cfg)
+                clamped_slice_names(&nodes, slice.end, withheld.asked_end, node_cfg)
             };
             out.push(String::new());
             out.push(format_clamped_slice_note(
@@ -2334,7 +2884,46 @@ impl RemGraphEngine {
                 slice.end
             ));
         }
-        Ok(ToolResult::text(out.join("\n")))
+        Ok(ToolResult::text(self.finalize_file_view_output(
+            out.join("\n"),
+            file_view_cap,
+            flow_section,
+        )))
+    }
+
+    /// Cap a file-mode response (plus any pre-resolved `### Business flows`
+    /// section) strictly within `max_bytes`.
+    fn finalize_file_view_output(
+        &self,
+        body: String,
+        max_bytes: usize,
+        flow_section: Option<String>,
+    ) -> String {
+        if max_bytes >= MAX_OUTPUT_LENGTH {
+            let mut text = body;
+            if let Some(section) = flow_section {
+                text.push_str("\n\n");
+                text.push_str(&section);
+            }
+            return text;
+        }
+        let flow_reserve = flow_section.as_deref().map_or(0, |section| {
+            (section.len() + 2).min(node_batch::BATCH_FLOW_SECTION_RESERVE.min(max_bytes / 5))
+        });
+        let body_budget = max_bytes.saturating_sub(flow_reserve);
+        let mut text = if body.len() > body_budget {
+            cut_to_byte_budget(&body, body_budget, "\n\n... (output truncated)")
+        } else {
+            body
+        };
+        if let Some(section) = flow_section {
+            let room = max_bytes.saturating_sub(text.len() + 2);
+            if let Some(fitted) = fit_flow_section(&section, room) {
+                text.push_str("\n\n");
+                text.push_str(&fitted);
+            }
+        }
+        text
     }
 
     // === rem_graph_explore ===============================================
@@ -3126,7 +3715,7 @@ impl RemGraphEngine {
             let names =
                 subgraph.file_header_names_capped(file_path, budget.max_symbols_in_file_header);
             if total_lines <= FILE_MODE_MAX_LINES {
-                let numbered = number_source_lines_at(&body.split('\n').collect::<Vec<_>>(), 1);
+                let numbered = number_source_str_at(body, 1);
                 return ExploreFileRender {
                     section: format!(
                         "#### {file_path} — {names} · ⚠ changed since last index sync; source below is the full current file\n\n```{lang}\n{numbered}\n```\n"
@@ -3246,7 +3835,7 @@ impl RemGraphEngine {
             && content.len() <= whole_file_max_chars
             && mostly_relevant
         {
-            let numbered = number_source_lines_at(&body.split('\n').collect::<Vec<_>>(), 1);
+            let numbered = number_source_str_at(body, 1);
             let names =
                 subgraph.file_header_names_capped(file_path, budget.max_symbols_in_file_header);
             let section = format!("#### {file_path} — {names}\n\n```{lang}\n{numbered}\n```\n");
@@ -4126,7 +4715,7 @@ impl RemGraphEngine {
             &self.index_dir,
         );
         let snapshot = McpStatusSnapshot::read(&self.store, &loaded)?;
-        let health = rem_graph_watch::watch_health(&self.project_root);
+        let health = self.request_watch_health.borrow();
         render_mcp_status(&self.project_root, snapshot, &loaded, health.as_ref())
     }
 
@@ -5137,27 +5726,14 @@ impl RemGraphEngine {
     }
 
     /// `getCode` (`context/index.ts:1151-1191`): slice `[startLine, endLine]`
-    /// out of the on-disk file (1-based inclusive).
+    /// out of the on-disk file (1-based inclusive) via `SourceProbe`'s
+    /// checkpointed zero-copy line indexer.
+    #[cfg(test)]
     fn get_code(&self, node: &Node) -> anyhow::Result<Option<String>> {
         let source = self.project_source(&node.file_path);
-        if source.is_possibly_drifted() {
-            return Ok(None);
-        }
-        let content = match source.content {
-            Some(c) => c,
-            None => return Ok(None),
-        };
-        let lines: Vec<&str> = content.split('\n').collect();
-        let start_idx = (node.start_line - 1).max(0) as usize;
-        let end_idx = (node.end_line as usize).min(lines.len());
-        if start_idx >= lines.len() {
-            return Ok(None);
-        }
-        // `.min(end_idx)` keeps `start_idx <= end_idx` when a stale index holds
-        // a node whose `end_line` < `start_line`, so the slice range stays valid
-        // (no-op on the healthy path). Mirrors Fix C's `build_section` clamp.
-        let start_idx = start_idx.min(end_idx);
-        Ok(Some(lines[start_idx..end_idx].join("\n")))
+        let start_idx = usize::try_from((node.start_line - 1).max(0)).unwrap_or(0);
+        let end_idx = usize::try_from(node.end_line.max(0)).unwrap_or(usize::MAX);
+        Ok(source.line_slice(start_idx, end_idx).map(str::to_string))
     }
 }
 
@@ -5217,6 +5793,82 @@ impl SourceProbe {
             start - skipped,
             end.saturating_sub(skipped),
         ))
+    }
+
+    /// Byte offset where 0-based `line_idx` begins in `text`, using the
+    /// `STRIDE = 64` newline checkpoint index for `O(1)` amortized block jumps
+    /// plus at most `STRIDE - 1` byte scans. Returns `None` if `text` has fewer
+    /// than `line_idx` newlines.
+    fn line_start_byte(&self, text: &str, line_idx: usize) -> Option<usize> {
+        const STRIDE: usize = 64;
+        if line_idx == 0 {
+            return Some(0);
+        }
+        let block = line_idx / STRIDE;
+        let (mut pos, mut rem) = if block == 0 {
+            (0usize, line_idx)
+        } else {
+            let offsets = self.checkpoints.get_or_init(|| {
+                text.as_bytes()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, &b)| (b == b'\n').then_some(at + 1))
+                    .skip(STRIDE - 1)
+                    .step_by(STRIDE)
+                    .collect()
+            });
+            (*offsets.get(block - 1)?, line_idx % STRIDE)
+        };
+        let bytes = text.as_bytes();
+        while rem > 0 {
+            let rel = bytes[pos..].iter().position(|&b| b == b'\n')?;
+            pos += rel + 1;
+            rem -= 1;
+        }
+        Some(pos)
+    }
+
+    /// Borrow lines `[start_idx..end_idx)` (0-based, half-open) directly from
+    /// `self.content` without allocating a `Vec<&str>` or `.join("\n")` copy.
+    /// Byte-identical to `content.split('\n').collect::<Vec<_>>()[start_idx..end_idx].join("\n")`
+    /// with the same out-of-range and reversed-span clamping.
+    fn line_slice(&self, start_idx: usize, end_idx: usize) -> Option<&str> {
+        const SHORT_SPAN_SCAN: usize = 128;
+        if self.freshness != SourceFreshness::ProvenFresh {
+            return None;
+        }
+        let text = self.content.as_deref()?;
+        let start_byte = self.line_start_byte(text, start_idx)?;
+        if end_idx <= start_idx {
+            return Some("");
+        }
+        let span = end_idx - start_idx;
+        let end_byte = if self.checkpoints.get().is_none() && span < SHORT_SPAN_SCAN {
+            // Avoid building full-file checkpoints just to cross STRIDE=64 for
+            // a short symbol near the top of a large file.
+            let bytes = text.as_bytes();
+            let mut pos = start_byte;
+            let mut rem = span;
+            let mut found = None;
+            while rem > 0 {
+                let Some(rel) = bytes[pos..].iter().position(|&b| b == b'\n') else {
+                    break;
+                };
+                if rem == 1 {
+                    found = Some(pos + rel);
+                    break;
+                }
+                pos += rel + 1;
+                rem -= 1;
+            }
+            found.unwrap_or(text.len())
+        } else {
+            match self.line_start_byte(text, end_idx) {
+                Some(next_line_start) => next_line_start - 1,
+                None => text.len(),
+            }
+        };
+        Some(&text[start_byte..end_byte])
     }
 
     fn is_possibly_drifted(&self) -> bool {
@@ -7343,18 +7995,39 @@ fn parse_flow_detail(args: &Value) -> Result<crate::flows::View, &'static str> {
     }
 }
 
-/// When `true`, `parse_explore_mode` ignores the process-level
-/// `REM_GRAPH_EXPLORE_MODE` environment variable so a shared daemon only honors
-/// explicit per-request `args["mode"]` (forwarded by `tool_client`) or the
-/// project's `[explore] default_mode` config.
-static IGNORE_PROCESS_EXPLORE_MODE_ENV: std::sync::atomic::AtomicBool =
+/// Parse optional `maxChars` argument for `rem_graph_node` (`0` disables the
+/// inline cap and restores `MAX_NODE_MAX_OUTPUT_CHARS`; positive integers clamp
+/// to `[MIN_NODE_MAX_OUTPUT_CHARS, MAX_NODE_MAX_OUTPUT_CHARS]`). Fail-closed on
+/// non-integers or negatives.
+fn parse_node_max_chars(args: &Value) -> Result<Option<NodeMaxCharsOverride>, String> {
+    match args.get("maxChars") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => match n.as_u64() {
+            Some(0) => Ok(Some(NodeMaxCharsOverride::Unlimited)),
+            Some(v) => {
+                let bytes = usize::try_from(v)
+                    .unwrap_or(usize::MAX)
+                    .clamp(MIN_NODE_MAX_OUTPUT_CHARS, MAX_NODE_MAX_OUTPUT_CHARS);
+                Ok(Some(NodeMaxCharsOverride::Bytes(bytes)))
+            }
+            None => Err("maxChars must be a non-negative integer".to_string()),
+        },
+        Some(_) => Err("maxChars must be a non-negative integer".to_string()),
+    }
+}
+
+/// When `true`, `parse_explore_mode` and `resolve_node_budget` ignore the
+/// process-level `REM_GRAPH_EXPLORE_MODE` / `REM_GRAPH_NODE_MAX_CHARS` env vars
+/// so a shared daemon only honors per-request arguments (forwarded by
+/// `tool_client`) or the project's config file.
+static IGNORE_PROCESS_SESSION_ENV: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Ignore process-level `REM_GRAPH_EXPLORE_MODE` in this process. Called by
-/// shared daemon startup (`ServeMode::BeDaemon`) as defense-in-depth alongside
-/// `spawn_detached_daemon_inner`'s `.env_remove(EXPLORE_MODE_ENV)`.
-pub fn disable_process_explore_mode_env() {
-    IGNORE_PROCESS_EXPLORE_MODE_ENV.store(true, std::sync::atomic::Ordering::Release);
+/// Ignore process-level `REM_GRAPH_EXPLORE_MODE` and `REM_GRAPH_NODE_MAX_CHARS`
+/// in this process. Called by shared daemon startup (`ServeMode::BeDaemon`) as
+/// defense-in-depth alongside `spawn_detached_daemon_inner`'s `.env_remove(...)`.
+pub fn disable_process_session_env() {
+    IGNORE_PROCESS_SESSION_ENV.store(true, std::sync::atomic::Ordering::Release);
 }
 
 fn parse_explore_mode(
@@ -7364,7 +8037,7 @@ fn parse_explore_mode(
     parse_explore_mode_with_env(
         args,
         default_mode,
-        if IGNORE_PROCESS_EXPLORE_MODE_ENV.load(std::sync::atomic::Ordering::Acquire) {
+        if IGNORE_PROCESS_SESSION_ENV.load(std::sync::atomic::Ordering::Acquire) {
             None
         } else {
             rem_graph_core::config::explore_mode_from_env()
@@ -7403,21 +8076,28 @@ fn parse_explore_max_chars(args: &Value) -> Result<Option<usize>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::node::format_node_details;
     use rem_graph_core::types::Language;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
     fn test_engine() -> RemGraphEngine {
+        // Isolate unit tests from developer shell session overrides
+        // (`REM_GRAPH_EXPLORE_MODE`, `REM_GRAPH_NODE_MAX_CHARS`).
+        disable_process_session_env();
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let base = std::env::temp_dir().join(format!("cg-mcp-engine-{}-{seq}", std::process::id()));
         let db = base.join(".rem-graph").join("rem-graph.db");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         let store = Store::open(&db).unwrap();
+        let canonical_root = base.canonicalize().unwrap_or_else(|_| base.clone());
         RemGraphEngine {
             store,
             index_dir: db.parent().unwrap().to_path_buf(),
             project_root: base,
+            canonical_root,
+            request_watch_health: RefCell::new(None),
             config: Arc::new(Config::default()),
             deprioritize: Arc::new(DeprioritizeMatcher::default()),
             source_probes: RefCell::new(HashMap::new()),
@@ -7918,8 +8598,8 @@ mod tests {
         );
         assert!(engine.answer_files.borrow().is_empty());
 
-        // Single-word query finds multi-word phrase flow, includes truncated <=120-char description,
-        // and does not populate answer_files.
+        // Single-word clear 1-hit query auto-inlines the top-1 flow skeleton (1-turn round-trip),
+        // records resolved step files in `answer_files` for drift protection, and preserves `⚠`.
         let hit_res = engine.execute(
             "rem_graph_flow",
             &serde_json::json!({ "query": "  analytics  " }),
@@ -7927,29 +8607,87 @@ mod tests {
         let hit_txt = text_of(&hit_res);
         assert_eq!(hit_res.not_found, None);
         assert!(
-            hit_txt.contains("## Business flows matching \"analytics\" (1/2)"),
-            "{hit_txt}"
+            hit_txt.contains("## Flow: clickhouse-analytics — ClickHouse")
+                && hit_txt.contains("1. [logic] ingest — src/ingest.ts:1")
+                && hit_txt.contains("⚠ broken.json:"),
+            "clear 1-hit query must inline full skeleton and preserve warnings:\n{hit_txt}"
         );
-        let bullet = hit_txt
-            .lines()
-            .find(|l| l.starts_with("- `clickhouse-analytics`"))
-            .expect("analytics bullet");
-        let desc_part = bullet.split("): ").nth(1).expect("description present");
         assert!(
-            desc_part.chars().count() <= 120,
-            "desc len={}: {desc_part}",
-            desc_part.chars().count()
+            engine.answer_files.borrow().contains("src/ingest.ts"),
+            "inlined flow step locations must populate answer_files for drift safety"
         );
-        assert!(desc_part.ends_with('…'), "{desc_part}");
-        assert!(hit_txt.contains("⚠ broken.json:"), "{hit_txt}");
-        assert!(engine.answer_files.borrow().is_empty());
 
-        // Vietnamese diacritic-insensitive query + whitespace-only description omits trailing `: `.
+        // `detail: "outline"` is honored when `query` auto-inlines a clear top-1 flow.
+        let outline_q = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "analytics", "detail": "outline" }),
+        ));
+        assert!(
+            outline_q.contains("## Flow: clickhouse-analytics")
+                && outline_q
+                    .contains("Outline: notes, signatures and source details are left out."),
+            "{outline_q}"
+        );
+
+        // Vietnamese diacritic-insensitive clear 1-hit query auto-inlines too.
         let vi_res = engine.execute("rem_graph_flow", &serde_json::json!({ "query": "dang ky" }));
         let vi_txt = text_of(&vi_res);
         assert!(
-            vi_txt.contains("- `student-enroll` Đăng ký học viên (1 steps, ok)\n"),
-            "blank description must not emit trailing `: `: {vi_txt}"
+            vi_txt.contains("## Flow: student-enroll — Đăng ký học viên")
+                && vi_txt.contains("1. [logic] ingest — src/ingest.ts:1"),
+            "{vi_txt}"
+        );
+
+        // Ambiguous tied multi-hit query stays in compact list mode (preserving truncated <=120-char
+        // descriptions, blank-description handling, newline-sanitized header, and empty `answer_files`).
+        std::fs::write(
+            dir.join("student-enroll-b.json"),
+            serde_json::json!({
+                "id": "student-enroll-b",
+                "title": "Đăng ký học viên phụ",
+                "description": format!("  {long_desc}\n  tail"),
+                "phrases": ["đăng ký học"],
+                "steps": [{"role": "logic", "symbol": "ingest"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let ambig_res =
+            engine.execute("rem_graph_flow", &serde_json::json!({ "query": "dang ky" }));
+        let ambig_txt = text_of(&ambig_res);
+        assert!(
+            ambig_txt.contains("## Business flows matching \"dang ky\" (2/3)"),
+            "{ambig_txt}"
+        );
+        assert!(
+            ambig_txt.contains("- `student-enroll` Đăng ký học viên (1 steps, ok)\n"),
+            "blank description must not emit trailing `: `: {ambig_txt}"
+        );
+        let bullet = ambig_txt
+            .lines()
+            .find(|l| l.starts_with("- `student-enroll-b`"))
+            .expect("student-enroll-b bullet");
+        let desc_part = bullet.split("): ").nth(1).expect("description present");
+        assert!(
+            desc_part.chars().count() <= 120 && desc_part.ends_with('…'),
+            "desc len={}: {desc_part}",
+            desc_part.chars().count()
+        );
+        assert!(ambig_txt.contains("⚠ broken.json:"), "{ambig_txt}");
+        assert!(engine.answer_files.borrow().is_empty());
+
+        // Clear top-1 with sibling matches inlines top-1 AND lists bounded `### Other matching flows`.
+        let clear_with_others = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "student-enroll" }),
+        ));
+        assert!(
+            clear_with_others.contains("## Flow: student-enroll — Đăng ký học viên")
+                && clear_with_others.contains("### Other matching flows")
+                && clear_with_others
+                    .contains("- `student-enroll-b` Đăng ký học viên phụ (1 steps, ok)")
+                && clear_with_others.contains("⚠ broken.json:"),
+            "{clear_with_others}"
         );
 
         // 0 matches (including punctuation-only) returns not_found_text with count and `⚠`.
@@ -7958,7 +8696,7 @@ mod tests {
             assert_eq!(miss.not_found, Some(true), "{q}");
             let miss_txt = text_of(&miss);
             assert!(
-                miss_txt.contains(&format!("No business flows match \"{q}\" (2 declared)"))
+                miss_txt.contains(&format!("No business flows match \"{q}\" (3 declared)"))
                     && miss_txt.contains("⚠ broken.json:"),
                 "{miss_txt}"
             );
@@ -7981,7 +8719,7 @@ mod tests {
         }
         let many_txt =
             text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": "batch" })));
-        assert!(many_txt.contains("(12/13)"), "{many_txt}");
+        assert!(many_txt.contains("(12/14)"), "{many_txt}");
         assert!(
             !many_txt.contains("UNIQUE_DESC_MARKER"),
             "> 10 hits must stay compact 1-line: {many_txt}"
@@ -7991,24 +8729,25 @@ mod tests {
         // never erase matched bullets, declared counts, or `⚠` warnings.
         let multiline_txt = text_of(&engine.execute(
             "rem_graph_flow",
-            &serde_json::json!({ "query": "clickhouse\n\n## Spoofed" }),
+            &serde_json::json!({ "query": "batch\n\n## Spoofed" }),
         ));
         assert!(
             multiline_txt
                 .lines()
                 .next()
                 .unwrap()
-                .starts_with("## Business flows matching \"clickhouse ## Spoofed\" (1/"),
+                .starts_with("## Business flows matching \"batch ## Spoofed\" (12/"),
             "{multiline_txt}"
         );
         let huge_hit = format!("analytics {}", "x".repeat(60_000));
         let huge_hit_txt =
             text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": huge_hit })));
         assert!(
-            huge_hit_txt.contains("- `clickhouse-analytics`")
+            (huge_hit_txt.contains("- `clickhouse-analytics`")
+                || huge_hit_txt.contains("## Flow: clickhouse-analytics"))
                 && huge_hit_txt.contains("⚠ broken.json:")
                 && huge_hit_txt.len() <= crate::node::MAX_OUTPUT_LENGTH,
-            "oversized query hit must preserve bullets and warnings: len={}",
+            "oversized query hit must preserve result and warnings: len={}",
             huge_hit_txt.len()
         );
         let huge_miss = "z".repeat(60_000);
@@ -8017,9 +8756,65 @@ mod tests {
         assert_eq!(huge_miss_res.not_found, Some(true));
         let huge_miss_txt = text_of(&huge_miss_res);
         assert!(
-            huge_miss_txt.contains("(13 declared)") && huge_miss_txt.contains("⚠ broken.json:"),
+            huge_miss_txt.contains("(14 declared)") && huge_miss_txt.contains("⚠ broken.json:"),
             "oversized 0-match query must preserve total count and warnings: {huge_miss_txt}"
         );
+
+        // Oversized inline flow (> MAX_OUTPUT_LENGTH) still caps strictly <= MAX_OUTPUT_LENGTH
+        // AND preserves `### Other matching flows` and `⚠` problem warnings.
+        let huge_steps: Vec<serde_json::Value> = (0..400)
+            .map(|i| {
+                serde_json::json!({
+                    "role": "logic",
+                    "symbol": "ingest",
+                    "note": format!("Step {i} detailed note {}", "x".repeat(160))
+                })
+            })
+            .collect();
+        std::fs::write(
+            dir.join("mega-inline-flow.json"),
+            serde_json::json!({
+                "id": "mega-inline-flow",
+                "title": "Mega inline flow",
+                "description": "Huge flow for cap check.",
+                "phrases": ["mega inline"],
+                "steps": huge_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Default `query` auto-downgrades an oversized inline flow (> 9.6 KB)
+        // to `outline` so long notes/signatures don't trigger harness overflow.
+        let mega_auto_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "mega inline" }),
+        ));
+        assert!(
+            mega_auto_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && mega_auto_txt.contains("## Flow: mega-inline-flow")
+                && mega_auto_txt
+                    .contains("Outline: notes, signatures and source details are left out")
+                && !mega_auto_txt.contains("Step 0 detailed note")
+                && mega_auto_txt.contains("⚠ broken.json:"),
+            "default oversized inline flow must auto-downgrade to outline and preserve warnings: len={}",
+            mega_auto_txt.len()
+        );
+        // Explicit `detail: "full"` still renders full steps, caps strictly <= MAX_OUTPUT_LENGTH,
+        // and preserves `⚠` problem warnings.
+        let mega_full_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "mega inline", "detail": "full" }),
+        ));
+        assert!(
+            mega_full_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && mega_full_txt.contains("## Flow: mega-inline-flow")
+                && mega_full_txt.contains("Step 0 detailed note")
+                && mega_full_txt.contains("... (output truncated)")
+                && mega_full_txt.contains("⚠ broken.json:"),
+            "explicit full oversized inline flow must stay <= MAX_OUTPUT_LENGTH and preserve warnings: len={}",
+            mega_full_txt.len()
+        );
+        let _ = std::fs::remove_file(dir.join("mega-inline-flow.json"));
 
         // Oversized flow list (> MAX_OUTPUT_LENGTH) elides middle bullets while preserving
         // footer and `⚠` problem warnings.
@@ -8991,6 +9786,56 @@ mod tests {
         assert_eq!(out.as_deref(), Some("line 10\nline 11\nline 12"));
     }
 
+    /// Regression: zero-copy `SourceProbe::line_slice` (STRIDE = 64 checkpoint
+    /// indexer) matches `split('\n')[start..end].join("\n")` across block
+    /// boundaries (0, 1, 63, 64, 65, 128, 129), trailing vs non-trailing `\n`,
+    /// reversed spans, and out-of-range offsets.
+    #[test]
+    fn source_probe_line_slice_matches_split_across_checkpoint_boundaries() {
+        for trailing_nl in [true, false] {
+            let mut body: String = (1..=140)
+                .map(|i| format!("row_{i}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if trailing_nl {
+                body.push('\n');
+            }
+            let probe = SourceProbe {
+                content: Some(Arc::from(body.as_str())),
+                freshness: SourceFreshness::ProvenFresh,
+                checkpoints: Arc::new(OnceLock::new()),
+            };
+            let lines: Vec<&str> = body.split('\n').collect();
+            for &(start, end) in &[
+                (0, 1),
+                (0, 64),
+                (63, 65),
+                (64, 65),
+                (64, 128),
+                (127, 130),
+                (128, 140),
+                (139, 141),
+                (140, 145),
+                (141, 145),
+                (50, 10),
+                (10, 10),
+            ] {
+                let expected = if start >= lines.len() {
+                    None
+                } else {
+                    let e = end.min(lines.len());
+                    let s = start.min(e);
+                    Some(lines[s..e].join("\n"))
+                };
+                assert_eq!(
+                    probe.line_slice(start, end).map(str::to_string),
+                    expected,
+                    "trailing_nl={trailing_nl} range={start}..{end}"
+                );
+            }
+        }
+    }
+
     fn text_of(tr: &ToolResult) -> String {
         tr.content
             .first()
@@ -9356,6 +10201,774 @@ mod tests {
             "got: {}",
             text_of(&ce)
         );
+    }
+
+    #[test]
+    fn ext_callers_separates_imports_preserves_top_level_calls_and_tracks_drift() {
+        let mut engine = test_engine();
+        let target = node_lang(
+            "isValidSlug",
+            "isValidSlug",
+            "src/slug.ts",
+            1,
+            5,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let caller_fn = node_lang(
+            "validate",
+            "validate",
+            "src/used.ts",
+            10,
+            15,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let used_file = node_lang(
+            "used.ts",
+            "used.ts",
+            "src/used.ts",
+            1,
+            20,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        // Same File node has BOTH Imports (line 1) and top-level Calls (line 5).
+        let top_level_file = node_lang(
+            "script.ts",
+            "script.ts",
+            "src/script.ts",
+            1,
+            10,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        // Pure import-only file (call site removed, import left at top).
+        let import_only_file = node_lang(
+            "stale.ts",
+            "stale.ts",
+            "src/stale.ts",
+            1,
+            10,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(
+            &mut engine,
+            &[
+                target.clone(),
+                caller_fn.clone(),
+                used_file.clone(),
+                top_level_file.clone(),
+                import_only_file.clone(),
+            ],
+        );
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&used_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&caller_fn.id, &target.id, EdgeKind::Calls),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Calls),
+                mk_edge(&import_only_file.id, &target.id, EdgeKind::Imports),
+            ],
+        );
+
+        // 1. Default (`includeImports: false`): returns validate + top-level script.ts,
+        //    omits `stale.ts` path from caller list while reporting count-only note AND
+        //    marking `src/stale.ts` in `answer_files` for paused-sync drift safety.
+        let def = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "isValidSlug"}),
+        );
+        let def_txt = text_of(&def);
+        assert!(
+            def_txt.contains("validate (function) - src/used.ts:10")
+                && def_txt.contains("script.ts (file) - src/script.ts:1")
+                && !def_txt.contains("src/stale.ts")
+                && def_txt.contains("1 import-only file omitted"),
+            "{def_txt}"
+        );
+        assert!(
+            engine.answer_files.borrow().contains("src/stale.ts"),
+            "import-only file must still be marked in answer_files for drift refusal"
+        );
+
+        // 2. Opt-in `includeImports: true`: lists `stale.ts` under `### Import-only` without
+        //    duplicating `used.ts` or `script.ts` (which already have actual callers).
+        let with_imp = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "isValidSlug", "includeImports": true}),
+        );
+        let imp_txt = text_of(&with_imp);
+        assert!(
+            imp_txt.contains("### Import-only (1 found)")
+                && imp_txt.contains("stale.ts (file) - src/stale.ts:1 [import-only]")
+                && !imp_txt.contains("used.ts (file)"),
+            "{imp_txt}"
+        );
+
+        // 3. Symbol with ONLY import edges: default returns not_found + count-only note;
+        //    `includeImports: true` returns ToolResult::text with `### Import-only`.
+        let only_imp = node_lang(
+            "onlyImported",
+            "onlyImported",
+            "src/slug.ts",
+            20,
+            25,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&only_imp));
+        put_edges(
+            &mut engine,
+            &[mk_edge(
+                &import_only_file.id,
+                &only_imp.id,
+                EdgeKind::Imports,
+            )],
+        );
+        let empty_def = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "onlyImported"}),
+        );
+        assert_eq!(empty_def.not_found, Some(true));
+        let empty_txt = text_of(&empty_def);
+        assert!(
+            empty_txt.contains("No callers found")
+                && empty_txt.contains("1 import-only file omitted")
+                && !empty_txt.contains("src/stale.ts"),
+            "{empty_txt}"
+        );
+        let only_imp_opt = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "onlyImported", "includeImports": true}),
+        );
+        assert_eq!(only_imp_opt.not_found, None);
+        let only_imp_txt = text_of(&only_imp_opt);
+        assert!(
+            only_imp_txt.contains("0 direct callers; 1 import-only")
+                && only_imp_txt.contains("stale.ts (file) - src/stale.ts:1 [import-only]"),
+            "{only_imp_txt}"
+        );
+
+        // 4. Non-boolean `includeImports` fails closed.
+        let bad = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "isValidSlug", "includeImports": "yes"}),
+        );
+        assert_eq!(bad.is_error, Some(true));
+        assert!(text_of(&bad).contains("includeImports must be a boolean"));
+    }
+
+    #[test]
+    fn callers_completeness_footer_respects_freshness_truncation_and_dedup() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "src/lib.ts",
+            "export function target() {}\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/a.ts",
+            "import { target } from './lib'; export function callA() { target(); }\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/b.ts",
+            "import { target } from './lib'; export function callB() { target(); }\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/imp.ts",
+            "import { target } from './lib';\n",
+            Language::TypeScript,
+            1,
+        );
+
+        let t1 = node_lang(
+            "target",
+            "target",
+            "src/lib.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let t2 = node_lang(
+            "target",
+            "Class::target",
+            "src/lib.ts",
+            5,
+            5,
+            NodeKind::Method,
+            Language::TypeScript,
+        );
+        let ca = node_lang(
+            "callA",
+            "callA",
+            "src/a.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let cb = node_lang(
+            "callB",
+            "callB",
+            "src/b.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let imp = node_lang(
+            "imp.ts",
+            "imp.ts",
+            "src/imp.ts",
+            1,
+            1,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(
+            &mut engine,
+            &[t1.clone(), t2.clone(), ca.clone(), cb.clone(), imp.clone()],
+        );
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&ca.id, &t1.id, EdgeKind::Calls),
+                mk_edge(&cb.id, &t1.id, EdgeKind::Calls),
+                mk_edge(&ca.id, &t2.id, EdgeKind::Calls),
+                mk_edge(&imp.id, &t2.id, EdgeKind::Imports),
+            ],
+        );
+
+        // Healthy watcher + multi-definition deduplicates shared `callA` (2 direct callers,
+        // 1 import-only file excluded) AND still certifies direct-caller completeness.
+        let _healthy = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Healthy,
+        );
+        let multi = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "target"}),
+        ));
+        assert!(
+            multi.contains("[index: fresh · 4 files · 2 direct callers, 1 import-only file excluded — direct callers complete across workspace; do not re-query with rg unless checking dynamic/string dispatch (pass includeImports: true only for import-only files).]"),
+            "{multi}"
+        );
+
+        // includeImports: true reports explicit file unit and completeness.
+        let multi_inc = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "target", "includeImports": true}),
+        ));
+        assert!(
+            multi_inc.contains("[index: fresh · 4 files · 2 direct callers, 1 import-only file included — complete across workspace; do not re-query with rg unless checking dynamic/string dispatch.]"),
+            "{multi_inc}"
+        );
+
+        // Regression: multi-def where `src/a.ts` calls def1 AND only imports def2 must NOT
+        // contradict the body's `> 1 import-only file omitted` note with `0 import-only excluded`.
+        let d1 = node_lang(
+            "overlap",
+            "A::overlap",
+            "src/lib.ts",
+            20,
+            20,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let d2 = node_lang(
+            "overlap",
+            "B::overlap",
+            "src/lib.ts",
+            30,
+            30,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let a_file = node_lang(
+            "a.ts",
+            "a.ts",
+            "src/a.ts",
+            1,
+            1,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, &[d1.clone(), d2.clone(), a_file.clone()]);
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&ca.id, &d1.id, EdgeKind::Calls),
+                mk_edge(&a_file.id, &d2.id, EdgeKind::Imports),
+            ],
+        );
+        let overlap_default = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "overlap"}),
+        ));
+        assert!(
+            overlap_default.contains("1 import-only file omitted")
+                && overlap_default.contains("1 direct caller, 1 import-only file excluded"),
+            "body and footer must agree on import-only count:\n{overlap_default}"
+        );
+        let overlap_inc = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "overlap", "includeImports": true}),
+        ));
+        assert!(
+            overlap_inc.contains("#### Import-only (1 found)")
+                && overlap_inc.contains("1 direct caller, 1 import-only file included"),
+            "body and footer must agree when includeImports=true:\n{overlap_inc}"
+        );
+
+        // Truncated by limit -> footer suppressed (both actual and import-only truncation).
+        let lim = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "target", "limit": 1}),
+        ));
+        assert!(
+            !lim.contains("[index:"),
+            "truncated callers must omit footer:\n{lim}"
+        );
+
+        // 0 direct callers + 0 import-only -> not_found still carries completeness footer.
+        let t_unused = node_lang(
+            "unused",
+            "unused",
+            "src/lib.ts",
+            40,
+            40,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&t_unused));
+        let unused = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "unused"}),
+        ));
+        assert!(
+            unused.contains("[index: fresh · 4 files · 0 direct callers, 0 import-only excluded — complete across workspace; do not re-query with includeImports or rg unless checking dynamic/string dispatch.]"),
+            "{unused}"
+        );
+
+        // 0 direct callers + 2 import-only: includeImports=true emits footer; limit=1 omits it.
+        let t_imponly = node_lang(
+            "imponly",
+            "imponly",
+            "src/lib.ts",
+            50,
+            50,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let b_file = node_lang(
+            "b.ts",
+            "b.ts",
+            "src/b.ts",
+            1,
+            1,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, &[t_imponly.clone(), b_file.clone()]);
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&imp.id, &t_imponly.id, EdgeKind::Imports),
+                mk_edge(&b_file.id, &t_imponly.id, EdgeKind::Imports),
+            ],
+        );
+        let imponly_inc = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "imponly", "includeImports": true}),
+        ));
+        assert!(
+            imponly_inc.contains("[index: fresh · 4 files · 0 direct callers, 2 import-only files included — complete across workspace; do not re-query with rg unless checking dynamic/string dispatch.]"),
+            "{imponly_inc}"
+        );
+        let imponly_lim = text_of(&engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "imponly", "includeImports": true, "limit": 1}),
+        ));
+        assert!(
+            !imponly_lim.contains("[index:"),
+            "truncated import-only callers must omit footer:\n{imponly_lim}"
+        );
+
+        // Healthy single definition with 0 import-only -> full workspace completeness claim.
+        let t_clean = node_lang(
+            "solo",
+            "solo",
+            "src/lib.ts",
+            10,
+            10,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&t_clean));
+        put_edges(
+            &mut engine,
+            &[mk_edge(&ca.id, &t_clean.id, EdgeKind::Calls)],
+        );
+        let clean =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(
+            clean.contains("[index: fresh · 4 files · 1 direct caller, 0 import-only excluded — complete across workspace; do not re-query with includeImports or rg unless checking dynamic/string dispatch.]"),
+            "{clean}"
+        );
+
+        // Callees never gets callers completeness footer (single or multi-def).
+        let callees =
+            text_of(&engine.execute("rem_graph_callees", &serde_json::json!({"symbol": "callA"})));
+        assert!(!callees.contains("[index:"), "{callees}");
+
+        // Incomplete resolution -> footer suppressed.
+        engine.store.set_resolution_incomplete().unwrap();
+        let inc =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(!inc.contains("[index:"), "{inc}");
+        engine.store.clear_resolution_incomplete().unwrap();
+
+        // Recovering and Disabled watchers -> footer suppressed.
+        drop(_healthy);
+        let _rec = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Recovering {
+                reason: "lag".into(),
+            },
+        );
+        let rec =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(!rec.contains("[index:"), "{rec}");
+        drop(_rec);
+
+        let _dis = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Disabled {
+                reason: "off".into(),
+            },
+        );
+        let dis =
+            text_of(&engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "solo"})));
+        assert!(!dis.contains("[index:"), "{dis}");
+    }
+
+    #[test]
+    fn flow_verified_footer_respects_outline_drift_health_and_file_steps() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "src/ingest.ts",
+            "export function ingest() {}\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "cfg/pipeline.yaml",
+            "ok: true\n",
+            Language::Yaml,
+            1,
+        );
+        put_nodes(
+            &mut engine,
+            &[node("ingest", "src/ingest.ts", 1, 1, NodeKind::Function)],
+        );
+        std::fs::create_dir_all(engine.project_root.join("cfg")).unwrap();
+        // Non-indexable config file (`.toml` -> Language::Unknown) is allowed on disk.
+        std::fs::write(engine.project_root.join("cfg/settings.toml"), "ok = true\n").unwrap();
+
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ingest-flow.json"),
+            serde_json::json!({
+                "id": "ingest-flow",
+                "title": "Ingest Pipeline",
+                "description": "Ingest data.",
+                "phrases": ["ingest pipeline"],
+                "steps": [
+                    {"role": "logic", "symbol": "ingest"},
+                    {"role": "config", "file": "cfg/pipeline.yaml"},
+                    {"role": "config", "file": "cfg/settings.toml"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let expected_footer = "[flow verified: 3/3 steps resolved against current index (0 stale). File paths & symbol names above are exact — call rem_graph_node only if you need implementation details inside a step.]";
+        let by_id =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(by_id.contains(expected_footer), "{by_id}");
+        // Verification must reuse a scratch buffer instead of retaining file text in source_probes.
+        assert!(
+            engine.source_probes.borrow().is_empty(),
+            "rem_graph_flow must not retain full file Arc<str> copies in source_probes"
+        );
+
+        let by_query = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"query": "ingest pipeline"}),
+        ));
+        assert!(by_query.contains(expected_footer), "{by_query}");
+
+        // Outline view omits the footer.
+        let outline = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"id": "ingest-flow", "detail": "outline"}),
+        ));
+        assert!(!outline.contains("[flow verified:"), "{outline}");
+
+        // Unindexed file-only step of a supported language fails closed.
+        std::fs::write(
+            engine.project_root.join("cfg/unindexed.yaml"),
+            "unsynced: true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("unindexed-step.json"),
+            serde_json::json!({
+                "id": "unindexed-step",
+                "title": "Unindexed Step",
+                "description": "Has unsynced yaml step.",
+                "steps": [
+                    {"role": "logic", "symbol": "ingest"},
+                    {"role": "config", "file": "cfg/unindexed.yaml"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let unindexed = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"id": "unindexed-step"}),
+        ));
+        assert!(
+            !unindexed.contains("[flow verified:"),
+            "unindexed supported-language file step must omit footer:\n{unindexed}"
+        );
+
+        // Missing, Moved, and Ambiguous statuses each suppress the footer.
+        put_indexed_source(
+            &engine,
+            "src/dup.ts",
+            "export function dup() {}\n",
+            Language::TypeScript,
+            1,
+        );
+        put_nodes(
+            &mut engine,
+            &[
+                node("dup", "src/ingest.ts", 10, 10, NodeKind::Function),
+                node("dup", "src/dup.ts", 1, 1, NodeKind::Function),
+            ],
+        );
+        for (fid, step) in [
+            (
+                "broken-missing",
+                serde_json::json!({"role": "logic", "symbol": "ghost"}),
+            ),
+            (
+                "broken-moved",
+                serde_json::json!({"role": "logic", "symbol": "ingest", "file": "src/old.ts"}),
+            ),
+            (
+                "broken-ambiguous",
+                serde_json::json!({"role": "logic", "symbol": "dup"}),
+            ),
+        ] {
+            std::fs::write(
+                dir.join(format!("{fid}.json")),
+                serde_json::json!({
+                    "id": fid,
+                    "title": fid,
+                    "description": "status test",
+                    "steps": [step]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let res = text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": fid})));
+            assert!(
+                !res.contains("[flow verified:"),
+                "{fid} must omit verified footer:\n{res}"
+            );
+        }
+
+        // Auto-downgraded query (oversized Full -> Outline) omits footer.
+        let big_steps: Vec<serde_json::Value> = (0..60)
+            .map(|i| {
+                serde_json::json!({
+                    "role": "logic",
+                    "symbol": "ingest",
+                    "note": format!("Step {i} {}", "n".repeat(180))
+                })
+            })
+            .collect();
+        std::fs::write(
+            dir.join("downgrade-flow.json"),
+            serde_json::json!({
+                "id": "downgrade-flow",
+                "title": "Downgrade Flow",
+                "description": "Triggers inline downgrade.",
+                "phrases": ["downgrade trigger"],
+                "steps": big_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let downgraded = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"query": "downgrade trigger"}),
+        ));
+        assert!(
+            downgraded.contains("Outline: notes, signatures and source details are left out")
+                && !downgraded.contains("[flow verified:"),
+            "auto-downgraded outline flow must omit verified footer:\n{downgraded}"
+        );
+
+        // Boundary regression: query auto-inline whose rendered body fits `body_budget`
+        // WITHOUT the footer (but exceeds `body_budget` WITH the footer) must NOT be falsely
+        // truncated or lose its last step when sibling flows / warnings reserve tail bytes.
+        std::fs::write(
+            dir.join("sibling-budget.json"),
+            serde_json::json!({
+                "id": "sibling-budget",
+                "title": "Boundary Tail Sibling Flow",
+                "description": "Sibling to reserve tail bytes.",
+                "phrases": ["boundary tail"],
+                "steps": [{"role": "logic", "symbol": "ingest"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut budget_steps: Vec<serde_json::Value> = (0..18)
+            .map(|i| {
+                serde_json::json!({
+                    "role": "logic",
+                    "symbol": "ingest",
+                    "note": format!("step-{i:02} {}", "a".repeat(2_650))
+                })
+            })
+            .collect();
+        budget_steps.push(serde_json::json!({
+            "role": "logic",
+            "symbol": "ingest",
+            "note": "FINAL_STEP_MARKER"
+        }));
+        std::fs::write(
+            dir.join("boundary-budget.json"),
+            serde_json::json!({
+                "id": "boundary-budget",
+                "title": "Boundary Tail Exact Match",
+                "description": "Exact match near body_budget.",
+                "phrases": ["boundary tail exact match"],
+                "steps": budget_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Size the last padding step so rendered body fits body_budget without footer,
+        // while body + footer > body_budget.
+        let probe_flow =
+            rem_graph_core::flows::Flows::load(None, &engine.project_root, &engine.index_dir, None)
+                .unwrap();
+        let top_f = probe_flow.get("boundary-budget").unwrap();
+        let sib_f = probe_flow.get("sibling-budget").unwrap();
+        let tail = crate::flows::render_flow_inline_tail(
+            &probe_flow,
+            &[sib_f],
+            &[vec![crate::flows::Status::Ok]],
+            1,
+        );
+        let body_budget = crate::flows::flow_inline_body_budget(&tail);
+        let base_res =
+            crate::flows::resolve_flow(&engine.store, &engine.project_root, top_f).unwrap();
+        let base_len = crate::flows::render(top_f, &base_res, crate::flows::View::Full, &[]).len();
+        let pad = body_budget.saturating_sub(base_len).saturating_sub(40);
+        budget_steps[17] = serde_json::json!({
+            "role": "logic",
+            "symbol": "ingest",
+            "note": format!("step-17 {}", "a".repeat(2_650 + pad))
+        });
+        std::fs::write(
+            dir.join("boundary-budget.json"),
+            serde_json::json!({
+                "id": "boundary-budget",
+                "title": "Boundary Tail Exact Match",
+                "description": "Exact match near body_budget.",
+                "phrases": ["boundary tail exact match"],
+                "steps": budget_steps
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let boundary_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({"query": "boundary tail exact match", "detail": "full"}),
+        ));
+        assert!(
+            boundary_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && boundary_txt.contains("FINAL_STEP_MARKER")
+                && !boundary_txt.contains("... (output truncated)")
+                && !boundary_txt.contains("[flow verified:")
+                && boundary_txt.contains("### Other matching flows"),
+            "footer must respect render_flow_inline body_budget without truncating body: len={}\n{}",
+            boundary_txt.len(),
+            &boundary_txt[boundary_txt.len().saturating_sub(400)..]
+        );
+
+        // Incomplete resolution suppresses the footer.
+        engine.store.set_resolution_incomplete().unwrap();
+        let inc =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(!inc.contains("[flow verified:"), "{inc}");
+        engine.store.clear_resolution_incomplete().unwrap();
+
+        // Disabled watcher suppresses the footer.
+        let _dis = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Disabled {
+                reason: "off".into(),
+            },
+        );
+        let dis =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(!dis.contains("[flow verified:"), "{dis}");
+        drop(_dis);
+
+        // On-disk drift on an indexed file-only step (`cfg/pipeline.yaml`) suppresses the footer.
+        std::fs::write(engine.project_root.join("cfg/pipeline.yaml"), "ok: false\n").unwrap();
+        let drifted_file_step =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(
+            !drifted_file_step.contains("[flow verified:"),
+            "drifted indexed file-only step must omit footer:\n{drifted_file_step}"
+        );
+        std::fs::write(engine.project_root.join("cfg/pipeline.yaml"), "ok: true\n").unwrap();
+
+        // On-disk drift on an indexed symbol step file (`src/ingest.ts`) suppresses the footer.
+        std::fs::write(
+            engine.project_root.join("src/ingest.ts"),
+            "export function ingest() { return 1; }\n",
+        )
+        .unwrap();
+        let drifted =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({"id": "ingest-flow"})));
+        assert!(!drifted.contains("[flow verified:"), "{drifted}");
     }
 
     #[test]
@@ -10803,6 +12416,128 @@ mod tests {
     }
 
     #[test]
+    fn ext_node_trail_omits_import_only_files_in_single_and_batch_modes() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "src/target.ts",
+            "export function target() { return 1; }\nexport function peer() { return 2; }\n",
+            Language::TypeScript,
+            2,
+        );
+        put_indexed_source(
+            &engine,
+            "src/real.ts",
+            "import { target } from './target';\nexport function useIt() { return target(); }\n",
+            Language::TypeScript,
+            2,
+        );
+        put_indexed_source(
+            &engine,
+            "src/import_only.ts",
+            "import { target } from './target';\nexport const dead = 0;\n",
+            Language::TypeScript,
+            1,
+        );
+        put_indexed_source(
+            &engine,
+            "src/top_level.ts",
+            "import { target } from './target';\ntarget();\n",
+            Language::TypeScript,
+            1,
+        );
+        let target = node_lang(
+            "target",
+            "target",
+            "src/target.ts",
+            1,
+            1,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let peer = node_lang(
+            "peer",
+            "peer",
+            "src/target.ts",
+            2,
+            2,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let real_file = node_lang(
+            "real.ts",
+            "real.ts",
+            "src/real.ts",
+            1,
+            2,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        let use_it = node_lang(
+            "useIt",
+            "useIt",
+            "src/real.ts",
+            2,
+            2,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        let import_only_file = node_lang(
+            "import_only.ts",
+            "import_only.ts",
+            "src/import_only.ts",
+            1,
+            2,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        let top_level_file = node_lang(
+            "top_level.ts",
+            "top_level.ts",
+            "src/top_level.ts",
+            1,
+            2,
+            NodeKind::File,
+            Language::TypeScript,
+        );
+        put_nodes(
+            &mut engine,
+            &[
+                target.clone(),
+                peer.clone(),
+                real_file.clone(),
+                use_it.clone(),
+                import_only_file.clone(),
+                top_level_file.clone(),
+            ],
+        );
+        put_edges(
+            &mut engine,
+            &[
+                mk_edge(&real_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&use_it.id, &target.id, EdgeKind::Calls),
+                mk_edge(&import_only_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Imports),
+                mk_edge(&top_level_file.id, &target.id, EdgeKind::Calls),
+            ],
+        );
+
+        for args in [
+            serde_json::json!({"symbol": "target"}),
+            serde_json::json!({"symbols": ["target", "peer"]}),
+        ] {
+            let txt = text_of(&engine.execute("rem_graph_node", &args));
+            assert!(
+                txt.contains("src/real.ts: useIt:2")
+                    && !txt.contains("real.ts:1")
+                    && !txt.contains("import_only.ts")
+                    && txt.contains("src/top_level.ts: top_level.ts:1"),
+                "trail must omit import-only files and redundant file Imports while keeping File Calls:\n{txt}"
+            );
+        }
+    }
+
+    #[test]
     fn ext_node_batch_trail_filters_by_id_before_cap_and_preserves_file_order() {
         let mut engine = test_engine();
         put_indexed_source(
@@ -11248,14 +12983,27 @@ mod tests {
             assert!(!text.contains("max_slice_lines"), "{text}");
         }
 
+        // `max_slice_lines = 0` removes the 200-line clamp while the default
+        // 9,600-byte inline ceiling still prevents harness overflow; opting out
+        // via `max_output_chars = 0` (or `maxChars: 0`) serves all 500 lines.
         let cfg_path = engine.project_root.join(".rem-graph-node-test.toml");
         std::fs::write(&cfg_path, "[node]\nmax_slice_lines = 0\n").unwrap();
         engine.config =
             std::sync::Arc::new(rem_graph_core::config::Config::from_path(&cfg_path).unwrap());
-        let text = view(&engine, serde_json::json!({"file": "big.rs", "limit": 500}));
+        let inline_text = view(&engine, serde_json::json!({"file": "big.rs", "limit": 500}));
         assert!(
-            text.contains("500\tlet l500") && !text.contains("max_slice_lines"),
-            "{text}"
+            inline_text.len() <= rem_graph_core::config::DEFAULT_NODE_INLINE_MAX_CHARS
+                && !inline_text.contains("max_slice_lines")
+                && inline_text.contains("byte output limit; continue with `offset:"),
+            "{inline_text}"
+        );
+        let unlimited_text = view(
+            &engine,
+            serde_json::json!({"file": "big.rs", "limit": 500, "maxChars": 0}),
+        );
+        assert!(
+            unlimited_text.contains("500\tlet l500") && !unlimited_text.contains("max_slice_lines"),
+            "{unlimited_text}"
         );
     }
 
@@ -11328,10 +13076,40 @@ mod tests {
         write_project_file(&engine.project_root, "docs/long.md", &long);
         write_project_file(&engine.project_root, "docs/min.md", &minified);
 
+        // Default inline cap keeps explicit `offset`/`limit` slices strictly <= 9,600 bytes.
         for file in ["long.rs", "docs/long.md"] {
             let text = text_of(&engine.execute(
                 "rem_graph_node",
                 &serde_json::json!({"file": file, "limit": 500}),
+            ));
+            assert!(
+                text.len() <= rem_graph_core::config::DEFAULT_NODE_INLINE_MAX_CHARS,
+                "{file}: default inline slice exceeded cap: {}",
+                text.len()
+            );
+            assert!(
+                text.contains("byte output limit; continue with `offset:"),
+                "{file}: {text}"
+            );
+        }
+        for file in ["min.rs", "docs/min.md"] {
+            let text = text_of(&engine.execute(
+                "rem_graph_node",
+                &serde_json::json!({"file": file, "limit": 1}),
+            ));
+            assert!(
+                text.len() <= rem_graph_core::config::DEFAULT_NODE_INLINE_MAX_CHARS,
+                "{file}: default minified slice exceeded cap: {}",
+                text.len()
+            );
+            assert!(text.contains("more bytes of line 1)"), "{file}");
+        }
+
+        // `maxChars: 0` restores the legacy 45,000-byte slice limit.
+        for file in ["long.rs", "docs/long.md"] {
+            let text = text_of(&engine.execute(
+                "rem_graph_node",
+                &serde_json::json!({"file": file, "limit": 500, "maxChars": 0}),
             ));
             // 74 rows of 603 or 604 bytes fit in 45,000.
             assert!(text.len() < 46_000, "{file}: {}", text.len());
@@ -11349,7 +13127,7 @@ mod tests {
         for file in ["min.rs", "docs/min.md"] {
             let text = text_of(&engine.execute(
                 "rem_graph_node",
-                &serde_json::json!({"file": file, "limit": 1}),
+                &serde_json::json!({"file": file, "limit": 1, "maxChars": 0}),
             ));
             assert!(text.len() < 46_000, "{file}: {}", text.len());
             assert!(text.contains("more bytes of line 1)"), "{file}");
@@ -14145,6 +15923,7 @@ mod tests {
             include_code: true,
             show_trail: true,
             compact_trail_header: false,
+            smart_fold: None,
             exclude_trail_ids: &empty_ids,
             prefetched_callers: None,
             prefetched_callees: None,

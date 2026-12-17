@@ -226,6 +226,12 @@ pub(crate) struct RustUseScopes {
     uses: Vec<UseItem>,
     /// Inline `mod NAME { … }` bodies, as `(open, close)` brace offsets.
     modules: Vec<(usize, usize)>,
+    /// File top-level `use` / `pub use` local name -> unique bound path
+    /// (`None` marks ambiguity across multiple top-level imports and fails closed).
+    top_level_bindings: std::collections::HashMap<String, Option<String>>,
+    /// File top-level `pub use` / `pub(...) use` exported name -> unique target path
+    /// (`None` marks ambiguity and fails closed).
+    pub_reexports: std::collections::HashMap<String, Option<String>>,
 }
 
 /// A `use` item as the scan meets it, before brace pairs are known.
@@ -270,6 +276,10 @@ impl RustUseScopes {
         let mut module_opens: Vec<usize> = Vec::new();
         let mut pairs: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
         let mut found: Vec<ScannedUse> = Vec::new();
+        let mut top_level_bindings: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
+        let mut pub_reexports: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
         let mut balanced = true;
         let mut i = 0usize;
         while i < bytes.len() {
@@ -303,6 +313,19 @@ impl RustUseScopes {
                         .unwrap_or(bytes.len());
                     let (glob, names) = use_tree_names(bytes, &mask, i + 3, end);
                     let tree = use_tree_facts(bytes, &mask, i + 3, end);
+                    if stack.is_empty() {
+                        let is_pub = is_pub_use_before(bytes, &mask, i);
+                        for (local, path) in use_tree_bindings(bytes, &mask, i + 3, end) {
+                            insert_unique_binding(
+                                &mut top_level_bindings,
+                                local.clone(),
+                                path.clone(),
+                            );
+                            if is_pub {
+                                insert_unique_binding(&mut pub_reexports, local, path);
+                            }
+                        }
+                    }
                     found.push(ScannedUse {
                         block_open: stack.last().copied(),
                         module_open: stack
@@ -346,7 +369,24 @@ impl RustUseScopes {
         } else {
             Vec::new()
         };
-        Self { uses, modules }
+        Self {
+            uses,
+            modules,
+            top_level_bindings,
+            pub_reexports,
+        }
+    }
+
+    /// Unique file top-level `use` / `pub use` target path for `local`, or `None`
+    /// when absent or ambiguous.
+    pub(crate) fn top_level_binding(&self, local: &str) -> Option<&str> {
+        self.top_level_bindings.get(local)?.as_deref()
+    }
+
+    /// Unique file top-level `pub use` / `pub(...) use` target path for `exported`,
+    /// or `None` when absent or ambiguous.
+    pub(crate) fn pub_reexport(&self, exported: &str) -> Option<&str> {
+        self.pub_reexports.get(exported)?.as_deref()
     }
 
     /// Every `use` item of the file, wherever it is visible: the names it
@@ -437,6 +477,205 @@ fn use_tree_names(bytes: &[u8], mask: &[bool], start: usize, end: usize) -> (boo
         names.push(name);
     }
     (glob, names)
+}
+
+fn insert_unique_binding(
+    map: &mut std::collections::HashMap<String, Option<String>>,
+    key: String,
+    path: String,
+) {
+    match map.get_mut(&key) {
+        None => {
+            map.insert(key, Some(path));
+        }
+        Some(existing) => {
+            if existing.as_deref() != Some(path.as_str()) {
+                *existing = None;
+            }
+        }
+    }
+}
+
+/// Whether `use` at `use_pos` is immediately preceded by `pub` or `pub(...)`
+/// (ignoring comments and whitespace).
+fn is_pub_use_before(bytes: &[u8], mask: &[bool], use_pos: usize) -> bool {
+    let mut p = use_pos;
+    let skip_ws_back = |mut idx: usize| -> usize {
+        while idx > 0 && (!mask[idx - 1] || bytes[idx - 1].is_ascii_whitespace()) {
+            idx -= 1;
+        }
+        idx
+    };
+    p = skip_ws_back(p);
+    if p > 0 && bytes[p - 1] == b')' {
+        let mut depth = 1usize;
+        p -= 1;
+        while p > 0 && depth > 0 {
+            p -= 1;
+            if mask[p] {
+                match bytes[p] {
+                    b')' => depth += 1,
+                    b'(' => depth -= 1,
+                    _ => {}
+                }
+            }
+        }
+        if depth != 0 {
+            return false;
+        }
+        p = skip_ws_back(p);
+    }
+    p >= 3 && is_keyword_at(bytes, mask, p - 3, b"pub")
+}
+
+/// Expand a Rust `use` tree in `bytes[start..end]` into `(local_name, full_path)`
+/// pairs, preserving leading `::` and handling nested groups, `self`, and `as`.
+fn use_tree_bindings(
+    bytes: &[u8],
+    mask: &[bool],
+    start: usize,
+    end: usize,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut prefix_stack: Vec<(bool, Vec<String>)> = Vec::new();
+    let mut cur_rooted = false;
+    let mut cur_segs: Vec<String> = Vec::new();
+    let mut alias: Option<String> = None;
+    let mut expecting_alias = false;
+    let mut glob = false;
+
+    let flush = |prefix_stack: &[(bool, Vec<String>)],
+                 cur_rooted: &mut bool,
+                 cur_segs: &mut Vec<String>,
+                 alias: &mut Option<String>,
+                 expecting_alias: &mut bool,
+                 glob: &mut bool,
+                 out: &mut Vec<(String, String)>| {
+        let is_glob = std::mem::take(glob);
+        let found_alias = alias.take();
+        *expecting_alias = false;
+        let segs = std::mem::take(cur_segs);
+        let rooted = std::mem::take(cur_rooted);
+        if is_glob || segs.is_empty() {
+            return;
+        }
+        if found_alias.as_deref() == Some("_") {
+            return;
+        }
+        let is_self_leaf = segs.len() == 1 && segs[0] == "self" && !prefix_stack.is_empty();
+        let leading_root = prefix_stack.first().map_or(rooted, |(r, _)| *r);
+        let mut all_segs: Vec<&str> = Vec::new();
+        for (_, group_segs) in prefix_stack {
+            all_segs.extend(group_segs.iter().map(String::as_str));
+        }
+        if !is_self_leaf {
+            all_segs.extend(segs.iter().map(String::as_str));
+        }
+        if all_segs.is_empty() {
+            return;
+        }
+        let local = match found_alias {
+            Some(a) => a,
+            None => {
+                let last = *all_segs.last().unwrap();
+                if matches!(last, "self" | "super" | "crate") {
+                    return;
+                }
+                last.to_string()
+            }
+        };
+        let mut full = String::new();
+        if leading_root {
+            full.push_str("::");
+        }
+        for (i, seg) in all_segs.iter().enumerate() {
+            if i > 0 {
+                full.push_str("::");
+            }
+            full.push_str(seg);
+        }
+        out.push((local, full));
+    };
+
+    let mut j = start;
+    while j < end {
+        if !mask[j] || bytes[j].is_ascii_whitespace() {
+            j += 1;
+            continue;
+        }
+        match bytes[j] {
+            b'*' => {
+                glob = true;
+                j += 1;
+            }
+            b':' if j + 1 < end && mask[j + 1] && bytes[j + 1] == b':' => {
+                if cur_segs.is_empty() && prefix_stack.is_empty() {
+                    cur_rooted = true;
+                }
+                j += 2;
+            }
+            b'{' => {
+                prefix_stack.push((
+                    std::mem::take(&mut cur_rooted),
+                    std::mem::take(&mut cur_segs),
+                ));
+                alias = None;
+                expecting_alias = false;
+                glob = false;
+                j += 1;
+            }
+            b',' => {
+                flush(
+                    &prefix_stack,
+                    &mut cur_rooted,
+                    &mut cur_segs,
+                    &mut alias,
+                    &mut expecting_alias,
+                    &mut glob,
+                    &mut out,
+                );
+                j += 1;
+            }
+            b'}' => {
+                flush(
+                    &prefix_stack,
+                    &mut cur_rooted,
+                    &mut cur_segs,
+                    &mut alias,
+                    &mut expecting_alias,
+                    &mut glob,
+                    &mut out,
+                );
+                prefix_stack.pop();
+                j += 1;
+            }
+            _ => {
+                let Some((ident, after)) = read_ident(bytes, j) else {
+                    j += 1;
+                    continue;
+                };
+                if ident == "as" {
+                    expecting_alias = true;
+                } else if expecting_alias {
+                    alias = Some(ident.to_string());
+                    expecting_alias = false;
+                } else {
+                    cur_segs.push(ident.to_string());
+                }
+                j = after;
+            }
+        }
+    }
+    flush(
+        &prefix_stack,
+        &mut cur_rooted,
+        &mut cur_segs,
+        &mut alias,
+        &mut expecting_alias,
+        &mut glob,
+        &mut out,
+    );
+    out
 }
 
 /// What a use tree in `bytes[start..end]` spells: its first path segment,
@@ -637,5 +876,37 @@ mod tests {
         let scopes = RustUseScopes::scan(src);
         assert!(scopes.covers(at(src, "Err(0)"), "Err"));
         assert!(scopes.covers(at(src, "Err(1)"), "Err"));
+    }
+
+    #[test]
+    fn top_level_bindings_and_pub_reexports_handle_groups_aliases_visibility_and_ambiguity() {
+        let src = "\
+            use sculta_core::render;\n\
+            use sculta_core::boolean as bool_mod;\n\
+            pub use crate::mesh::{self, PolyMesh as Mesh, Hidden as _, *};\n\
+            pub(crate) use ::other_crate::helper;\n\
+            mod inner { pub use inner_mod::Leak; }\n\
+            pub use dup_a::Dup;\n\
+            pub use dup_b::Dup;\n";
+        let scopes = RustUseScopes::scan(src);
+        assert_eq!(
+            scopes.top_level_binding("render"),
+            Some("sculta_core::render")
+        );
+        assert_eq!(
+            scopes.top_level_binding("bool_mod"),
+            Some("sculta_core::boolean")
+        );
+        assert_eq!(scopes.pub_reexport("render"), None);
+        assert_eq!(scopes.pub_reexport("mesh"), Some("crate::mesh"));
+        assert_eq!(scopes.pub_reexport("Mesh"), Some("crate::mesh::PolyMesh"));
+        assert_eq!(scopes.pub_reexport("Hidden"), None);
+        assert_eq!(scopes.pub_reexport("_"), None);
+        assert_eq!(scopes.pub_reexport("helper"), Some("::other_crate::helper"));
+        // Nested module `pub use` is NOT a file-top-level re-export.
+        assert_eq!(scopes.pub_reexport("Leak"), None);
+        // Duplicate conflicting re-exports fail closed (`None`).
+        assert_eq!(scopes.pub_reexport("Dup"), None);
+        assert_eq!(scopes.top_level_binding("Dup"), None);
     }
 }

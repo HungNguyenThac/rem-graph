@@ -68,13 +68,13 @@ Hook kỷ luật code tự đóng gói (dựa trên `DietrichGebert/ponytail`, g
 ## Các lệnh cốt lõi
 
 ```bash
-# Cài MCP, hooks, skill nhúng sẵn, hướng dẫn gốc và lập index trong một bước
+# Cài MCP, hooks, hướng dẫn gốc gọn nhẹ và lập index trong một bước
 rem-graph install --target=auto --yes --init
 
 # Chỉ định rõ các client cần cài
 rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
-# Chỉ cài MCP + skill, bỏ qua hooks
+# Chỉ cài MCP + hướng dẫn gốc gọn nhẹ, bỏ qua hooks
 rem-graph install --target=auto --no-hooks --yes
 
 # Gỡ sạch toàn bộ mục MCP, hooks và skill do RemGraph quản lý

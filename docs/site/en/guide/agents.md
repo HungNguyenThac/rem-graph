@@ -23,8 +23,8 @@ and writes:
    `large-read-guard`, and `ponytail` (self-contained, auto-dedupes if Ponytail is already installed
    globally) for **Claude Code** (`.claude/`), **Antigravity** (`.agents/`), **Codex** (`.codex/`),
    and **Cursor / Grok Build** (`.cursor/`, `--target=cursor` or `--target=grok-build`).
-3. **Embedded RemGraph skill** (`SKILL.md`, `references/{layers,queries,vocabulary}.md`, and `.rem-graph-skill.json`) into each target's project
-   skill directory.
+3. **Optional authoring/recovery skill** (`--with-skill`, off by default): writes `SKILL.md`, `references/{layers,queries,vocabulary}.md`, and `.rem-graph-skill.json` into each target's project
+   skill directory (everyday lookup is already covered by MCP `initialize` instructions).
 4. **Root project instructions**: creates or updates the marker-fenced RemGraph block in both
    `<project>/AGENTS.md` and `<project>/CLAUDE.md` while preserving all existing user text.
 5. **Project index** (when `--init` is passed): builds `.rem-graph/` so queries and hooks activate
@@ -39,8 +39,9 @@ and require manual MCP registration in their user-level config.
 
 | You want to                                               | Run                                                                           |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| install MCP, hooks, skill, root docs and index in 1 step  | `rem-graph install --target=auto --yes --init`                                |
+| install MCP, hooks, compact root docs and index in 1 step | `rem-graph install --target=auto --yes --init`                                |
 | choose specific agents                                    | `rem-graph install --target=claude,antigravity,codex,grok-build --yes --init` |
+| also install the opt-in authoring/recovery SKILL.md       | `rem-graph install --target=auto --with-skill --yes`                          |
 | skip hook installation                                    | `rem-graph install --target=auto --no-hooks --yes`                            |
 | see the MCP snippet without writing anything              | `rem-graph install --print-config cursor`                                     |
 | remove the project setup (MCP, hooks, skill, root blocks) | `rem-graph uninstall --target=auto --yes`                                     |
@@ -91,7 +92,7 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
    Confirm `OK (details: status -v | commands: --help)` (pass `-v` or `--json` when you need full
    file/node/edge counts or structured fields; the read and search guard hooks only enforce once
    `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
-2. **Skill status:**
+2. **Skill status (if you passed `--with-skill`):**
    ```sh
    rem-graph skill status
    ```
@@ -115,7 +116,7 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 - **Antigravity IDE / CLI:** Antigravity reads MCP servers from the machine-local config only
   (`~/.gemini/config/mcp_config.json`, or legacy `~/.gemini/antigravity/mcp_config.json`), so
   `rem-graph install` intentionally leaves that file untouched and installs only project-local
-  `.agents/skills/` and `.agents/hooks.json`. If `rem-graph` is not yet registered globally for
+  `.agents/hooks.json` (add `--with-skill` if you also want `.agents/skills/rem-graph/SKILL.md`). If `rem-graph` is not yet registered globally for
   Antigravity, add this once under `mcpServers` in `~/.gemini/config/mcp_config.json` (omit `type`):
   ```json
   {
@@ -131,10 +132,12 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
 ## Manage the agent skill separately
 
-`rem-graph install` already installs the embedded skill. Use the standalone `skill` subcommands to
-inspect or refresh it after upgrading `rem-graph`:
+The authoring/recovery `SKILL.md` is opt-in (pass `--with-skill` to `rem-graph install`, or run
+`rem-graph skill install`). Use the standalone `skill` subcommands to install, inspect, or refresh
+it after upgrading `rem-graph`:
 
 ```sh
+rem-graph skill install --yes
 rem-graph skill status
 rem-graph skill update --dry-run --diff
 rem-graph skill update

@@ -26,32 +26,13 @@ pub const REM_GRAPH_SECTION_END: &str = "<!-- REM_GRAPH_END -->";
 pub const REM_GRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- REM_GRAPH_START -->
 ## RemGraph
 
-In an indexed repository, use RemGraph to locate symbols and trace code relationships. To find every occurrence of literal text after a rename, use `rg -F -- 'OldName'` directly in the intended worktree.
+In an indexed repository, use RemGraph MCP tools first — their `initialize` instructions cover daily lookup, flows, and batch reading (start directly with your lookup; do not spend Turn 1 on status). Use `rg -F -- 'OldName'` for exact literal text, strings, comments, or unindexed files (such as `.prisma`/`.sql`).
 
-Before the first query in a repository, verify that the index is usable:
+If an MCP tool is deferred, load it by name via tool search. When MCP is unavailable, use the CLI (`-p .` for research commands, positional `.` for lifecycle):
+- Research: `rem-graph search \"<symbol>\" -p .`, `rem-graph explore \"<question>\" -p .`, `rem-graph node \"fileA#SymA\" \"fileB#SymB\" -p .` (`--symbols-only` for Markdown/large-file maps).
+- Health/recovery (CLI-only sessions, errors, or stale banners only): `rem-graph status .` (run `rem-graph <command> --help` on flag errors).
 
-- **MCP:** `rem_graph_status`, if the session lists it
-- **Shell:** `rem-graph status .` (compact health & pending check; add `-v` or `--json` only when full stats or machine-readable fields are needed)
-
-Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
-
-Shell project-path syntax differs by command family:
-
-- Lifecycle commands accept an optional positional path: `rem-graph status .`, `rem-graph init .`, `rem-graph sync .`, `rem-graph index .`.
-- Research commands take their query/target(s) positionally and use `-p/--path` for the project: `rem-graph explore \"<question>\" -p .`, `rem-graph search \"<symbol>\" -p .`, `rem-graph node \"<symbol-name-or-id>\" -p .` (`node` accepts up to 10 symbol names with optional `-f <file>`).
-
-Do not append the project as a positional argument to a research command. If the shell rejects an argument, run `rem-graph <command> --help` and correct the syntax before falling back to grep/find.
-
-For code and Markdown research, start with the narrowest tool that answers:
-
-- Use `rem_graph_node` for one or more known symbols (`symbol` for 1 target, or `symbols: [...]` for 2–10 in ONE call — never emit parallel single-symbol calls in the same turn; for cross-file sibling batching use `file#Symbol` entries without top-level `file` and consider `trail: false` when reading 3+ large pages; bodies by default plus compact caller/callee trail; streaming cap 24,000 chars for batches), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
-- Use `rem_graph_search` to locate a partial name, `Type::method`, or `terms.json` domain phrase, then batch-read bodies with `rem_graph_node(symbols: [...])`.
-- Use `rem_graph_semantic` (defaults to `maxSnippetLines: 0`, locations only) when you know no names.
-- Use `rem_graph_explore` for a directory overview (`\"<dir>\"` fast-path), call paths between symbols, or an area overview (defaults to `skeleton` ≤ 6,000 chars to locate; pass `mode: \"full\"` / CLI `--full` for verbatim source across files).
-- **Markdown docs (`.md`, `.mdx`, `.markdown` — root-relative path):** Do not call unbounded `Read`/`read_file` on in-repo Markdown for research. (1) When the section is known, read directly in 1 turn via `rem_graph_node(file: \"<doc.md>\", symbols: [\"Phase 39\"])` / `[\"10\", \"11\"]` (CLI: `rem-graph node \"<heading>\" -f <doc.md> -p .`). (2) When the structure is unknown, run `rem-graph node <doc.md> --symbols-only -p .` (MCP: `symbolsOnly: true`) first, then batch needed headings. (3) For literal body text or headingless docs, run `rg -n` then `doc.md:start-end`; use bounded line-range `Read`/`read_file` only right before `Edit`/`edit_file` (or for unindexed non-Markdown files such as `.prisma`/`.sql`).
-- If a tool is deferred, load it by name via tool search (for example, `rem_graph_node`). If MCP or the tool is unavailable, use the CLI, e.g. `rem-graph node <symbol> -p .`.
-
-If there is no `.rem-graph/` directory, do not create one unless the user asks.
+Do not create, rebuild, or drop `.rem-graph/` unless the user asks or `status` explicitly requires it.
 <!-- REM_GRAPH_END -->";
 
 /// The MCP-server config block rem-graph injects. Ports `getMcpServerConfig`
@@ -1209,24 +1190,26 @@ mod tests {
     }
 
     #[test]
-    fn managed_instructions_are_status_first_and_agent_neutral() {
+    fn managed_instructions_are_lookup_first_and_agent_neutral() {
         let text = REM_GRAPH_INSTRUCTIONS_BLOCK;
-        assert!(text.contains("`rem_graph_status`"));
+        assert!(text.contains("do not spend Turn 1 on status"));
+        assert!(text.contains("`initialize` instructions"));
         assert!(text.contains("`rem-graph status .`"));
         assert!(!text.contains("`rem-graph status . --json`"));
-        assert!(text.contains("`rem_graph_search`"));
-        let at = |tool: &str| text.find(&format!("Use `{tool}`")).expect(tool);
-        assert!(
-            at("rem_graph_node") < at("rem_graph_explore"),
-            "narrowest first"
-        );
         assert!(text.contains("`rem-graph search \"<symbol>\" -p .`"));
+        assert!(text.contains("`rem-graph explore \"<question>\" -p .`"));
         assert!(text.contains("`rem-graph <command> --help`"));
-        assert!(text.contains("caller/callee trail"));
-        assert!(text.contains("rem-graph node <doc.md> --symbols-only -p ."));
+        assert!(text.contains("--symbols-only"));
         assert!(text.contains(".prisma"));
-        assert!(text.contains("do not create one unless the user asks"));
-        assert!(text.contains("If a tool is deferred, load it by name via tool search"));
+        assert!(
+            text.contains("Do not create, rebuild, or drop `.rem-graph/` unless the user asks")
+        );
+        assert!(text.contains("If an MCP tool is deferred, load it by name via tool search."));
+        assert!(
+            text.len() < 1100,
+            "root instructions block should stay compact to avoid duplicating MCP initialize.instructions (got {} bytes)",
+            text.len()
+        );
     }
 
     #[test]

@@ -68,13 +68,13 @@ A self-contained coding-discipline hook (adapted from `DietrichGebert/ponytail`,
 ## Core commands
 
 ```bash
-# Install MCP, hooks, embedded skill, root instructions, and index in one step
+# Install MCP, hooks, compact root instructions, and index in one step
 rem-graph install --target=auto --yes --init
 
 # Install for specific clients explicitly
 rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
-# Install MCP + skill without hooks
+# Install MCP + compact root instructions without hooks
 rem-graph install --target=auto --no-hooks --yes
 
 # Remove all RemGraph-managed MCP entries, hooks, and skills cleanly

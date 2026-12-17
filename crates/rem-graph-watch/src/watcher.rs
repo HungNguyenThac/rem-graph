@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -817,11 +817,22 @@ pub enum WatchHealth {
     Disabled { reason: String },
 }
 
-type HealthRegistry = Mutex<HashMap<PathBuf, std::sync::Weak<DegradedState>>>;
+type HealthRegistry = RwLock<HashMap<PathBuf, std::sync::Weak<DegradedState>>>;
 
 fn health_registry() -> &'static HealthRegistry {
     static REGISTRY: OnceLock<HealthRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+    REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// The auto-sync health of the live watcher this process runs for an ALREADY
+/// canonicalized `canonical_root`, or `None` when it runs none. Avoids
+/// per-request `fs::canonicalize()` syscalls on hot MCP read paths.
+pub fn watch_health_canonical(canonical_root: &Path) -> Option<WatchHealth> {
+    let registry = health_registry().read().ok()?;
+    registry
+        .get(canonical_root)
+        .and_then(std::sync::Weak::upgrade)
+        .map(|state| state.health())
 }
 
 /// The auto-sync health of the live watcher this process runs for
@@ -830,11 +841,7 @@ pub fn watch_health(project_root: &Path) -> Option<WatchHealth> {
     let key = project_root
         .canonicalize()
         .unwrap_or_else(|_| project_root.to_path_buf());
-    let registry = health_registry().lock().ok()?;
-    registry
-        .get(&key)
-        .and_then(std::sync::Weak::upgrade)
-        .map(|state| state.health())
+    watch_health_canonical(&key)
 }
 
 /// Test seam: publish `health` for `project_root` as a watcher there would,
@@ -872,13 +879,13 @@ impl Drop for WatchHealthGuard {
 }
 
 fn register_health(project_root: &Path, state: &Arc<DegradedState>) {
-    if let Ok(mut registry) = health_registry().lock() {
+    if let Ok(mut registry) = health_registry().write() {
         registry.insert(project_root.to_path_buf(), Arc::downgrade(state));
     }
 }
 
 fn unregister_health(project_root: &Path, state: &Arc<DegradedState>) {
-    if let Ok(mut registry) = health_registry().lock()
+    if let Ok(mut registry) = health_registry().write()
         && registry
             .get(project_root)
             .is_some_and(|registered| std::ptr::eq(registered.as_ptr(), Arc::as_ptr(state)))

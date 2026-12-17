@@ -246,9 +246,10 @@ rem-graph init --target=zed .
 拒绝 `--global` 并忽略用户级目录覆盖变量（`CLAUDE_CONFIG_DIR`、`CODEX_HOME`），绝不改动你的全局
 配置。
 
-- **项目级 MCP、skill 与根指令：** 为 Claude Code、Cursor / Grok Build、Codex CLI、OpenCode、Gemini
-  CLI、Kiro、Zed、VS Code、Trae、Qoder 与 Zuno 写入项目内 MCP 配置、内置 agent skill 及根目录指令块
-  （`AGENTS.md` / `CLAUDE.md`）。Claude 条目默认带 `"alwaysLoad": true`，首轮对话即可调用。
+- **项目级 MCP 与精简根指令：** 为 Claude Code、Cursor / Grok Build、Codex CLI、OpenCode、Gemini
+  CLI、Kiro、Zed、VS Code、Trae、Qoder 与 Zuno 写入项目内 MCP 配置及精简根目录指令块
+  （`AGENTS.md` / `CLAUDE.md`）。Claude 条目默认带 `"alwaysLoad": true`，首轮对话即可调用。用于维护与恢复的
+  `SKILL.md` 为按需安装（传 `--with-skill` 或执行 `rem-graph skill install`）。
 - **项目级 Guard Hooks（4 款客户端）：** 默认安装至 Claude Code（`.claude/`）、Antigravity
   （`.agents/`）、Codex（`.codex/`）与 Cursor / Grok Build（`.cursor/`）。附加 `--no-hooks` 可跳过
   钩子，或用 `rem-graph uninstall --target=auto --yes` 完整移除。
@@ -263,15 +264,15 @@ rem-graph init --target=zed .
 3. 逐项确认：
    - `rem-graph status .` 输出 `OK (...)`（生成 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json`
      后读写护栏即生效）。
-   - `rem-graph skill status` 显示 `current`。
+   - `rem-graph skill status` 显示 `up to date`（若传入了 `--with-skill`）。
    - 对应客户端目录下存在 `.claude/settings.json`、`.agents/hooks.json`、`.codex/hooks.json` 或
      `.cursor/hooks.json`。
    - `AGENTS.md` 与 `CLAUDE.md` 包含 `<!-- REM_GRAPH_START -->` ... `<!-- REM_GRAPH_END -->` 区块。
 4. 按客户端完成激活：
    - **Codex：** 信任当前项目并在 Codex 内运行 `/hooks` 批准 `.codex/hooks.json`。
    - **Antigravity：** 在 `~/.gemini/config/mcp_config.json` 中一次性注册 `rem-graph`（`command:
-"rem-graph"`，`args: ["serve", "--mcp"]`，不写 `type` 字段）；项目内的 `.agents/skills/` 与
-     `.agents/hooks.json` 已就绪。
+"rem-graph"`，`args: ["serve", "--mcp"]`，不写 `type` 字段）；项目内的 `.agents/hooks.json` 已就绪（如需
+     `.agents/skills/rem-graph/SKILL.md`，加 `--with-skill`）。
    - **所有客户端：** 重启 IDE 或 agent 以加载新的 MCP 服务和钩子。
 
 #### 可选 Claude Code 插件分发

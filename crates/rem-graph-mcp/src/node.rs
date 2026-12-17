@@ -1,8 +1,11 @@
 //! Pure rendering, truncation, and formatting helpers for `rem_graph_node`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
 
-use rem_graph_core::config::NodeConfig;
+#[cfg(test)]
+use rem_graph_core::config::{DEFAULT_NODE_INLINE_MAX_CHARS, LEGACY_NODE_SLICE_MAX_BYTES};
+use rem_graph_core::config::{MAX_NODE_MAX_OUTPUT_CHARS, NodeConfig};
 use rem_graph_core::types::{Language, Node, NodeKind};
 use rem_graph_graph::graph::NodeEdge;
 
@@ -18,9 +21,9 @@ const MAP_SIGNATURE_MAX_CHARS: usize = 120;
 /// type.
 const MAP_MEMBER_FOLD_ABOVE: usize = 20;
 
-/// Bytes of rows a symbol map prints. The rest of [`MAX_OUTPUT_LENGTH`] is left
-/// for the header, notes and guidance around them.
-const MAP_ROWS_MAX_BYTES: usize = MAX_OUTPUT_LENGTH - 5_000;
+/// Bytes of rows a symbol map prints by default in legacy/unbounded mode.
+#[cfg(test)]
+const MAP_ROWS_MAX_BYTES: usize = LEGACY_NODE_SLICE_MAX_BYTES;
 
 /// Maximum symbols accepted in one `rem_graph_node` `symbols: [...]` batch.
 pub(crate) const MAX_NODE_SYMBOLS: usize = 10;
@@ -41,15 +44,114 @@ pub(crate) const SINGLE_OVERLOAD_CAP: usize = 10;
 /// Maximum locator entries printed when a symbol exceeds an overload cap.
 pub(crate) const OVERLOAD_LIST_CAP: usize = 12;
 
-/// Streaming byte budget for batched `rem_graph_node(symbols: [...])` output,
-/// matching `explore_budget.rs`'s large-repo ceiling while cutting target-cleanly.
-pub(crate) const BATCH_MAX_CHARS: usize = 24_000;
+/// Default inline-safe byte ceiling for `rem_graph_node` responses, kept
+/// strictly under typical ~10 KB agent-harness inline truncation ceilings
+/// (including any appended `### Business flows` section).
+#[cfg(test)]
+pub(crate) const BATCH_MAX_CHARS: usize = DEFAULT_NODE_INLINE_MAX_CHARS;
+
+/// Minimum distinct active targets in a `rem_graph_node(symbols: [...])` batch
+/// before large fresh callable bodies auto-fold into signature + head + tail.
+pub(crate) const BATCH_SMART_FOLD_MIN_TARGETS: usize = 3;
+
+/// Line threshold above which a fresh symbol body auto-folds in a 3+ batch.
+pub(crate) const BATCH_SMART_FOLD_MAX_LINES: usize = 120;
+
+/// Byte threshold above which a wide/minified fresh symbol body auto-folds in
+/// a 3+ batch even when its line count is <= [`BATCH_SMART_FOLD_MAX_LINES`].
+pub(crate) const BATCH_SMART_FOLD_MAX_BYTES: usize = 4_800;
+
+/// Leading lines preserved when smart-folding a large symbol body.
+pub(crate) const BATCH_SMART_FOLD_HEAD_LINES: usize = 45;
+
+/// Trailing lines preserved when smart-folding a large symbol body.
+pub(crate) const BATCH_SMART_FOLD_TAIL_LINES: usize = 20;
 
 /// Maximum member names suggested in a container outline or large-file hint.
 pub(crate) const HINT_SYMBOL_CAP: usize = 3;
 
-/// `MAX_OUTPUT_LENGTH` (`tools.ts` constant) shared by single and batch truncation.
-pub(crate) const MAX_OUTPUT_LENGTH: usize = 50_000;
+/// `MAX_OUTPUT_LENGTH` (`tools.ts` constant) shared by unbounded and legacy truncation.
+pub(crate) const MAX_OUTPUT_LENGTH: usize = MAX_NODE_MAX_OUTPUT_CHARS;
+
+/// Parameters for smart-folding large fresh symbol bodies in 3+ symbol batches,
+/// scaled proportionally to the active batch byte budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SmartFoldSpec {
+    pub(crate) batch_max_bytes: usize,
+    pub(crate) trigger_lines: usize,
+    pub(crate) trigger_bytes: usize,
+    pub(crate) head_lines: usize,
+    pub(crate) tail_lines: usize,
+    pub(crate) head_max_bytes: usize,
+    pub(crate) tail_max_bytes: usize,
+}
+
+impl SmartFoldSpec {
+    /// Scale smart-fold line and byte ceilings proportionally to
+    /// `batch_max_bytes` so 3–4 folded large functions fit cleanly within one
+    /// inline batch response even under tight caps (`maxChars: 2000`).
+    pub(crate) const fn for_batch_budget(batch_max_bytes: usize) -> Self {
+        let head_max_bytes = {
+            let scaled = batch_max_bytes / 5;
+            if scaled > 1_800 {
+                1_800
+            } else if scaled < 360 {
+                360
+            } else {
+                scaled
+            }
+        };
+        let tail_max_bytes = {
+            let scaled = batch_max_bytes / 12;
+            if scaled > 800 {
+                800
+            } else if scaled < 160 {
+                160
+            } else {
+                scaled
+            }
+        };
+        let trigger_bytes = {
+            let half = batch_max_bytes / 2;
+            if half > BATCH_SMART_FOLD_MAX_BYTES {
+                BATCH_SMART_FOLD_MAX_BYTES
+            } else if half < 1_000 {
+                1_000
+            } else {
+                half
+            }
+        };
+        let head_lines = {
+            let scaled = batch_max_bytes / 210;
+            if scaled > BATCH_SMART_FOLD_HEAD_LINES {
+                BATCH_SMART_FOLD_HEAD_LINES
+            } else if scaled < 10 {
+                10
+            } else {
+                scaled
+            }
+        };
+        let tail_lines = {
+            let scaled = batch_max_bytes / 480;
+            if scaled > BATCH_SMART_FOLD_TAIL_LINES {
+                BATCH_SMART_FOLD_TAIL_LINES
+            } else if scaled < 5 {
+                5
+            } else {
+                scaled
+            }
+        };
+        Self {
+            batch_max_bytes,
+            trigger_lines: BATCH_SMART_FOLD_MAX_LINES,
+            trigger_bytes,
+            head_lines,
+            tail_lines,
+            head_max_bytes,
+            tail_max_bytes,
+        }
+    }
+}
 
 /// Why a file-mode view rendered a structural outline instead of source lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +188,7 @@ pub(crate) struct NodeRenderOpts<'a> {
     pub(crate) include_code: bool,
     pub(crate) show_trail: bool,
     pub(crate) compact_trail_header: bool,
+    pub(crate) smart_fold: Option<SmartFoldSpec>,
     pub(crate) exclude_trail_ids: &'a HashSet<String>,
     pub(crate) prefetched_callers: Option<&'a HashMap<String, Vec<NodeEdge>>>,
     pub(crate) prefetched_callees: Option<&'a HashMap<String, Vec<NodeEdge>>>,
@@ -99,32 +202,224 @@ pub(crate) fn normalize_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Split `s` into `(kept_prefix, needs_ellipsis)` for a `max_chars` character
+/// cap in a single UTF-8 pass with zero allocation.
+#[inline]
+fn truncated_chars_ellipsis_prefix(s: &str, max_chars: usize) -> (&str, bool) {
+    if max_chars == 0 {
+        return ("", false);
+    }
+    let mut chars = s.char_indices();
+    let Some((cut_byte, _)) = chars.nth(max_chars - 1) else {
+        return (s, false);
+    };
+    if chars.next().is_none() {
+        (s, false)
+    } else {
+        (&s[..cut_byte], true)
+    }
+}
+
 /// At most `max_chars` characters of `s`, the last one `…` when it was cut.
 pub(crate) fn truncate_chars_ellipsis(s: &str, max_chars: usize) -> String {
-    if s.chars().nth(max_chars).is_none() {
-        return s.to_string();
+    let (prefix, ellipsis) = truncated_chars_ellipsis_prefix(s, max_chars);
+    if !ellipsis {
+        return prefix.to_string();
     }
-    if max_chars == 0 {
-        return String::new();
-    }
-    let mut out: String = s.chars().take(max_chars - 1).collect();
+    let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
+    out.push_str(prefix);
     out.push('…');
     out
 }
 
-/// `numberSourceLines` (`tools.ts:279-286`): `<n>\t<line>` per line.
+/// `numberSourceLines` (`tools.ts:279-286`): `<n>\t<line>` per line, written
+/// into a single pre-sized buffer without intermediate per-line `String` allocs.
 pub(crate) fn number_source_lines_at(slice: &[&str], first_line_number: usize) -> String {
-    slice
-        .iter()
-        .enumerate()
-        .map(|(i, l)| format!("{}\t{}", first_line_number + i, l))
-        .collect::<Vec<_>>()
-        .join("\n")
+    if slice.is_empty() {
+        return String::new();
+    }
+    let est_bytes: usize = slice.iter().map(|l| l.len() + 8).sum();
+    let mut out = String::with_capacity(est_bytes);
+    for (i, line) in slice.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let _ = write!(out, "{}\t{line}", first_line_number + i);
+    }
+    out
 }
 
-/// Bytes of numbered lines one file view prints. The rest of
-/// [`MAX_OUTPUT_LENGTH`] is left for the header and footer.
-const SLICE_MAX_BYTES: usize = MAX_OUTPUT_LENGTH - 5_000;
+/// Number `\n`-delimited lines from `text` directly into a single pre-sized
+/// `String` without allocating an intermediate `Vec<&str>` or `Vec<String>`.
+pub(crate) fn number_source_str_at(text: &str, first_line_number: usize) -> String {
+    let line_count = text.bytes().filter(|&b| b == b'\n').count() + 1;
+    let mut out = String::with_capacity(text.len() + line_count * 7);
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let _ = write!(out, "{}\t{line}", first_line_number + i);
+    }
+    out
+}
+
+/// Smart-fold a large fresh symbol body (`> spec.trigger_lines` or
+/// `> spec.trigger_bytes`) into numbered leading lines, an exact omission
+/// marker, and numbered trailing lines, scanning head and tail in
+/// zero-allocation passes and writing into a single pre-sized `String`.
+///
+/// Returns `None` when the body stays within thresholds or nothing would be
+/// omitted (caller renders verbatim).
+pub(crate) fn format_smart_folded_code(
+    node: &Node,
+    code: &str,
+    spec: SmartFoldSpec,
+) -> Option<String> {
+    if node.start_line < 1 {
+        return None;
+    }
+    let total_lines = code.bytes().filter(|&b| b == b'\n').count() + 1;
+    if total_lines <= spec.trigger_lines && code.len() <= spec.trigger_bytes {
+        return None;
+    }
+    let start_line = node.start_line as usize;
+
+    // 1. Forward zero-alloc pass: choose head lines within `head_lines` and
+    //    `head_max_bytes` (accounting for `<line_no>\t` prefix widths).
+    let line_prefix_len = |line_no: usize| line_no.max(1).ilog10() as usize + 2;
+    let mut head_count = 0usize;
+    let mut head_bytes = 0usize;
+    let mut head_next_byte = code.len();
+    let mut line1_clipped: Option<usize> = None;
+    let mut cursor = 0usize;
+    for line in code.split('\n') {
+        let line_len = line.len();
+        let next_pos = (cursor + line_len + 1).min(code.len());
+        let pfx = line_prefix_len(start_line + head_count);
+        if head_count == 0 {
+            let max_line1 = spec.head_max_bytes.saturating_sub(pfx).max(16);
+            if line_len > max_line1 {
+                line1_clipped = Some(line.floor_char_boundary(max_line1));
+                head_count = 1;
+                head_bytes = pfx + max_line1;
+                head_next_byte = next_pos;
+                break;
+            }
+            head_count = 1;
+            head_bytes = pfx + line_len;
+            head_next_byte = next_pos;
+            cursor = next_pos;
+            if spec.head_lines <= 1 {
+                break;
+            }
+            continue;
+        }
+        let cost = 1 + pfx + line_len;
+        if head_count >= spec.head_lines || head_bytes + cost > spec.head_max_bytes {
+            break;
+        }
+        head_count += 1;
+        head_bytes += cost;
+        head_next_byte = next_pos;
+        cursor = next_pos;
+    }
+
+    // 2. Reverse zero-alloc pass over remaining suffix strictly after head.
+    let mut tail_rev: [&str; BATCH_SMART_FOLD_TAIL_LINES] = [""; BATCH_SMART_FOLD_TAIL_LINES];
+    let mut tail_count = 0usize;
+    let mut tail_bytes = 0usize;
+    let remaining_lines = total_lines.saturating_sub(head_count);
+    let max_tail = if line1_clipped.is_some() {
+        spec.tail_lines
+            .min(remaining_lines)
+            .min(BATCH_SMART_FOLD_TAIL_LINES)
+    } else {
+        // Reserve at least 1 genuinely omitted line between head and tail.
+        spec.tail_lines
+            .min(remaining_lines.saturating_sub(1))
+            .min(BATCH_SMART_FOLD_TAIL_LINES)
+    };
+    let end_line_no = start_line.saturating_add(total_lines.saturating_sub(1));
+    if max_tail > 0 && head_next_byte < code.len() {
+        for line in code[head_next_byte..].rsplit('\n') {
+            let pfx = line_prefix_len(end_line_no.saturating_sub(tail_count));
+            let cost = if tail_count == 0 {
+                pfx + line.len()
+            } else {
+                1 + pfx + line.len()
+            };
+            if tail_bytes + cost > spec.tail_max_bytes {
+                break;
+            }
+            tail_rev[tail_count] = line;
+            tail_count += 1;
+            tail_bytes += cost;
+            if tail_count >= max_tail {
+                break;
+            }
+        }
+    }
+
+    let omitted_lines = total_lines.saturating_sub(head_count + tail_count);
+    if omitted_lines == 0 && line1_clipped.is_none() {
+        return None;
+    }
+
+    // 3. Single pre-sized output assembly.
+    let mut out = String::with_capacity(head_bytes + tail_bytes + 256);
+    for (idx, line) in code.split('\n').take(head_count).enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if idx == 0
+            && let Some(cut) = line1_clipped
+        {
+            let dropped = line.len() - cut;
+            let _ = write!(out, "{}\t{}… (+{dropped} bytes)", start_line, &line[..cut]);
+        } else {
+            let _ = write!(out, "{}\t{line}", start_line + idx);
+        }
+    }
+
+    let shown_file = truncate_chars_ellipsis(&node.file_path, 100);
+    let shown_name = truncate_chars_ellipsis(&node.name, 80);
+    let doc_overhead = node
+        .docstring
+        .as_deref()
+        .filter(|d| d.len() < 200)
+        .map_or(0, |d| d.len() + 2);
+    let sig_overhead = node.signature.as_deref().map_or(0, |s| s.len() + 20);
+    let needs_unlimited_single = code
+        .len()
+        .saturating_add(total_lines * 7 + doc_overhead + sig_overhead + 800)
+        > spec.batch_max_bytes;
+    let single_call = if needs_unlimited_single {
+        format!("rem_graph_node(symbol: \"{shown_file}#{shown_name}\", maxChars: 0)")
+    } else {
+        format!("rem_graph_node(symbol: \"{shown_file}#{shown_name}\")")
+    };
+    if omitted_lines > 0 {
+        let omitted_start = start_line + head_count;
+        let omitted_end = omitted_start + omitted_lines - 1;
+        let _ = write!(
+            out,
+            "\n... ({omitted_lines} line{} omitted: L{omitted_start}–L{omitted_end}; call {single_call} or file: \"{shown_file}\", offset: {omitted_start}, limit: {omitted_lines} for full body)",
+            plural(omitted_lines)
+        );
+    } else {
+        let _ = write!(
+            out,
+            "\n... (body truncated at inline batch cap; call rem_graph_node(symbol: \"{shown_file}#{shown_name}\", maxChars: 0) for full body)"
+        );
+    }
+
+    let tail_start_line = start_line + head_count + omitted_lines;
+    for offset in 0..tail_count {
+        let line = tail_rev[tail_count - 1 - offset];
+        let _ = write!(out, "\n{}\t{line}", tail_start_line + offset);
+    }
+    Some(out)
+}
 
 /// The body of a file view, and what was held back from it.
 pub(crate) struct Slice {
@@ -142,27 +437,28 @@ pub(crate) struct Withheld {
 }
 
 /// Number the lines a file view serves from `offset`: at most [`slice_window`]'s
-/// count and, when `byte_bounded`, at most [`SLICE_MAX_BYTES`]. A first line
+/// count and, when `byte_bounded`, at most `slice_max_bytes`. A first line
 /// that alone exceeds the bytes is cut, so paging always advances.
-pub(crate) fn serve_slice(
+pub(crate) fn serve_slice_bounded(
     file_lines: &[&str],
     offset: usize,
     limit: Option<i64>,
     logical_lines: usize,
     settings: &NodeConfig,
     byte_bounded: bool,
+    slice_max_bytes: usize,
 ) -> Slice {
     let window = slice_window(offset, limit, logical_lines, settings);
     let start = offset - 1;
     let lines = &file_lines[start..(start + window.cap).min(file_lines.len())];
     let fit = if byte_bounded {
-        lines_within(lines, offset, SLICE_MAX_BYTES)
+        lines_within(lines, offset, slice_max_bytes)
     } else {
         lines.len()
     };
     let mut numbered = number_source_lines_at(&lines[..fit], offset);
-    if byte_bounded && numbered.len() > SLICE_MAX_BYTES {
-        let kept = numbered.floor_char_boundary(SLICE_MAX_BYTES);
+    if byte_bounded && numbered.len() > slice_max_bytes {
+        let kept = numbered.floor_char_boundary(slice_max_bytes);
         let dropped = numbered.len() - kept;
         numbered.truncate(kept);
         numbered.push_str(&format!("… ({dropped} more bytes of line {offset})"));
@@ -173,7 +469,7 @@ pub(crate) fn serve_slice(
             asked_end: window
                 .clamped_from
                 .map_or(start + lines.len(), |asked| start.saturating_add(asked)),
-            reason: format!("stopped at the {SLICE_MAX_BYTES}-byte output limit"),
+            reason: format!("stopped at the {slice_max_bytes}-byte output limit"),
         })
     } else {
         window.clamped_from.map(|requested| Withheld {
@@ -348,8 +644,11 @@ pub(crate) fn truncate_output(text: &str) -> String {
 
 /// Join multi-symbol `rem_graph_node` sections and, when truncation applies,
 /// report every requested symbol whose rendered section extends past the actual
-/// truncation cut offset.
-pub(crate) fn truncate_batch_output(sections: &[(&str, String)]) -> String {
+/// truncation cut offset, staying strictly within `max_bytes`.
+pub(crate) fn truncate_batch_output_bounded(
+    sections: &[(&str, String)],
+    max_bytes: usize,
+) -> String {
     const SEP: &str = "\n\n---\n\n";
     let mut joined = String::new();
     let mut ends: Vec<(&str, usize)> = Vec::with_capacity(sections.len());
@@ -360,24 +659,124 @@ pub(crate) fn truncate_batch_output(sections: &[(&str, String)]) -> String {
         joined.push_str(text);
         ends.push((*sym, joined.len()));
     }
-    let Some(cut) = truncate_cut_offset(&joined) else {
+    if joined.len() <= max_bytes {
         return joined;
-    };
-    let base = format!("{}\n\n... (output truncated)", &joined[..cut]);
-    let mut truncated_syms: Vec<&str> = Vec::new();
-    for (sym, end) in ends {
-        if end > cut && !truncated_syms.contains(&sym) {
-            truncated_syms.push(sym);
+    }
+    // Bounded fixed-point loop so every section whose bytes extend past the
+    // exact UTF-8/newline/fence-safe cut offset is named in the footer (even
+    // after 0.75 newline snapback or 320-byte footer expansion).
+    let mut suffix = "\n\n... (output truncated)".to_string();
+    let mut prev_count = 0usize;
+    let mut plan = fenced_cut_plan(&joined, max_bytes, suffix.len());
+    for _ in 0..=sections.len().min(MAX_NODE_SYMBOLS) + 1 {
+        let (cut, _) = plan;
+        let mut truncated_syms: Vec<&str> = Vec::new();
+        for &(sym, end) in &ends {
+            if end > cut && !truncated_syms.contains(&sym) {
+                truncated_syms.push(sym);
+            }
+        }
+        let next_suffix = if truncated_syms.is_empty() {
+            "\n\n... (output truncated)".to_string()
+        } else {
+            format_omitted_suffix(
+                "\n\n... (output truncated) — remaining symbols not shown in full: ",
+                &truncated_syms,
+                320,
+            )
+        };
+        let next_plan = fenced_cut_plan(&joined, max_bytes, next_suffix.len());
+        if truncated_syms.len() == prev_count && next_plan == plan && next_suffix == suffix {
+            break;
+        }
+        prev_count = truncated_syms.len();
+        suffix = next_suffix;
+        plan = next_plan;
+    }
+    apply_fenced_cut_plan(&joined, max_bytes, &suffix, plan)
+}
+
+/// Join multi-symbol sections within [`MAX_OUTPUT_LENGTH`].
+#[cfg(test)]
+pub(crate) fn truncate_batch_output(sections: &[(&str, String)]) -> String {
+    truncate_batch_output_bounded(sections, MAX_OUTPUT_LENGTH)
+}
+
+/// Measure (when `out` is `None`, zero heap allocations) or write (when `out`
+/// is `Some`) an omission suffix bounded strictly to `max_bytes`. Sharing one
+/// loop guarantees [`omitted_suffix_len`] and [`format_omitted_suffix`] can
+/// never drift out of sync.
+fn write_omitted_suffix(
+    prefix: &str,
+    omitted: &[&str],
+    max_bytes: usize,
+    mut out: Option<&mut String>,
+) -> usize {
+    if omitted.is_empty() || max_bytes <= prefix.len() {
+        let cut = prefix.floor_char_boundary(max_bytes);
+        if let Some(buf) = out {
+            buf.push_str(&prefix[..cut]);
+        }
+        return cut;
+    }
+    if let Some(buf) = out.as_deref_mut() {
+        buf.push_str(prefix);
+    }
+    let mut len = prefix.len();
+    let mut shown = 0usize;
+    for (idx, sym) in omitted.iter().enumerate() {
+        let (sym_prefix, ellipsis) = truncated_chars_ellipsis_prefix(sym, 80);
+        let display_len = sym_prefix.len() + if ellipsis { '…'.len_utf8() } else { 0 };
+        let sep = if idx == 0 { "" } else { ", " };
+        let remaining_after = omitted.len() - idx - 1;
+        let more_reserve = if remaining_after > 0 {
+            let digits = remaining_after.ilog10() as usize + 1;
+            ", … (+ more)".len() + digits
+        } else {
+            0
+        };
+        if len + sep.len() + display_len + more_reserve > max_bytes {
+            break;
+        }
+        if let Some(buf) = out.as_deref_mut() {
+            buf.push_str(sep);
+            buf.push_str(sym_prefix);
+            if ellipsis {
+                buf.push('…');
+            }
+        }
+        len += sep.len() + display_len;
+        shown += 1;
+    }
+    let hidden = omitted.len() - shown;
+    if hidden > 0 {
+        let sep = if shown > 0 { ", " } else { "" };
+        let digits = hidden.ilog10() as usize + 1;
+        let tail_len = sep.len() + "… (+ more)".len() + digits;
+        if len + tail_len <= max_bytes {
+            if let Some(buf) = out {
+                buf.push_str(sep);
+                let _ = write!(buf, "… (+{hidden} more)");
+            }
+            len += tail_len;
         }
     }
-    if truncated_syms.is_empty() {
-        base
-    } else {
-        format!(
-            "{base} — remaining symbols not shown in full: {}",
-            truncated_syms.join(", ")
-        )
-    }
+    len
+}
+
+/// Exact UTF-8 byte length that [`format_omitted_suffix`] produces, computed
+/// with zero heap allocation (used on every iteration of the batch stream loop).
+pub(crate) fn omitted_suffix_len(prefix: &str, omitted: &[&str], max_bytes: usize) -> usize {
+    write_omitted_suffix(prefix, omitted, max_bytes, None)
+}
+
+/// Format an omission suffix (`prefix` + bounded comma-separated targets) whose
+/// total length stays strictly within `max_bytes` even on adversarial target
+/// strings.
+pub(crate) fn format_omitted_suffix(prefix: &str, omitted: &[&str], max_bytes: usize) -> String {
+    let mut out = String::with_capacity(max_bytes.min(prefix.len() + omitted.len() * 32));
+    write_omitted_suffix(prefix, omitted, max_bytes, Some(&mut out));
+    out
 }
 
 /// Format trail entries grouped by `file_path` in deterministic first-seen order.
@@ -451,6 +850,250 @@ pub(crate) fn cut_to_byte_budget(text: &str, max_bytes: usize, suffix: &str) -> 
         _ => prefix.len(),
     };
     format!("{}{suffix}", &text[..cut])
+}
+
+const CLOSE_FENCE: &str = "\n```";
+
+/// Plan `(cut_offset, needs_close_fence)` so `&text[..cut_offset]` + optional
+/// `\n``` ` + `suffix` fits strictly within `max_bytes`, scanning the prefix
+/// in a single linear pass.
+fn fenced_cut_plan(text: &str, max_bytes: usize, suffix_len: usize) -> (usize, bool) {
+    if text.len().saturating_add(suffix_len) <= max_bytes {
+        return (text.len(), false);
+    }
+    if max_bytes <= suffix_len {
+        return (0, false);
+    }
+    let fence_parity = |slice: &str| {
+        slice
+            .lines()
+            .filter(|line| line.trim_start().starts_with("```"))
+            .count()
+            % 2
+            == 1
+    };
+    let initial_budget = max_bytes - suffix_len;
+    let initial_prefix = &text[..text.floor_char_boundary(initial_budget)];
+    let initial_cut = match initial_prefix.rfind('\n') {
+        Some(nl) if (nl as f64) > (initial_budget as f64) * 0.75 => nl,
+        _ => initial_prefix.len(),
+    };
+    if max_bytes <= suffix_len + CLOSE_FENCE.len() {
+        return if !fence_parity(&text[..initial_cut]) {
+            (initial_cut, false)
+        } else {
+            (0, false)
+        };
+    }
+    let fenced_budget = max_bytes - suffix_len - CLOSE_FENCE.len();
+    let fenced_prefix = &text[..text.floor_char_boundary(fenced_budget)];
+    let fenced_cut = match fenced_prefix.rfind('\n') {
+        Some(nl) if (nl as f64) > (fenced_budget as f64) * 0.75 => nl,
+        _ => fenced_prefix.len(),
+    };
+    // Single-pass parity: scan complete lines before `fenced_cut` once, then
+    // fold only the tiny trailing window `[split..fenced_cut]` / `[split..initial_cut]`.
+    let split = text[..fenced_cut].rfind('\n').map_or(0, |nl| nl + 1);
+    let base_open = fence_parity(&text[..split]);
+    let initial_open = base_open ^ fence_parity(&text[split..initial_cut]);
+    if !initial_open {
+        return (initial_cut, false);
+    }
+    let fenced_open = base_open ^ fence_parity(&text[split..fenced_cut]);
+    (fenced_cut, fenced_open)
+}
+
+fn apply_fenced_cut_plan(
+    text: &str,
+    max_bytes: usize,
+    suffix: &str,
+    (cut, close_fence): (usize, bool),
+) -> String {
+    if cut == 0 && max_bytes <= suffix.len() {
+        return suffix[..suffix.floor_char_boundary(max_bytes)].to_string();
+    }
+    if close_fence {
+        format!("{}{CLOSE_FENCE}{suffix}", &text[..cut])
+    } else {
+        format!("{}{suffix}", &text[..cut])
+    }
+}
+
+/// Like [`cut_to_byte_budget`], but closes an unclosed Markdown fenced code
+/// block (```` ``` ````) before appending `suffix` so truncated code sections
+/// never leave a dangling code fence. Returns `text` verbatim when
+/// `text.len() <= max_bytes`.
+#[cfg(test)]
+pub(crate) fn cut_fenced_to_byte_budget(text: &str, max_bytes: usize, suffix: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    cut_fenced_with_suffix(text, max_bytes, suffix)
+}
+
+/// Cut `text` (closing any open Markdown fence) and ALWAYS append `suffix`,
+/// keeping the combined output strictly within `max_bytes`. Use whenever
+/// `suffix` carries mandatory omission metadata that must never be discarded
+/// when `max_bytes - suffix.len() < text.len() <= max_bytes`.
+pub(crate) fn cut_fenced_with_suffix(text: &str, max_bytes: usize, suffix: &str) -> String {
+    let plan = fenced_cut_plan(text, max_bytes, suffix.len());
+    apply_fenced_cut_plan(text, max_bytes, suffix, plan)
+}
+
+/// Extract the 1-based line number of the last numbered `<digits>\t...` line
+/// inside `prefix` (scanning only the tail backwards), if present.
+fn last_numbered_line_in(prefix: &str) -> Option<usize> {
+    for line in prefix.rsplit('\n') {
+        if let Some((num, _)) = line.split_once('\t')
+            && !num.is_empty()
+            && num.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(parsed) = num.parse::<usize>()
+        {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+/// Cap a single-symbol `rem_graph_node(symbol: ...)` answer strictly within
+/// `body_budget`, displaying `display_cap` in the truncation notice, closing
+/// any open Markdown code fence, preserving full code bodies on trail-only
+/// overflow, and emitting an exact `file` + `offset`/`limit` continuation
+/// pointer when a fresh symbol body is cut mid-code.
+pub(crate) fn cut_single_node_to_budget(
+    rendered: &str,
+    single_node: Option<&Node>,
+    body_budget: usize,
+    display_cap: usize,
+    include_code: bool,
+) -> String {
+    if rendered.len() <= body_budget {
+        return rendered.to_string();
+    }
+    if !include_code {
+        let meta_suffix = format!(
+            "\n\n... (output truncated at {display_cap}-byte inline cap — pass `maxChars: 0` for full metadata/trail)"
+        );
+        return cut_fenced_with_suffix(rendered, body_budget, &meta_suffix);
+    }
+    if let Some(node) = single_node
+        && !is_container(node.kind)
+        && node.start_line >= 1
+        && node.end_line >= node.start_line
+    {
+        let start = node.start_line as usize;
+        let end = node.end_line as usize;
+        let shown_file = truncate_chars_ellipsis(&node.file_path, 120);
+        let trail_suffix = format!("\n\n... (trail truncated at {display_cap}-byte inline cap)");
+
+        // Locate the rendered numbered source block (`\n```<lang>\n<start>\t ... \n``` `)
+        // strictly so a fenced code snippet inside a docstring (when no source
+        // code block was emitted) never triggers `"trail truncated"` or spoofs
+        // continuation line numbers.
+        let open_marker = format!("\n```{}\n{start}\t", node.language.as_str());
+        let code_block_bounds = rendered.rfind(&open_marker).and_then(|open_pos| {
+            let nl = rendered[open_pos + 1..].find('\n')?;
+            let body_start = open_pos + 1 + nl + 1;
+            let close_pos = rendered[body_start..]
+                .find(CLOSE_FENCE)
+                .map(|rel| body_start + rel)?;
+            Some((body_start, close_pos))
+        });
+
+        let Some((body_start, code_close_pos)) = code_block_bounds else {
+            let meta_suffix = format!(
+                "\n\n... (output truncated at {display_cap}-byte inline cap — pass `maxChars: 0` for full metadata/trail)"
+            );
+            return cut_fenced_with_suffix(rendered, body_budget, &meta_suffix);
+        };
+        let code_close_end = code_close_pos + CLOSE_FENCE.len();
+
+        // Check FIRST whether the entire code block fits intact with the short
+        // `trail_suffix`: avoids forcing a paging turn on trail-only overflow.
+        if code_close_end.saturating_add(trail_suffix.len()) <= body_budget {
+            let tail_budget = body_budget.saturating_sub(trail_suffix.len());
+            let prefix = &rendered[..rendered.floor_char_boundary(tail_budget)];
+            let cut = match prefix.rfind('\n') {
+                Some(nl) if nl >= code_close_end => nl,
+                _ => code_close_end,
+            };
+            return format!("{}{trail_suffix}", &rendered[..cut]);
+        }
+
+        let max_paging_suffix = format!(
+            "\n\n... (output truncated at {display_cap}-byte inline cap — lines {start}–{end} of {end}; continue with rem_graph_node(file: \"{shown_file}\", offset: {}, limit: {end}))",
+            end.saturating_add(1)
+        );
+        let minified_suffix = format!(
+            "\n\n... (output truncated at {display_cap}-byte inline cap — pass `maxChars: 0` or Read \"{shown_file}\" directly)"
+        );
+        let reserve = max_paging_suffix.len().max(minified_suffix.len());
+        let plan = fenced_cut_plan(rendered, body_budget, reserve);
+        let (cut, _) = plan;
+
+        let body_start = body_start.min(cut);
+        if let Some(last_line) = last_numbered_line_in(&rendered[body_start..cut]) {
+            let clamped = last_line.clamp(start, end);
+            let split_mid_line =
+                rendered.as_bytes().get(cut) != Some(&b'\n') && cut < rendered.len();
+            if !split_mid_line && clamped < end {
+                let next = clamped + 1;
+                let rem = end - clamped;
+                let suffix = format!(
+                    "\n\n... (output truncated at {display_cap}-byte inline cap — lines {start}–{clamped} of {end}; continue with rem_graph_node(file: \"{shown_file}\", offset: {next}, limit: {rem}))"
+                );
+                return apply_fenced_cut_plan(rendered, body_budget, &suffix, plan);
+            }
+            if split_mid_line && clamped <= end {
+                let rem = end - clamped + 1;
+                let suffix = format!(
+                    "\n\n... (output truncated at {display_cap}-byte inline cap — lines {start}–{clamped} of {end}; continue with rem_graph_node(file: \"{shown_file}\", offset: {clamped}, limit: {rem}))"
+                );
+                return apply_fenced_cut_plan(rendered, body_budget, &suffix, plan);
+            }
+        }
+        return apply_fenced_cut_plan(rendered, body_budget, &minified_suffix, plan);
+    }
+    let multi_suffix = format!(
+        "\n\n... (output truncated at {display_cap}-byte inline cap — pin with `file#Symbol`, pass `file` + `offset`/`limit`, or pass `maxChars: 0`)"
+    );
+    cut_fenced_with_suffix(rendered, body_budget, &multi_suffix)
+}
+
+/// Fit a rendered `### Business flows` section into at most `room` bytes while
+/// keeping its header and closing `Whole flow:` line intact (dropping tail
+/// bullets if needed), writing into a single pre-sized buffer.
+pub(crate) fn fit_flow_section(section: &str, room: usize) -> Option<String> {
+    if section.len() <= room {
+        return Some(section.to_string());
+    }
+    let (header, rest) = section.split_once('\n')?;
+    let (middle, footer) = match rest.rsplit_once('\n') {
+        Some((m, f)) => (m, f),
+        None => ("", rest),
+    };
+    let mut used = header.len() + 1 + footer.len();
+    if used > room || middle.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(room.min(section.len()));
+    out.push_str(header);
+    let mut kept_middle = false;
+    for line in middle.split('\n') {
+        if used + 1 + line.len() > room {
+            break;
+        }
+        used += 1 + line.len();
+        out.push('\n');
+        out.push_str(line);
+        kept_middle = true;
+    }
+    if !kept_middle {
+        return None;
+    }
+    out.push('\n');
+    out.push_str(footer);
+    Some(out)
 }
 
 /// A type whose `rem_graph_node` answer is a member outline instead of a body.
@@ -605,11 +1248,12 @@ fn crowded_alias_lines<'a>(all_nodes: impl IntoIterator<Item = &'a Node>) -> Has
         .collect()
 }
 
-pub(crate) fn file_symbol_map_section(
+pub(crate) fn file_symbol_map_section_bounded(
     nodes: &[Node],
     limit: usize,
     full_signatures: bool,
     fresh_lines: Option<&[&str]>,
+    max_rows_bytes: usize,
 ) -> Vec<String> {
     let (defs, imports, folded) = prepare_symbol_map_defs(nodes);
     let crowded = if fresh_lines.is_some() {
@@ -624,6 +1268,7 @@ pub(crate) fn file_symbol_map_section(
         full_signatures,
         fresh_lines,
         &crowded,
+        max_rows_bytes,
     );
     if folded > 0 {
         // A type name alone can match many files; `file` pins this one.
@@ -658,6 +1303,22 @@ pub(crate) fn file_symbol_map_section(
     lines
 }
 
+#[cfg(test)]
+pub(crate) fn file_symbol_map_section(
+    nodes: &[Node],
+    limit: usize,
+    full_signatures: bool,
+    fresh_lines: Option<&[&str]>,
+) -> Vec<String> {
+    file_symbol_map_section_bounded(
+        nodes,
+        limit,
+        full_signatures,
+        fresh_lines,
+        MAP_ROWS_MAX_BYTES,
+    )
+}
+
 fn format_quoted_list(names: &[String]) -> String {
     names
         .iter()
@@ -681,12 +1342,14 @@ pub(crate) fn format_large_file_guidance(
     )
 }
 
-/// `formatNodeDetails` (`tools.ts:3402-3430`).
-pub(crate) fn format_node_details(
+/// `formatNodeDetails` (`tools.ts:3402-3430`), optionally smart-folding large
+/// fresh bodies when `smart_fold` is `Some(...)`.
+pub(crate) fn format_node_details_with_fold(
     node: &Node,
     code: Option<&str>,
     outline: Option<&str>,
     hint_members: &[String],
+    smart_fold: Option<SmartFoldSpec>,
 ) -> String {
     let location = if node.start_line != 0 {
         format!(":{}", node.start_line)
@@ -721,11 +1384,12 @@ pub(crate) fn format_node_details(
             node.file_path
         ));
     } else if let Some(code) = code {
-        let numbered = if node.start_line != 0 {
-            number_source_lines_at(
-                &code.split('\n').collect::<Vec<_>>(),
-                node.start_line as usize,
-            )
+        let numbered = if let Some(spec) = smart_fold
+            && let Some(folded) = format_smart_folded_code(node, code, spec)
+        {
+            folded
+        } else if node.start_line > 0 {
+            number_source_str_at(code, node.start_line as usize)
         } else {
             code.to_string()
         };
@@ -735,6 +1399,16 @@ pub(crate) fn format_node_details(
         lines.push("```".to_string());
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+pub(crate) fn format_node_details(
+    node: &Node,
+    code: Option<&str>,
+    outline: Option<&str>,
+    hint_members: &[String],
+) -> String {
+    format_node_details_with_fold(node, code, outline, hint_members, None)
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
@@ -934,6 +1608,7 @@ pub(crate) fn symbol_map(
         full_signatures,
         fresh_lines,
         &crowded,
+        MAP_ROWS_MAX_BYTES,
     )
 }
 
@@ -944,6 +1619,7 @@ fn symbol_map_with_crowded(
     full_signatures: bool,
     fresh_lines: Option<&[&str]>,
     crowded_lines: &HashSet<i64>,
+    max_rows_bytes: usize,
 ) -> Vec<String> {
     let mut lines = vec![heading.to_string()];
     let mut bytes = 0;
@@ -966,7 +1642,7 @@ fn symbol_map_with_crowded(
         };
         let row = format!("- `{}` ({}){} — {}", n.name, n.kind.as_str(), sig, loc);
         bytes += row.len() + 1;
-        if bytes > MAP_ROWS_MAX_BYTES {
+        if bytes > max_rows_bytes {
             break;
         }
         lines.push(row);
@@ -1343,6 +2019,238 @@ mod tests {
         assert_eq!(
             tail,
             format!("- … +{} more, from line {}", 2000 - shown, shown + 1)
+        );
+    }
+
+    #[test]
+    fn omitted_suffix_len_matches_format_omitted_suffix_across_utf8_and_caps() {
+        let long_ascii = "a".repeat(120);
+        let long_utf8 = "đ".repeat(95);
+        let cases: &[(&str, &[&str], usize)] = &[
+            ("\n\n... (output truncated — ", &[], 359),
+            ("\n\n... (output truncated — ", &["foo", "bar"], 359),
+            (
+                "\n\n... (output truncated — ",
+                &[long_ascii.as_str(), long_utf8.as_str(), "z"],
+                180,
+            ),
+            ("\n\n... (output truncated — ", &["foo"], 10),
+            // Tight cap where `prefix.len() < cap < prefix.len() + "… (+1 more)".len()`
+            ("\n\n... (output truncated — ", &["longer_sym"], 35),
+        ];
+        for &(prefix, omitted, cap) in cases {
+            let rendered = format_omitted_suffix(prefix, omitted, cap);
+            assert_eq!(
+                omitted_suffix_len(prefix, omitted, cap),
+                rendered.len(),
+                "cap={cap} rendered={rendered:?}"
+            );
+            assert!(rendered.len() <= cap, "cap={cap} len={}", rendered.len());
+        }
+        // Single-pass fenced cut closes open fence cleanly within byte budget.
+        let fenced = format!("## f\n```rust\n{}\n```", "let x = 1;\n".repeat(40));
+        let cut = cut_fenced_to_byte_budget(&fenced, 140, "\n\n... (cut)");
+        assert!(cut.len() <= 140, "len={}", cut.len());
+        assert_eq!(
+            cut.lines()
+                .filter(|l| l.trim_start().starts_with("```"))
+                .count()
+                % 2,
+            0,
+            "fences must stay balanced: {cut}"
+        );
+        // Fixed-point batch truncation lists sections clipped by footer/newline snapback:
+        // S1 ends at 9,581 (> 9,600 - suffix) so snapback cuts at 9,100, clipping S1 and omitting S2.
+        let s1 = format!("{}\n{}", "a".repeat(9_100), "b".repeat(480));
+        let s2 = "c".repeat(500);
+        let out = truncate_batch_output_bounded(&[("S1", s1), ("S2", s2)], 9_600);
+        assert!(out.len() <= 9_600, "len={}", out.len());
+        assert!(
+            out.contains("remaining symbols not shown in full: S1, S2"),
+            "both clipped S1 and omitted S2 must be named in footer: {}",
+            &out[out.len().saturating_sub(200)..]
+        );
+    }
+
+    fn make_fn_node(name: &str, file: &str, start: i64, end: i64) -> Node {
+        Node {
+            id: format!("fn:{file}:{name}"),
+            kind: NodeKind::Function,
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: file.to_string(),
+            language: Language::TypeScript,
+            start_line: start,
+            end_line: end,
+            start_column: 0,
+            end_column: 0,
+            docstring: None,
+            signature: Some(format!("export function {name}()")),
+            is_exported: true,
+            is_async: false,
+            is_static: false,
+            is_abstract: false,
+            decorators: Vec::new(),
+            type_parameters: Vec::new(),
+            return_type: None,
+            visibility: None,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn smart_fold_folds_large_and_minified_bodies_and_preserves_exact_line_numbers() {
+        let spec = SmartFoldSpec::for_batch_budget(BATCH_MAX_CHARS);
+
+        // <= 120 lines and <= 4.8 KB returns None (rendered verbatim).
+        let short_code: String = (1..=120)
+            .map(|i| format!("  const v{i} = {i};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let short_node = make_fn_node("shortFn", "src/a.ts", 10, 129);
+        assert!(format_smart_folded_code(&short_node, &short_code, spec).is_none());
+
+        // 180 lines folds to numbered head + exact L-range marker + numbered tail.
+        let long_code: String = (1..=180)
+            .map(|i| format!("  const line{i} = {i};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let long_node = make_fn_node("checkoutHandler", "src/checkout.ts", 20, 199);
+        let folded = format_smart_folded_code(&long_node, &long_code, spec)
+            .expect("180-line body must smart-fold");
+        assert!(folded.starts_with("20\t  const line1 = 1;"), "{folded}");
+        assert!(folded.contains("64\t  const line45 = 45;"), "{folded}");
+        assert!(
+            folded.contains("115 lines omitted: L65–L179; call rem_graph_node(symbol: \"src/checkout.ts#checkoutHandler\") or file: \"src/checkout.ts\", offset: 65, limit: 115 for full body"),
+            "{folded}"
+        );
+        assert!(folded.contains("180\t  const line161 = 161;"), "{folded}");
+        assert!(folded.ends_with("199\t  const line180 = 180;"), "{folded}");
+        assert!(folded.len() < 3_000, "folded len={}", folded.len());
+
+        // Single giant UTF-8 minified line (> 4.8 KB) clips safely on UTF-8 boundary
+        // and recommends `maxChars: 0` (never looping on the same 9.6K cap).
+        let minified = format!("export const x = \"{}\";", "é".repeat(3_000));
+        let min_node = make_fn_node("minFn", "src/min.ts", 1, 1);
+        let min_folded = format_smart_folded_code(&min_node, &minified, spec)
+            .expect("wide 1-line body must smart-fold");
+        assert!(min_folded.contains("… (+"), "{min_folded}");
+        assert!(
+            min_folded.contains("maxChars: 0"),
+            "minified fold must suggest maxChars: 0: {min_folded}"
+        );
+        assert!(min_folded.len() < 2_400, "len={}", min_folded.len());
+    }
+
+    #[test]
+    fn cut_single_node_to_budget_closes_fence_and_emits_exact_line_continuation() {
+        let node = make_fn_node("megaHandler", "src/mega.ts", 10, 409);
+        let code: String = (1..=400)
+            .map(|i| format!("  const step_{i} = computeValue({i}, \"padding_text\");"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let rendered = format_node_details_with_fold(&node, Some(&code), None, &[], None);
+        assert!(rendered.len() > 9_600);
+
+        let cut = cut_single_node_to_budget(&rendered, Some(&node), 9_600, 9_600, true);
+        assert!(cut.len() <= 9_600, "len={}", cut.len());
+        assert_eq!(
+            cut.lines()
+                .filter(|l| l.trim_start().starts_with("```"))
+                .count()
+                % 2,
+            0,
+            "single-node cut must close its code fence"
+        );
+        assert!(
+            cut.contains("truncated at 9600-byte inline cap — lines 10–")
+                && cut.contains("continue with rem_graph_node(file: \"src/mega.ts\", offset: "),
+            "must emit exact file/offset/limit continuation:\n{}",
+            &cut[cut.len().saturating_sub(300)..]
+        );
+
+        // Trail-only overflow preserves the ENTIRE code block intact without forcing paging.
+        let small_node = make_fn_node("trailHeavy", "src/t.ts", 1, 5);
+        let body_only = format_node_details_with_fold(
+            &small_node,
+            Some("fn a() {\n  1\n  2\n  3\n}"),
+            None,
+            &[],
+            None,
+        );
+        let with_big_trail = format!(
+            "{body_only}\n\n### Trail\n**Called by ←** {}",
+            "src/c.ts: f:1; ".repeat(60)
+        );
+        let trail_budget = body_only.len() + 80;
+        let trail_cut = cut_single_node_to_budget(
+            &with_big_trail,
+            Some(&small_node),
+            trail_budget,
+            9_600,
+            true,
+        );
+        assert!(trail_cut.len() <= trail_budget, "len={}", trail_cut.len());
+        assert!(
+            trail_cut.contains("5\t}")
+                && trail_cut.contains("trail truncated at 9600-byte inline cap")
+                && !trail_cut.contains("continue with rem_graph_node"),
+            "trail-only overflow must preserve full code body:\n{trail_cut}"
+        );
+
+        // Docstring with an odd code fence and `<digits>\t` must not break mid-code continuation.
+        let mut odd_doc = make_fn_node("docFn", "src/doc.ts", 10, 409);
+        odd_doc.docstring = Some("```example\n999\tfake\n".to_string());
+        let doc_rendered = format_node_details_with_fold(&odd_doc, Some(&code), None, &[], None);
+        let doc_cut = cut_single_node_to_budget(&doc_rendered, Some(&odd_doc), 9_600, 9_600, true);
+        assert!(doc_cut.len() <= 9_600);
+        assert!(
+            doc_cut.contains("continue with rem_graph_node(file: \"src/doc.ts\", offset: ")
+                && !doc_cut.contains("offset: 999")
+                && !doc_cut.contains("trail truncated"),
+            "docstring fence/tab must not misclassify code truncation:\n{}",
+            &doc_cut[doc_cut.len().saturating_sub(260)..]
+        );
+
+        // Split final line (`clamped == end`) still offers `offset: end, limit: 1`.
+        let one_line = make_fn_node("wideLast", "src/w.ts", 42, 42);
+        let wide_src = format!("const x = \"{}\";", "z".repeat(4_000));
+        let wide_rendered =
+            format_node_details_with_fold(&one_line, Some(&wide_src), None, &[], None);
+        let wide_cut =
+            cut_single_node_to_budget(&wide_rendered, Some(&one_line), 2_000, 2_000, true);
+        assert!(wide_cut.len() <= 2_000);
+        assert!(
+            wide_cut.contains("offset: 42, limit: 1"),
+            "split final line must emit offset: 42, limit: 1:\n{}",
+            &wide_cut[wide_cut.len().saturating_sub(240)..]
+        );
+
+        // `includeCode: false` overflow emits clean metadata truncation notice (no `Read` fallback).
+        let meta_big = format!("## m (function)\n\n### Trail\n{}", "a:1; ".repeat(600));
+        let meta_cut = cut_single_node_to_budget(&meta_big, Some(&node), 2_000, 2_000, false);
+        assert!(meta_cut.len() <= 2_000);
+        assert!(
+            meta_cut.contains("pass `maxChars: 0` for full metadata/trail"),
+            "{meta_cut}"
+        );
+
+        // Docstring fenced example with NO emitted source code block (`code == None`,
+        // e.g. missing file on disk) must NOT misclassify as `"trail truncated"`.
+        let mut doc_only_node = make_fn_node("missingSrc", "src/gone.ts", 10, 40);
+        doc_only_node.docstring = Some("```ts\nconst x = 1;\n```".to_string());
+        let doc_only_rendered = format!(
+            "{}\n\n### Trail\n**Called by ←** {}",
+            format_node_details_with_fold(&doc_only_node, None, None, &[], None),
+            "src/c.ts: caller:1; ".repeat(140)
+        );
+        let doc_only_cut =
+            cut_single_node_to_budget(&doc_only_rendered, Some(&doc_only_node), 2_000, 2_000, true);
+        assert!(doc_only_cut.len() <= 2_000, "len={}", doc_only_cut.len());
+        assert!(
+            doc_only_cut.contains("pass `maxChars: 0` for full metadata/trail")
+                && !doc_only_cut.contains("trail truncated"),
+            "docstring fence without source block must not emit trail-truncated:\n{doc_only_cut}"
         );
     }
 }

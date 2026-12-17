@@ -172,6 +172,10 @@ fn connection_handler_callers_reports_dynamically_reachable_not_dead() {
         text.contains("signal/get_node/group"),
         "annotation must name the Godot scene-link source:\n{text}"
     );
+    assert!(
+        !text.contains("[index:"),
+        "dynamically reachable Godot symbol must omit completeness footer:\n{text}"
+    );
 }
 
 #[test]
@@ -189,6 +193,10 @@ fn autoload_func_callers_reports_dynamically_reachable() {
         text.contains("autoload"),
         "annotation must name autoload as the reachability source:\n{text}"
     );
+    assert!(
+        !text.contains("[index:"),
+        "autoload-reachable Godot symbol must omit completeness footer:\n{text}"
+    );
 }
 
 #[test]
@@ -205,6 +213,10 @@ fn computed_get_node_surfaces_as_dynamic_unresolved() {
     assert!(
         text.contains("godot:dynamic:get_node"),
         "the get_node(var) sentinel must be listed:\n{text}"
+    );
+    assert!(
+        !text.contains("[index:"),
+        "symbol with dynamic_unresolved sentinels must omit completeness footer:\n{text}"
     );
 }
 

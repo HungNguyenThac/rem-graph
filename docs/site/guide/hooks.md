@@ -68,13 +68,13 @@ rem-graph node <relPath> --symbols-only --strict -p <root>
 ## 核心命令
 
 ```bash
-# 一步安装 MCP、钩子、内置 Skill、根目录指令并建立索引
+# 一步安装 MCP、钩子、精简根目录指令并建立索引
 rem-graph install --target=auto --yes --init
 
 # 显式指定目标客户端
 rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
-# 仅安装 MCP 与 Skill，跳过钩子
+# 仅安装 MCP 与精简根目录指令，跳过钩子
 rem-graph install --target=auto --no-hooks --yes
 
 # 干净卸载全部由 RemGraph 管理的 MCP、钩子与 Skill

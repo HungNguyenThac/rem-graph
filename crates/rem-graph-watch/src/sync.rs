@@ -2216,7 +2216,7 @@ fn sync_paths_with_store(
                 dependent_fallbacks.insert(file);
             }
         }
-        if rust_bootstrap {
+        if rust_bootstrap || changed_names.rust_pub_use_changed {
             for file in crate::rust_receivers::every_rust_file(
                 store,
                 &reindexed,
@@ -2883,6 +2883,9 @@ fn remove_tracked_file(
             .filter(|node| crate::rust_receivers::is_receiver_type(node))
             .map(|node| node.name.clone()),
     );
+    if !rust_pub_use_statements(&old_nodes).is_empty() {
+        changed_names.rust_pub_use_changed = true;
+    }
     changed_names.removed_files.insert(relative.to_string());
     if rem_graph_resolve::module_surface::has_module_surface(relative, stored.language) {
         let change = changed_names
@@ -2945,6 +2948,21 @@ fn remove_tracked_file(
         .after_change(store, relative, c_family, false)?;
     outcome.files_removed += 1;
     Ok(true)
+}
+
+/// The text of every Rust `pub use` / `pub(...) use` re-export among `nodes`.
+fn rust_pub_use_statements(nodes: &[Node]) -> BTreeSet<String> {
+    nodes
+        .iter()
+        .filter(|node| node.kind == NodeKind::Import && node.language == Language::Rust)
+        .filter_map(|node| node.signature.as_deref())
+        .filter(|sig| {
+            sig.trim_start()
+                .strip_prefix("pub")
+                .is_some_and(|rest| rest.starts_with('(') || rest.starts_with(char::is_whitespace))
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// The text of every Python import statement among `nodes`.
@@ -3491,6 +3509,9 @@ fn reextract_into_store(
             changed_names.module_names.insert(node.name.clone());
         }
     }
+    if rust_pub_use_statements(&old_nodes) != rust_pub_use_statements(&result.nodes) {
+        changed_names.rust_pub_use_changed = true;
+    }
     let (before, after) = (
         python_import_statements(&old_nodes),
         python_import_statements(&result.nodes),
@@ -3609,6 +3630,9 @@ struct ChangedNames {
     /// CamelCase path receiver of such a name is the project's or an outside
     /// type by it (W4-RS-03).
     rust_receiver_types: BTreeSet<String>,
+    /// Any Rust file added, edited, or removed a `pub use` re-export: unchanged
+    /// Rust files re-resolve their cross-crate / re-export paths.
+    rust_pub_use_changed: bool,
     /// What the changed files held that a PHP call in other files reads:
     /// class, trait, interface and enum heads (W4-PHP-01).
     php: crate::php_heads::PhpChanges,

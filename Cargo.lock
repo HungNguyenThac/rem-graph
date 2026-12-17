@@ -1901,6 +1901,7 @@ dependencies = [
  "rem-graph-store",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

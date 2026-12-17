@@ -17,42 +17,42 @@
 
 ## Full Subcommand Table
 
-| Subcommand        | Purpose                                                                                                                                   | Key flags                                                                                                                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `install`         | Write project-local rem-graph MCP config, hooks, embedded skill, and root instructions (`--global` rejected)                              | `-t/--target`, `-l/--location`, `--local`, `-y/--yes`, `-i/--init`, `--no-hooks`, `--no-permissions`, `--print-config <id>`, `--prompt-hook`                                                     |
-| `uninstall`       | Remove project-local rem-graph MCP config, hooks, skill, and root blocks (inverse of `install`)                                           | `-t/--target`, `-l/--location`, `--local`, `-y/--yes`, `--no-hooks`                                                                                                                              |
-| `skill`           | Install / update / uninstall / check the embedded agent skill (project-local only; `--global` rejected)                                   | `<action>` (install, update, uninstall, status)                                                                                                                                                  |
-| `skill install`   | Write the embedded SKILL.md into each project-local agent skill directory                                                                 | `-t/--target`, `-l/--location`, `--local`, `-y/--yes` (`--global` rejected)                                                                                                                      |
-| `skill update`    | Refresh the installed skill and marker-managed agent instructions                                                                         | `-t/--target`, `-l/--location`, `--local`, `--force`, `--diff`, `--dry-run` (`--global` rejected)                                                                                                |
-| `skill uninstall` | Remove the skill from project-local agent skill directories                                                                               | `-t/--target`, `-l/--location`, `--local`, `-y/--yes` (`--global` rejected)                                                                                                                      |
-| `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                                 | `-t/--target`, `-l/--location`, `--local` (`--global` rejected)                                                                                                                                  |
-| `init`            | Initialize `.rem-graph/` and run the first full index                                                                                     | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`, `--parent [<PARENT>]` (optional branch or worktree), `--drop-layers`, `--debug`, `--debug-log <FILE>` |
-| `uninit`          | Delete the project's `.rem-graph/` index; in a child layer's worktree, remove only its layer                                              | `[path]`, `-f/--force`                                                                                                                                                                           |
-| `layers`          | List the layers of the repository's shared index; `rm` removes one, `prune` removes what no branch needs                                  | `[path]`, `-j/--json`; `rm <branch>`, `prune` (`--merged`, `--dry-run`), `-p/--path`                                                                                                             |
-| `index`           | (Re-)index in full                                                                                                                        | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`, `--debug`, `--debug-log <FILE>`                                                                                                            |
-| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                              | `[path]`, `-q/--quiet`, `--reanchor`, `--wait-timeout <SECS>`, `--debug`, `--debug-log <FILE>`                                                                                                   |
-| `status`          | Compact index health and pending summary (`-v`/`--json` for full stats)                                                                   | `[path]`, `-v/--verbose`, `-j/--json`                                                                                                                                                            |
-| `search`          | Qualified `Type::method`, `terms.json`, and FTS5 + multi-signal scored symbol search                                                      | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                                                                             |
-| `files`           | List indexed files (tree/flat/grouped)                                                                                                    | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                                                                        |
-| `serve`           | Start the server; `--mcp` enters MCP stdio mode, `--http` serves streamable-HTTP MCP                                                      | `-p`, `--mcp`, `--no-watch`, `--http`, `--http-addr <HTTP_ADDR>` (default `127.0.0.1:8111`), `--detach`                                                                                          |
-| `unlock`          | Clear a stale daemon lock (keeps live pids)                                                                                               | `[path]`                                                                                                                                                                                         |
-| `callers`         | Who calls a symbol (along calls/references/imports)                                                                                       | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                                                                        |
-| `callees`         | What a symbol calls                                                                                                                       | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                                                                        |
-| `impact`          | Blast radius of changing a symbol (incoming deps, transitive)                                                                             | `<symbol>`, `-p`, `-d/--depth`, `-j`, `--strict`, `--file <FILE>`                                                                                                                                |
-| `affected`        | Given changed files, the affected symbol set                                                                                              | `[files...]`, `-p`, `-d/--depth`, `-f/--filter`                                                                                                                                                  |
-| `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                       | `-p/--path`, `-j/--json`                                                                                                                                                                         |
-| `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                             | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json`                                                       |
-| `flows`           | Declared business flows: list (with optional `-q/--query`), show, check, draft, import                                                    | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`, `-q/--query` (`list`)                                                                                |
-| `terms`           | Query terms: when and how to add one, and whether every name still exists                                                                 | `<action>` (`guide`, `check`), `check` takes `-p`                                                                                                                                                |
-| `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                    | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                                                                                |
-| `explore`         | Explore a directory path (covering-index fast-path) or area with the `rem_graph_explore` engine (`skeleton` default; `--full` for source) | `<query>`, `-p`, `--max-files <1..20>`, `--skeleton`, `--full`, `--max-chars <N>`, `-j/--json`                                                                                                   |
-| `semantic`        | Locate code by meaning with the `rem_graph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and `batchRead` hints)  | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default `0` = locations only, `N` = snippet lines)                                                                                |
-| `node`            | Read one or more symbols (up to 10; supports `file#Symbol` pins, overload cap, 24,000-char streaming batch cap), node ID, or file slice   | `<targets...>`, `-p`, `-f/--file`, `--symbols-only`, `--full-signatures`, `--offset`, `--limit`, `--no-trail`, `-j/--json`, `--strict`                                                           |
-| `http`            | Inspect or stop detached HTTP MCP servers                                                                                                 | `<action>` (`list`, `status`, `stop`)                                                                                                                                                            |
-| `mcp`             | Inspect foreground stdio MCP processes                                                                                                    | `list`, optional `--json`                                                                                                                                                                        |
-| `ui`              | Open the browser viewer over the existing index (preview: refused unless `REM_GRAPH_UI=1`; see [the viewer reference](ui.md))             | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                                                                                  |
-| `version`         | Print the rem-graph version (same as `--version`)                                                                                         | —                                                                                                                                                                                                |
-| `completions`     | Print or install shell completions                                                                                                        | `<shell>` (bash, zsh, fish, powershell, elvish), `--install`                                                                                                                                     |
+| Subcommand        | Purpose                                                                                                                                                    | Key flags                                                                                                                                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `install`         | Write project-local rem-graph MCP config, hooks, and compact root instructions (`--with-skill` opt-in for authoring SKILL.md; `--global` rejected)         | `-t/--target`, `-l/--location`, `--local`, `-y/--yes`, `-i/--init`, `--no-hooks`, `--with-skill`, `--no-permissions`, `--print-config <id>`, `--prompt-hook`                                     |
+| `uninstall`       | Remove project-local rem-graph MCP config, hooks, skill, and root blocks (inverse of `install`)                                                            | `-t/--target`, `-l/--location`, `--local`, `-y/--yes`, `--no-hooks`                                                                                                                              |
+| `skill`           | Install / update / uninstall / check the embedded agent skill (project-local only; `--global` rejected)                                                    | `<action>` (install, update, uninstall, status)                                                                                                                                                  |
+| `skill install`   | Write the embedded SKILL.md into each project-local agent skill directory                                                                                  | `-t/--target`, `-l/--location`, `--local`, `-y/--yes` (`--global` rejected)                                                                                                                      |
+| `skill update`    | Refresh the installed skill and marker-managed agent instructions                                                                                          | `-t/--target`, `-l/--location`, `--local`, `--force`, `--diff`, `--dry-run` (`--global` rejected)                                                                                                |
+| `skill uninstall` | Remove the skill from project-local agent skill directories                                                                                                | `-t/--target`, `-l/--location`, `--local`, `-y/--yes` (`--global` rejected)                                                                                                                      |
+| `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                                                  | `-t/--target`, `-l/--location`, `--local` (`--global` rejected)                                                                                                                                  |
+| `init`            | Initialize `.rem-graph/` and run the first full index                                                                                                      | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`, `--parent [<PARENT>]` (optional branch or worktree), `--drop-layers`, `--debug`, `--debug-log <FILE>` |
+| `uninit`          | Delete the project's `.rem-graph/` index; in a child layer's worktree, remove only its layer                                                               | `[path]`, `-f/--force`                                                                                                                                                                           |
+| `layers`          | List the layers of the repository's shared index; `rm` removes one, `prune` removes what no branch needs                                                   | `[path]`, `-j/--json`; `rm <branch>`, `prune` (`--merged`, `--dry-run`), `-p/--path`                                                                                                             |
+| `index`           | (Re-)index in full                                                                                                                                         | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`, `--debug`, `--debug-log <FILE>`                                                                                                            |
+| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                                               | `[path]`, `-q/--quiet`, `--reanchor`, `--wait-timeout <SECS>`, `--debug`, `--debug-log <FILE>`                                                                                                   |
+| `status`          | Compact index health and pending summary (`-v`/`--json` for full stats)                                                                                    | `[path]`, `-v/--verbose`, `-j/--json`                                                                                                                                                            |
+| `search`          | Qualified `Type::method`, `terms.json`, and FTS5 + multi-signal scored symbol search                                                                       | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                                                                             |
+| `files`           | List indexed files (tree/flat/grouped)                                                                                                                     | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                                                                        |
+| `serve`           | Start the server; `--mcp` enters MCP stdio mode, `--http` serves streamable-HTTP MCP                                                                       | `-p`, `--mcp`, `--no-watch`, `--http`, `--http-addr <HTTP_ADDR>` (default `127.0.0.1:8111`), `--detach`                                                                                          |
+| `unlock`          | Clear a stale daemon lock (keeps live pids)                                                                                                                | `[path]`                                                                                                                                                                                         |
+| `callers`         | Who calls a symbol (actual calls/references/instantiations; `--include-imports` for import-only files)                                                     | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`, `--include-imports`                                                                                                                   |
+| `callees`         | What a symbol calls                                                                                                                                        | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                                                                        |
+| `impact`          | Blast radius of changing a symbol (incoming deps, transitive)                                                                                              | `<symbol>`, `-p`, `-d/--depth`, `-j`, `--strict`, `--file <FILE>`                                                                                                                                |
+| `affected`        | Given changed files, the affected symbol set                                                                                                               | `[files...]`, `-p`, `-d/--depth`, `-f/--filter`                                                                                                                                                  |
+| `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                                        | `-p/--path`, `-j/--json`                                                                                                                                                                         |
+| `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                                              | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json`                                                       |
+| `flows`           | Declared business flows: list (with optional `-q/--query`), show, check, draft, import                                                                     | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`, `-q/--query` (`list`)                                                                                |
+| `terms`           | Query terms: when and how to add one, and whether every name still exists                                                                                  | `<action>` (`guide`, `check`), `check` takes `-p`                                                                                                                                                |
+| `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                                     | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                                                                                |
+| `explore`         | Explore a directory path (covering-index fast-path) or area with the `rem_graph_explore` engine (`skeleton` default; `--full` for source)                  | `<query>`, `-p`, `--max-files <1..20>`, `--skeleton`, `--full`, `--max-chars <N>`, `-j/--json`                                                                                                   |
+| `semantic`        | Locate code by meaning with the `rem_graph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and `batchRead` hints)                   | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default `0` = locations only, `N` = snippet lines)                                                                                |
+| `node`            | Read one or more symbols (up to 10; supports `file#Symbol` pins, overload cap, 9,600-char inline-safe cap, 3+ batch smart-folding), node ID, or file slice | `<targets...>`, `-p`, `-f/--file`, `--symbols-only`, `--full-signatures`, `--offset`, `--limit`, `--no-trail`, `--max-chars`, `-j/--json`, `--strict`                                            |
+| `http`            | Inspect or stop detached HTTP MCP servers                                                                                                                  | `<action>` (`list`, `status`, `stop`)                                                                                                                                                            |
+| `mcp`             | Inspect foreground stdio MCP processes                                                                                                                     | `list`, optional `--json`                                                                                                                                                                        |
+| `ui`              | Open the browser viewer over the existing index (preview: refused unless `REM_GRAPH_UI=1`; see [the viewer reference](ui.md))                              | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                                                                                  |
+| `version`         | Print the rem-graph version (same as `--version`)                                                                                                          | —                                                                                                                                                                                                |
+| `completions`     | Print or install shell completions                                                                                                                         | `<shell>` (bash, zsh, fish, powershell, elvish), `--install`                                                                                                                                     |
 
 `query` remains a visible backward-compatible alias for `search`; new scripts,
 documentation, and diagnostics should use `search`.
@@ -179,8 +179,11 @@ spellings work for both single and batch `node` targets (and `callers`,
 `node` lookups resolve the pinned file(s) first (up to 4 matching files before
 falling back to B-Tree name lookup). Overloaded lookups (>10 definitions for a
 single symbol, >3 per item in a batch) return a compact location list instead of
-dumping files, and batch output streams up to 24,000 characters at target
-boundaries.
+dumping files, and output obeys a 9,600-character inline-safe cap (3+ symbol
+batches auto-fold >120-line fresh bodies into head + tail so more targets fit
+inline, and oversized single symbols close their code fence with an exact
+`file`/`offset`/`limit` continuation; set `REM_GRAPH_NODE_MAX_CHARS=0` or
+`[node] max_output_chars = 0` to restore the legacy 50,000-byte ceiling).
 
 File mode accepts `--offset`/`--limit` as well as editor-style line selectors
 for an inclusive read window (files longer than `[node] large_file_lines`,
@@ -275,10 +278,12 @@ The written MCP command launches the Rust binary: `command: "rem-graph"`, `args:
 installs). `install` and `uninstall` are **project-local only** (`--global` is
 rejected so user-wide configs are never modified).
 
-**Default project-local hooks & root instructions.** `rem-graph install` installs
-the embedded RemGraph skill, always creates/updates the marker-fenced RemGraph
-block in both `<project>/AGENTS.md` and `<project>/CLAUDE.md`, and installs three
-project-local hooks by default (pass `--no-hooks` to skip):
+**Default project-local hooks, compact root instructions & opt-in skill.** `rem-graph install`
+always creates/updates the compact marker-fenced RemGraph block in both `<project>/AGENTS.md`
+and `<project>/CLAUDE.md`, and installs three project-local hooks by default (pass `--no-hooks`
+to skip). The embedded authoring/recovery `SKILL.md` is **opt-in** (pass `--with-skill`, or run
+`rem-graph skill install`) so everyday MCP sessions rely directly on the server's
+`initialize` instructions without extra skill-loading overhead:
 
 1. `search-method-guard` — redirects structural `rg`/`grep`/`find`/`ls`/`git diff`
    and noisy `rem_graph_explore`/`rem_graph_semantic` calls (allowing default
@@ -297,12 +302,12 @@ project-local hooks by default (pass `--no-hooks` to skip):
 
 Hook config targets:
 
-| Client              | Hook scripts               | Hook config file        | Activation note                                                                |
-| ------------------- | -------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
-| Claude Code         | `.claude/hooks/rem-graph/` | `.claude/settings.json` | Active after restart                                                           |
-| Antigravity         | `.agents/hooks/rem-graph/` | `.agents/hooks.json`    | Local skill + hooks installed; MCP stays in `~/.gemini/config/mcp_config.json` |
-| Codex CLI           | `.codex/hooks/rem-graph/`  | `.codex/hooks.json`     | Trust project and approve hooks via `/hooks`                                   |
-| Cursor / Grok Build | `.cursor/hooks/rem-graph/` | `.cursor/hooks.json`    | Active after restart (`--target=cursor` or `--target=grok-build`)              |
+| Client              | Hook scripts               | Hook config file        | Activation note                                                                                      |
+| ------------------- | -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| Claude Code         | `.claude/hooks/rem-graph/` | `.claude/settings.json` | Active after restart                                                                                 |
+| Antigravity         | `.agents/hooks/rem-graph/` | `.agents/hooks.json`    | Local hooks installed (`--with-skill` for SKILL.md); MCP stays in `~/.gemini/config/mcp_config.json` |
+| Codex CLI           | `.codex/hooks/rem-graph/`  | `.codex/hooks.json`     | Trust project and approve hooks via `/hooks`                                                         |
+| Cursor / Grok Build | `.cursor/hooks/rem-graph/` | `.cursor/hooks.json`    | Active after restart (`--target=cursor` or `--target=grok-build`)                                    |
 
 > **Kiro.** `rem-graph install` is project-local only (`--global` / `--location global`
 > is rejected). Running `rem-graph install --target=kiro` or
@@ -345,9 +350,10 @@ Hook config targets:
 
 ```bash
 rem-graph install --yes                                              # auto-detect project agents (local only)
-rem-graph install --yes --init                                       # install MCP + hooks + skill + root docs, then init index
+rem-graph install --yes --init                                       # install MCP + hooks + compact root docs, then init index
 rem-graph install --target=claude,antigravity,codex,grok-build --yes # explicit list
 rem-graph install --target=auto --no-hooks --yes                     # skip installing project-local hooks
+rem-graph install --target=auto --with-skill --yes                   # also install the authoring/recovery SKILL.md (opt-in)
 rem-graph install --print-config cursor                              # print the snippet only, no write
 rem-graph install --prompt-hook                                      # also add the Claude UserPromptSubmit front-load hook (opt-in)
 rem-graph uninstall --target=auto --yes                              # remove project MCP, hooks, skill, and root blocks
@@ -375,16 +381,17 @@ local-only install and require manual configuration. User-profile environment
 overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are ignored by local installs.
 
 **Codex CLI.** `rem-graph install --target=codex` writes
-`<project>/.codex/config.toml`, the project-root `<project>/AGENTS.md`, and
-`<project>/.agents/skills/rem-graph`. Detection, `--print-config`, install, and
+`<project>/.codex/config.toml`, project-local hooks (`.codex/hooks.json`), and
+the project-root `<project>/AGENTS.md` (pass `--with-skill` to also write
+`<project>/.agents/skills/rem-graph`). Detection, `--print-config`, install, and
 uninstall all operate on the project-local files and never edit user-wide
 configs. Codex loads the project layer only after that repository is marked
 trusted; the installer prints this requirement instead of silently claiming the
 local entry is active.
 
-**Zuno.** `rem-graph install --target=zuno` writes `.zuno/zuno.json[c]`, the
-project-root `AGENTS.md`, and `.agents/skills/rem-graph` (`--global` is
-rejected). The MCP entry uses Zuno's `mcp.<name>` wrapper with
+**Zuno.** `rem-graph install --target=zuno` writes `.zuno/zuno.json[c]` and the
+project-root `AGENTS.md` (pass `--with-skill` to also write
+`.agents/skills/rem-graph`; `--global` is rejected). The MCP entry uses Zuno's `mcp.<name>` wrapper with
 `"command": ["rem-graph", "serve", "--mcp"]`. Install migrates the older
 `mcp.rem-graph-mcp-server` key to `mcp.rem-graph` while preserving JSONC
 comments and sibling entries.
@@ -573,12 +580,13 @@ rem-graph layers prune --merged -p ~/src/app      # remove contained and deleted
 
 ## `rem-graph skill` — install the agent skill into your agents
 
-`rem-graph skill` installs a bundled `SKILL.md` into each supported agent's skill
-directory. The skill teaches the agent to use RemGraph for code research and
-project onboarding: reach for `rem_graph_explore` before grep/read, use
-`rem_graph_node` instead of a plain file read on indexed source, inspect
-`rem-graph status` before lifecycle changes, run `rem-graph init` when no usable
-index exists, and use `rem-graph sync` for ordinary manual catch-up.
+`rem-graph skill` installs the optional bundled `SKILL.md` authoring and
+recovery playbook into each supported agent's project-local skill directory
+(also available via `rem-graph install --with-skill`). Everyday code lookup,
+symbol reading, and caller tracing are already covered by the MCP server's
+`initialize` instructions; load the skill when authoring or validating
+`.rem-graph/terms.json` and `.rem-graph/flows/*.json`, diagnosing worktree
+layers, or recovering a stale/broken index.
 
 Four actions:
 
@@ -1822,6 +1830,7 @@ Three escape hatches:
 | `REM_GRAPH_WAL_VALVE_MB`                | `256`                                                                  | >0; invalid→default           | Shared MB threshold for the active WAL valve, resetting `journal_size_limit`, and `status` WAL warning                                                                                                                                                                                            |
 | `REM_GRAPH_MCP_TOOLS`                   | `explore,node,search,callers,semantic` (+ `flow` when declared)        | —                             | Comma-separated allowlist of MCP tool names (short or `rem_graph_*`) surfaced by `tools/list` (overrides conditional `flow` visibility); all 12 tools remain callable via `tools/call`                                                                                                            |
 | `REM_GRAPH_EXPLORE_MODE`                | `skeleton` (via `[explore] default_mode`)                              | `skeleton` / `full`           | Override `[explore] default_mode` when a caller omits `mode`/`--skeleton`/`--full`; resolved client-side before sending to a shared daemon so sibling sessions stay isolated                                                                                                                      |
+| `REM_GRAPH_NODE_MAX_CHARS`              | `9600` (via `[node] max_output_chars`)                                 | `0` or `2000`–`50000`         | Override the `rem_graph_node` inline output ceiling (UTF-8 bytes; `0` disables the inline cap and restores `50000` bytes without smart-folding); propagated per call as `maxChars` to shared daemons so sibling MCP clients stay isolated                                                         |
 | `REM_GRAPH_MCP_TOOL_TIMEOUT_SECS`       | `60`                                                                   | ≥0; `0` disables              | How long an MCP client waits for one tool call, in seconds; past it the call returns an `isError` result while its work finishes in the background. Empty or malformed values use the default                                                                                                     |
 | `REM_GRAPH_MCP_REGISTRY_DIR`            | —                                                                      | —                             | Override the stdio MCP registry directory read by `mcp list`                                                                                                                                                                                                                                      |
 | `REM_GRAPH_HTTP_ALLOWED_HOSTS`          | — (open / allow all)                                                   | —                             | Comma-separated `Host` allowlist for `serve --http` DNS-rebinding protection (always includes loopback defaults and the bind authority); unset, blank, or `*` allows all hosts                                                                                                                    |

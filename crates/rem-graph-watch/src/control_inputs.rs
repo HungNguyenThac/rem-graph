@@ -237,11 +237,53 @@ pub fn digests_of(kind: ControlKind, project_root: &Path, files: &[FileRecord]) 
             }
         }
         ControlKind::Rust => {
-            let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-            for relative in rem_graph_resolve::rust_scope::rust_manifest_inputs(&paths) {
-                let digest = file_digest(&project_root.join(&relative));
+            // Only clone `.rs` paths (avoids cloning tens of thousands of non-Rust
+            // paths in polyglot repos) and read each `Cargo.toml` ONCE with the
+            // same bounded `DEFAULT_MAX_FILE_SIZE` cap as `load_rust_crates`.
+            let rs_paths: Vec<String> = files
+                .iter()
+                .filter(|file| kind.reads_from(&file.path, file.language))
+                .map(|file| file.path.clone())
+                .collect();
+            let mut manifest_texts: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            for relative in rem_graph_resolve::rust_scope::rust_manifest_inputs(&rs_paths) {
+                let full = project_root.join(&relative);
+                let digest = match rem_graph_core::source_file::read_source_file(
+                    &full,
+                    &relative,
+                    rem_graph_core::config::DEFAULT_MAX_FILE_SIZE,
+                ) {
+                    Ok((_, rem_graph_core::source_file::SourceText::Text(body))) => {
+                        let d = hash_content(&body);
+                        if !rs_paths.is_empty() {
+                            manifest_texts.insert(relative.clone(), body);
+                        }
+                        Some(d)
+                    }
+                    Ok((_, rem_graph_core::source_file::SourceText::Oversize(size))) => Some(
+                        hash_content(&rem_graph_core::source_file::oversize_stamp(size)),
+                    ),
+                    Ok((_, rem_graph_core::source_file::SourceText::MpegTransportStream))
+                    | Err(_) => None,
+                };
                 out.insert(relative, digest);
             }
+            // Track resolved crate library roots AND any local `.rs` submodule
+            // files whose stem matches a workspace crate name so adding/deleting
+            // `src/lib.rs`, a `[lib] path` target, or a shadowing local module
+            // without editing `Cargo.toml` triggers full Rust re-resolution.
+            let crate_roots_hash = if rs_paths.is_empty() {
+                None
+            } else {
+                let crates =
+                    rem_graph_resolve::rust_scope::load_rust_crates_with_reader(&rs_paths, |rel| {
+                        manifest_texts.get(rel).cloned()
+                    });
+                let summary = crates.crate_roots_digest_for_files(&rs_paths);
+                (!summary.is_empty()).then(|| hash_content(&summary))
+            };
+            out.insert("rust:crate_roots".to_string(), crate_roots_hash);
         }
     }
     out
@@ -328,6 +370,9 @@ pub fn recorded_paths(store: &Store) -> Result<RecordedInputs> {
     let mut out = RecordedInputs::default();
     for kind in ControlKind::ALL {
         for key in read_row(store, kind)?.unwrap_or_default().into_keys() {
+            if key.starts_with("rust:") {
+                continue;
+            }
             let (listing, path) = match key.strip_prefix("dir:") {
                 Some(dir) => (true, dir),
                 None => (false, key.as_str()),
@@ -521,5 +566,74 @@ mod tests {
         assert!(!is_control_file("apps/tauri.conf.json"));
         assert!(!is_control_file("src/main.ts"));
         assert!(!is_control_file("cargo.toml"));
+    }
+
+    #[test]
+    fn rust_control_digest_moves_when_crate_lib_root_is_added_or_removed() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("cg-rust-ctrl-{nanos}"));
+        std::fs::create_dir_all(root.join("crates/core/src")).unwrap();
+        std::fs::write(
+            root.join("crates/core/Cargo.toml"),
+            "[package]\nname = \"sculta-core\"\n",
+        )
+        .unwrap();
+
+        let make_rec = |path: &str| FileRecord {
+            path: path.to_string(),
+            content_hash: String::new(),
+            language: Language::Rust,
+            size: 0,
+            modified_at: 0,
+            indexed_at: 0,
+            node_count: 0,
+            errors: Vec::new(),
+            generated: false,
+        };
+
+        let before_files = vec![make_rec("crates/core/src/render.rs")];
+        let after_files = vec![
+            make_rec("crates/core/src/render.rs"),
+            make_rec("crates/core/src/lib.rs"),
+        ];
+        let before = digests_of(ControlKind::Rust, &root, &before_files);
+        let after = digests_of(ControlKind::Rust, &root, &after_files);
+
+        // Adding/removing a local submodule whose stem shadows a workspace crate
+        // must also move `ControlKind::Rust` even when `Cargo.toml` is untouched.
+        let with_shadow_files = vec![
+            make_rec("crates/core/src/render.rs"),
+            make_rec("crates/core/src/lib.rs"),
+            make_rec("crates/app/src/sculta_core.rs"),
+        ];
+        let with_shadow = digests_of(ControlKind::Rust, &root, &with_shadow_files);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert!(
+            inputs_moved(&before, &after),
+            "adding crates/core/src/lib.rs must move ControlKind::Rust digests"
+        );
+        assert!(
+            inputs_moved(&after, &before),
+            "removing crates/core/src/lib.rs must move ControlKind::Rust digests"
+        );
+        assert!(
+            inputs_moved(&after, &with_shadow),
+            "adding local shadow crates/app/src/sculta_core.rs must move ControlKind::Rust digests"
+        );
+        assert!(
+            inputs_moved(&with_shadow, &after),
+            "removing local shadow crates/app/src/sculta_core.rs must move ControlKind::Rust digests"
+        );
+        assert_eq!(before.get("rust:crate_roots"), Some(&None));
+        assert!(
+            after
+                .get("rust:crate_roots")
+                .and_then(Option::as_ref)
+                .is_some()
+        );
     }
 }

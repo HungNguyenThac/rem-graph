@@ -208,6 +208,98 @@ fn callers_callees_text_output_render() {
 }
 
 #[test]
+fn callers_omits_import_only_files_by_default_and_supports_include_imports() {
+    let dir = TestDir::new("callers-include-imports");
+    let project = dir.path().join("mini");
+    copy_tree(&mini_fixture(), &project);
+    std::fs::write(
+        project.join("src/import_only.ts"),
+        "import { add } from \"./math\";\nexport const unused = 1;\n",
+    )
+    .unwrap();
+    let p = project.to_str().unwrap();
+    assert!(run_in(dir.path(), &["init", p]).ok);
+    assert!(run_in(dir.path(), &["index", "--force", p]).ok);
+
+    let default_text = run_in(dir.path(), &["callers", "add", "-p", p]);
+    assert!(default_text.ok, "{}", default_text.stderr);
+    assert!(default_text.stdout.contains("runDemo"));
+    assert!(
+        !default_text.stdout.contains("import_only.ts"),
+        "default callers must omit import-only file: {}",
+        default_text.stdout
+    );
+    assert!(
+        !default_text.stdout.contains("file        app.ts"),
+        "default callers must omit redundant file-level Imports node: {}",
+        default_text.stdout
+    );
+    assert!(
+        default_text.stdout.contains(
+            "(1 import-only file omitted; pass --include-imports or use `rem-graph impact`)"
+        ),
+        "default callers text must note omitted count: {}",
+        default_text.stdout
+    );
+
+    let default_json = run_in(dir.path(), &["callers", "add", "-p", p, "--json"]);
+    assert!(default_json.ok, "{}", default_json.stderr);
+    let parsed: serde_json::Value = serde_json::from_str(&default_json.stdout).unwrap();
+    assert_eq!(parsed["omittedImportOnlyFiles"], 1);
+    let caller_names: Vec<&str> = parsed["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["name"].as_str())
+        .collect();
+    assert!(!caller_names.contains(&"import_only.ts"));
+
+    let with_imports = run_in(
+        dir.path(),
+        &["callers", "add", "-p", p, "--include-imports", "--json"],
+    );
+    assert!(with_imports.ok, "{}", with_imports.stderr);
+    let parsed_inc: serde_json::Value = serde_json::from_str(&with_imports.stdout).unwrap();
+    assert_eq!(parsed_inc["omittedImportOnlyFiles"], 0);
+    let inc_names: Vec<&str> = parsed_inc["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["name"].as_str())
+        .collect();
+    assert!(
+        inc_names.contains(&"import_only.ts"),
+        "--include-imports must include import-only file: {inc_names:?}"
+    );
+
+    // Multi-definition symbol: a file importing one definition and calling
+    // another definition of the same name must NOT inflate `omittedImportOnlyFiles`.
+    std::fs::write(
+        project.join("src/dup_a.ts"),
+        "export function sharedFn() { return 1; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("src/dup_b.ts"),
+        "export function sharedFn() { return 2; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("src/mixed.ts"),
+        "import { sharedFn as a } from \"./dup_a\";\nimport { sharedFn as b } from \"./dup_b\";\nexport function callB() { return b(); }\n",
+    )
+    .unwrap();
+    assert!(run_in(dir.path(), &["sync", p]).ok);
+    let multi_json = run_in(dir.path(), &["callers", "sharedFn", "-p", p, "--json"]);
+    assert!(multi_json.ok, "{}", multi_json.stderr);
+    let multi_parsed: serde_json::Value = serde_json::from_str(&multi_json.stdout).unwrap();
+    assert_eq!(
+        multi_parsed["omittedImportOnlyFiles"], 0,
+        "file calling one overload must not be counted as import-only for another: {multi_parsed}"
+    );
+}
+
+#[test]
 fn text_rows_pad_the_kind_to_twelve_columns() {
     // search, callers, callees and impact print `{kind:<12}{name}` like upstream's
     // `kind.padEnd(12) + name`. Without padding the rows read `functionadd`.

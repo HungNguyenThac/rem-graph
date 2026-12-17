@@ -33,9 +33,7 @@
           "description": "Other project root"
         }
       },
-      "required": [
-        "query"
-      ]
+      "required": ["query"]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -46,7 +44,7 @@
   },
   {
     "name": "rem_graph_callers",
-    "description": "Direct callers of <symbol>. Use rem_graph_explore for flows.",
+    "description": "Direct call/ref callers of <symbol> (omits import-only files by default). Use rem_graph_explore for flows.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -63,14 +61,17 @@
           "type": "string",
           "description": "Path/suffix pin; miss falls back to all."
         },
+        "includeImports": {
+          "type": "boolean",
+          "description": "Include import-only files.",
+          "default": false
+        },
         "projectPath": {
           "type": "string",
           "description": "Other project root"
         }
       },
-      "required": [
-        "symbol"
-      ]
+      "required": ["symbol"]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -103,9 +104,7 @@
           "description": "Other indexed project root."
         }
       },
-      "required": [
-        "symbol"
-      ]
+      "required": ["symbol"]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -138,9 +137,7 @@
           "description": "Other indexed project root."
         }
       },
-      "required": [
-        "symbol"
-      ]
+      "required": ["symbol"]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -166,7 +163,7 @@
           },
           "minItems": 1,
           "maxItems": 10,
-          "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (prefer over parallel single-symbol calls; omit top-level file across files)."
+          "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (9.6K cap, 3+ fold >120L; omit file across files)."
         },
         "includeCode": {
           "type": "boolean",
@@ -204,6 +201,11 @@
           "type": "number",
           "description": "Enclosing line for single symbol."
         },
+        "maxChars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Byte cap (9600; 0=50000; 2000-50000)."
+        },
         "projectPath": {
           "type": "string",
           "description": "Other project root"
@@ -234,10 +236,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": [
-            "full",
-            "skeleton"
-          ],
+          "enum": ["full", "skeleton"],
           "description": "Default: skeleton (or [explore] default_mode)."
         },
         "maxChars": {
@@ -250,9 +249,7 @@
           "description": "Other project root"
         }
       },
-      "required": [
-        "query"
-      ]
+      "required": ["query"]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -300,11 +297,7 @@
         "format": {
           "type": "string",
           "description": "tree, flat, or grouped.",
-          "enum": [
-            "tree",
-            "flat",
-            "grouped"
-          ],
+          "enum": ["tree", "flat", "grouped"],
           "default": "tree"
         },
         "includeMetadata": {
@@ -383,10 +376,7 @@
           "default": 5
         },
         "maxSnippetLines": {
-          "type": [
-            "number",
-            "null"
-          ],
+          "type": ["number", "null"],
           "description": "Lines/hit (0: locations; null: full chunk).",
           "default": 0
         },
@@ -395,9 +385,7 @@
           "description": "Other project root"
         }
       },
-      "required": [
-        "query"
-      ]
+      "required": ["query"]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -408,7 +396,7 @@
   },
   {
     "name": "rem_graph_flow",
-    "description": "Declared business flows in run order (including non-call handoffs). Omit id/query to list; pass query to filter or id for steps.",
+    "description": "Declared business flows in run order (including non-call handoffs). Omit id/query to list; query returns a clear top match's full steps in 1 turn; id shows one flow.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -418,15 +406,12 @@
         },
         "query": {
           "type": "string",
-          "description": "Filter flows by id, title, phrases, or description (exclusive with id)."
+          "description": "Filter flows by id, title, phrases, or description; returns top-1 steps inline when clear (exclusive with id)."
         },
         "detail": {
           "type": "string",
-          "enum": [
-            "full",
-            "outline"
-          ],
-          "description": "With id: full or outline (steps/locations/via only). Default: full."
+          "enum": ["full", "outline"],
+          "description": "With id or inline query match: full or outline (steps/locations/via only). Default: full."
         },
         "projectPath": {
           "type": "string",

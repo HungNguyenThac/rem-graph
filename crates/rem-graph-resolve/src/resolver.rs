@@ -2371,7 +2371,23 @@ impl ReferenceResolver {
         // Fast pre-filter (index.ts:664-670). The `FrameworkResolver`
         // claims-reference escape is a no-op while the extension-point list is
         // empty.
-        let existence_name = if reference.language == Language::Erlang {
+        let rust_cleaned: Option<std::borrow::Cow<'_, str>> =
+            if reference.language == Language::Rust && reference.reference_name.contains("::") {
+                Some(rem_graph_core::types::strip_rust_turbofish(
+                    &reference.reference_name,
+                ))
+            } else {
+                None
+            };
+        let existence_name: &str = if let Some(ref cleaned) = rust_cleaned {
+            let s = cleaned.as_ref();
+            // Only strip leading `::` when the remainder still has `::` (>= 2 segments),
+            // so single-segment `::foo` never slips past the pre-filter into fuzzy/qualified matching.
+            match s.strip_prefix("::") {
+                Some(rest) if rest.contains("::") => rest,
+                _ => s,
+            }
+        } else if reference.language == Language::Erlang {
             strip_erlang_arity(&reference.reference_name)
         } else if matches!(reference.language, Language::C | Language::Cpp) {
             // A C or C++ name written from the global scope
