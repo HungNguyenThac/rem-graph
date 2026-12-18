@@ -55,8 +55,9 @@ _One native Rust binary: millisecond queries, branch-isolated Layer-Lens worktre
 > [!TIP]
 > **Index once. Isolate branches. Inspect flows.**
 > Run one shared daemon on `main` and attach isolated `git worktree` layers in 8.1 s / 3.0 MiB each.
-> In live agent benchmarks on an unseen 2.49M LOC monorepo, RemGraph cut API tokens by **61.2%**
-> (**−80.9%** content tokens) with zero LLM calls, zero API keys, and zero source code leaving your
+> In Harbor 0.28.0 benchmarks across 12 tasks (`sculta` 95.7K LOC Rust + `enterprise-private` 2.49M LOC
+> TS), RemGraph cut agent API tokens by **52.6%** (Hydrogen High) and **61.2%** (Neon Medium) with a
+> **12/12** pass rate on both models — zero LLM calls, zero API keys, and zero source code leaving your
 > machine.
 
 ---
@@ -74,7 +75,7 @@ offline embedding model, and stdio/HTTP MCP for 15+ coding agents.
 
 | Capability                                                                  | Problem it solves                                    | Measured result                                                                 |
 | :-------------------------------------------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------ |
-| **Core Graph Engine**                                                       | Blind `rg` sweeps and full-file dumps                | **−61.2%** API tokens on 2.49M LOC; **13.7 ms** `callers` p50 on 424K LOC       |
+| **Core Graph Engine**                                                       | Blind `rg` sweeps and full-file dumps                | **−61.2% / −52.6%** API tokens (12/12 pass); **1.00 / 1.00** Recall@10; **2.15 s** sync on 2.49M LOC |
 | [**Layer-Lens**](#layer-lens-one-shared-index-across-git-worktrees)         | Parallel worktrees duplicate GB-scale indexes        | **8.1 s · 3.0 MiB** per child layer (**980×** smaller on a 39k-file monorepo)   |
 | [**Terms**](#terms-map-team-language-to-code-symbols)                       | Specs use product phrases, not symbol names          | **17.3% → 96.4%** `explore` hit rate on declared phrases (0% held-out drift)    |
 | [**Business Flows**](#flows-keep-changes-inside-the-real-business-pipeline) | Static call graphs stop at events, queues, UI, tests | **55 / 55** production flows resolved on the 39k-file monorepo + CI drift gate  |
@@ -94,7 +95,7 @@ laptop RAM/CPU load.
 
 | Use case                             | How RemGraph fits in                                                                                                                                                                            | Tools & views used                                          |
 | :----------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
-| **Lean-context AI coding**           | Send agents compact skeletons, exact callers, and verified flows instead of 1,000-line file dumps. Cuts API tokens by 61.2% (−80.9% content tokens) and runs 100% locally with zero data leaks. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
+| **Lean-context AI coding**           | Send agents compact skeletons, exact callers, and verified flows instead of 1,000-line file dumps. Cuts agent API tokens by up to 61.2% (12/12 pass on both models) and runs 100% locally with zero data leaks. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
 | **Scoped feature knowledge base**    | Detect which feature or flow a commit touched and trigger doc/wiki refreshes only for that affected scope instead of regenerating the whole repo.                                               | `flows touched`, `impact`, `explore`                        |
 | **Fast local & PR code review**      | Check blast radius, exact callers, and touched business flows locally or in CI in milliseconds. Cheaper, faster, and safer than having an LLM guess side effects from a raw diff.               | `callers`, `impact`, `flows touched --base origin/main`     |
 | **Deterministic agent memory**       | Store team vocabulary in `terms` and end-to-end pipelines in `flows` so agents recall real system behavior from prompt one, anchored to live code instead of drifting vector memories.          | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
@@ -329,48 +330,59 @@ Guides: [Agents & IDEs](https://remgraph.xyz/docs/guide/agents) ·
 
 ## Benchmarks <a href="https://remgraph.xyz/benchmarks"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/benchmarks%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="View Interactive Benchmarks on remgraph.xyz" /></a>
 
-Benchmarked across four pinned public repos (`fd`, `express`, `tokio` 93K LOC,
-`microsoft/TypeScript` 424K LOC) and an unseen 2.49M LOC private enterprise monorepo (11,842 code
-files, 273K nodes, 842K edges), compared against `no-mcp` (`glob` + `rg` + `read`), CodeGraph TS
-([colbymchenry/codegraph](https://github.com/colbymchenry/codegraph), `v1.6.7`), CodeGraph Rust
-([sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust), `v0.57.1`), and Jakedismo
-([Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust), `1.0.0`).
+**Up to 61.2% fewer agent tokens than `no-mcp`, with a 12/12 pass rate on both models.**
+Evaluated with **Harbor 0.28.0** across 12 deterministic tasks on `sculta` (95.7K LOC Rust) and
+`enterprise-private` (2.49M LOC TS/NestJS/React monorepo), comparing **RemGraph** against
+`no-mcp` (0% baseline), [codebase-memory-mcp 0.13.0](https://github.com/DeusData/codebase-memory-mcp) (`CBM`),
+[oraios/serena 2.1.0](https://github.com/oraios/serena),
+[colbymchenry/codegraph 1.6.7](https://github.com/colbymchenry/codegraph), and
+[GitNexus 1.6.12](https://github.com/abhigyanpatwari/GitNexus) (`0/120` leak audit).
 
-### 1. Live AI agent token efficiency (`o200k_base`, isolated MCP sandboxes, 0 tool leaks)
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/site/public/rem-graph-benchmarks-dark.svg" />
+  <img src="docs/site/public/rem-graph-benchmarks-light.svg" width="960" alt="Harbor 0.28.0 Benchmarks: RemGraph cuts agent tokens by 52.6% on Gemini 4 Hydrogen High and 61.2% on Gemini 4 Neon Medium with 12/12 pass rate, 1.00/1.00 Recall@10, 0.00% drift, 2.15 s incremental sync, and 1.31 GB peak RAM on 2.49M LOC." />
+</picture>
+</div>
 
-| Benchmark Suite                                                           | Metric                         | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/benchmarks) |  `no-mcp` (`rg`+`read`)  |  CodeGraph TS (`v1.6.7`)  | CodeGraph Rust (`v0.57.1`) |
-| :------------------------------------------------------------------------ | :----------------------------- | :------------------------------------------------------------------------------------------------------------: | :----------------------: | :-----------------------: | :------------------------: |
-| **Private Monorepo (2.49M LOC)**<br>_9 tasks: 3 Code · 3 Domain · 3 Flow_ | **Pass rate**                  |                                                   **9 / 9**                                                    |          8 / 9           |           6 / 9           |           9 / 9            |
-|                                                                           | **Total API tokens**           |                                           **78,281** _(**−61.2%**)_                                            |         201,603          |     267,352 _(3.4×)_      |      444,907 _(5.7×)_      |
-|                                                                           | **Actual content tokens**      |                                           **34,624** _(**−80.9%**)_                                            |         181,449          |     238,621 _(6.9×)_      |     372,504 _(10.8×)_      |
-|                                                                           | **Business-flow tasks (3)**    |                                         **23,349 tok** _(**−82.3%**)_                                          |       131,957 tok        |        198,776 tok        |        273,563 tok         |
-|                                                                           | **Raw context chars**          |                                                   **87.1K**                                                    |     235.0K _(2.7×)_      |      440.1K _(5.1×)_      |      584.6K _(6.7×)_       |
-| **Public `tokio` (93K LOC)**<br>_9 tasks: 6 Code · 3 Domain_              | **Pass / API tokens**          |                                                **9/9 · 63,017**                                                |    9/9 · **52,158**¹     |       9/9 · 80,275        |       9/9 · 119,669        |
-|                                                                           | **Content tokens / Raw chars** |                                             **27,663 · 45.3K ch**                                              |    46,465 · 40.2K ch     |    65,852 · 194.4K ch     |     81,233 · 176.2K ch     |
-| **Multi-File Research Audit**<br>_2.49M LOC, 10-pt rubric_                | **Quality / API tokens**       |                                      **9.5/10 · 198,937**² _(100% paths)_                                      | 7.5/10 · 232,881 _(88%)_ | 9.5/10 · 319,437 _(100%)_ |      6.5/10 · 206,747      |
+<br />
 
-_¹ On memorized public repos (`tokio`), `no-mcp` pays zero MCP schema tokens (`52.2K` vs `63.0K` uncached total). RemGraph still sends 40.5% fewer content tokens (`27.7K` vs `46.5K`) in fewer turns (`3` vs `4`). On the unseen 2.49M LOC monorepo, `no-mcp` jumps 3.87× while RemGraph scales 1.24×._
-_² Measured with Terms, Business Flows, and Guard Hooks enabled. See [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison) for full single-shot logs and methodology._
+### Full 6-arm comparison matrix
 
-### 2. Indexing, query latency, RAM & capabilities
+> **Legend:** `✅` Best / lowest cost in row · `🔺` Highest cost / slowest / failed in row · Agent `%` shows change vs `no-mcp` (`0.0%` baseline; negative = savings).
 
-| Dimension                                    | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/benchmarks) | CodeGraph TS (`v1.6.7`)            | CodeGraph Rust (`v0.57.1`)          | Jakedismo (`1.0.0`)                |
-| :------------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :--------------------------------- | :---------------------------------- | :--------------------------------- |
-| **Runtime & footprint**                      | **Native Rust · 61.3 MiB · 7.8 ms** startup                                                                    | Node 22 + WASM · 233.4 MiB · 74 ms | Native Rust · 63.0 MiB · **7.1 ms** | Native Rust + SurrealKV · 62.6 MiB |
-| **External LLM / API required**              | **No** (local CPU + 32 MB model download)                                                                      | No                                 | No                                  | Yes (LLM-bound queries)            |
-| **MCP `tools/list` schema (`o200k`)**        | **1,025 tok** (5 tools) / 1,197 (6 w/ flows)                                                                   | **465 tok** (1 tool)               | 1,378 tok (4 tools)                 | 940 tok (4 tools)                  |
-| **`callers` / `impact` p50 (424K LOC)**      | **13.7 ms / 15.9 ms** (**11–12 MiB** RSS)                                                                      | 94.8 ms / 94.7 ms (65–67 MiB)      | 125.9 ms / 128.4 ms (173 MiB)       | Non-deterministic                  |
-| **`node` / `search` p50 (424K LOC)**         | **13.1 ms / 11.9 ms**                                                                                          | 118.9 ms / 93.0 ms                 | 29.3 ms / 29.1 ms                   | –                                  |
-| **`explore` p50 (`--skeleton`)**             | **136 ms** (424K) · **18.9 ms** dir (2.49M)                                                                    | 511 ms (338 MiB RSS)               | 204 ms (177 MiB RSS)                | –                                  |
-| **Cold index — `TypeScript` (424K LOC)**     | **17.9 s** (AST) / **22.0 s** (+sem, 624 MiB)                                                                  | 86.0 s (1.84 GiB RSS)              | **14.8 s** (AST-only, 507 MiB)      | **Timeout (>180 s)**               |
-| **Cold index — 2.49M LOC (Peak RAM · Wall)** | **1.09 GiB** · 157–195 s _(+100% semantic)_                                                                    | 5.62 GiB · **60.1 s** _(AST-only)_ | 1.53 GiB · 115.5 s _(AST-only)_     | Did not finish                     |
-| **Incremental `sync` (424K: 1 / 10 files)**  | **60–68 ms / 6.2 s** (522 MiB)                                                                                 | 173.7 s / **Timeout (>180 s)**     | 185 ms / 19.4 s (1.0 GiB)           | –                                  |
-| **Multi-worktree (`layer-lens`)**            | **Yes** (**8.1 s · +3.0 MiB**, 980× smaller)                                                                   | No (full copy per worktree)        | No (full copy per worktree)         | No                                 |
-| **Domain `terms`, `flows` & Guard Hooks**    | **Yes** (17.3% → 96.4% hit, CI checks, 3 hooks)                                                                | No                                 | No                                  | No                                 |
-| **`callers` graph parity (Jaccard)**         | **1.000** vs CodeGraph Rust (all 4 public repos)                                                               | 0.498–0.942                        | 1.000 (reference)                   | –                                  |
+| Metric | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/benchmarks) | `no-mcp` (0% base) | CBM `0.13.0` | Serena `2.1.0` | CodeGraph `1.6.7` | GitNexus `1.6.12` |
+| :----- | :------------------------------------------------------------------------------------------------------------: | :----------------: | :----------: | :------------: | :---------------: | :---------------: |
+| **Hydrogen High · 12 Tasks** *(Pass · % · Tokens)* | ✅ **12/12 · −52.6%** *(4.05M)* | 12/12 · 0.0% *(8.55M)* | 12/12 · −14.9% *(7.27M)* | 12/12 · −6.0% *(8.03M)* | 12/12 · +7.0% *(9.15M)* | 🔺 12/12 · +20.5% *(10.30M)* |
+| &nbsp;&nbsp;↳ `sculta` *(6 Rust tasks · Turns · Wall)* | ✅ **6/6 · −40.6%** · 9.8T · 226.8s | 6/6 · 0.0% · 10.8T · 265.6s | 6/6 · +10.8% · 12.7T · 379.5s | 6/6 · +23.3% · 12.8T · 492.8s | 6/6 · +40.6% · 13.0T · 449.1s | 🔺 6/6 · +48.1% · 14.3T · 393.9s |
+| &nbsp;&nbsp;↳ `enterprise-private` *(6 TS · Turns · Wall)* | ✅ **6/6 · −58.9%** · 11.2T · 248.1s | 6/6 · 0.0% · 17.7T · 470.0s | 6/6 · −28.5% · 14.0T · 418.2s | 6/6 · −21.5% · 14.0T · 520.7s | 6/6 · −10.8% · 13.8T · 360.9s | 🔺 6/6 · +5.8% · 15.2T · 401.8s |
+| **Neon Medium · 12 Tasks** *(Pass · % · Tokens)* | ✅ **12/12 · −61.2%** *(0.92M)* | 12/12 · 0.0% *(2.37M)* | 12/12 · +30.9% *(3.11M)* | 🔺 11/12 · +29.4% *(3.07M)* | 🔺 11/12 · +13.4% *(2.69M)* | 🔺 12/12 · +66.4% *(3.95M)* |
+| &nbsp;&nbsp;↳ `sculta` *(6 Rust tasks · Turns · Wall)* | ✅ **6/6 · −63.1%** · 6.5T · 310.0s | 6/6 · 0.0% · 6.2T · 237.3s | 6/6 · +27.8% · 9.5T · 385.9s | 6/6 · +10.3% · 9.2T · 387.6s | 6/6 · +0.6% · 7.8T · 318.7s | 🔺 6/6 · +76.9% · 10.0T · 461.4s |
+| &nbsp;&nbsp;↳ `enterprise-private` *(6 TS · Turns · Wall)* | ✅ **6/6 · −59.2%** · 5.7T · 237.7s | 6/6 · 0.0% · 7.7T · 290.5s | 6/6 · +34.3% · 8.2T · 341.5s | 🔺 5/6 · +49.8% · 9.2T · 422.5s | 🔺 5/6 · +27.1% · 7.5T · 290.8s | 🔺 6/6 · +55.2% · 8.8T · 337.1s |
+| **Pillar 2 · `sculta` Edge F1** *(P / R)* | ✅ **0.97** *(1.00 / 0.95)* | — | ✅ 0.97 *(1.00 / 0.95)* | 0.92 *(0.94 / 0.89)* | ✅ 0.97 *(0.95 / 1.00)* | 🔺 0.67 *(0.95 / 0.51)* |
+| **Pillar 2 · `enterprise` Edge F1** *(P / R)* | ✅ **0.89** *(0.85 / 0.94)* | — | 0.69 *(0.74 / 0.65)* | 🔺 0.65 *(0.81 / 0.55)* | ✅ 0.89 *(0.85 / 0.94)* | 0.80 *(0.69 / 0.94)* |
+| **Pillar 2 · Retrieval Recall@10** *(sculta / ent)* | ✅ **1.00 / 1.00** *(R@5: 0.95 / 0.85)* | 0.83 / 0.47 | 🔺 0.48 / 0.00 | 0.75 / 0.23 | 0.80 / 0.77 | 🔺 0.75 / 0.00 |
+| **Pillar 2 · Post-Edit Drift %** *(sculta / ent)* | ✅ **0.00% / 0.00%** | — | ✅ 0.00% / 0.00% | 33.3% / 0.00% | 🔺 33.3% / 33.3% | 33.3% / 0.00% |
+| **Pillar 1 · Cold Index Time** *(sculta / ent)* | 3.88 s / 149.6 s | N/A | ✅ **3.59 s / 48.15 s** | 14.58 s / 202.8 s | 4.46 s / 115.6 s | 🔺 253.3 s / 295.3 s |
+| **Pillar 1 · Incremental Sync** *(sculta / ent)* | ✅ **371 ms / 2.15 s** | N/A | 3.26 s / 53.16 s | 1.88 s / 45.65 s | 890 ms / 28.97 s | 🔺 53.23 s / 243.76 s |
+| **Pillar 1 · Peak RAM / RSS** *(sculta / ent)* | ✅ **301.6 MB / 1.31 GB** | N/A | 235.1 MB / 2.81 GB | 271.4 MB / 6.10 GB | 807.3 MB / 5.05 GB | 🔺 1.74 GB / 6.25 GB |
+| **Pillar 1 · MCP Schema Overhead** *(`o200k`)* | ✅ **1,556 tok** *(6 tools)* | 0 tok *(no MCP)* | 6,380 tok *(17 tools)* | 8,007 tok *(22 LSP)* | 2,999 tok *(8 tools)* | 🔺 16,670 tok *(17 tools)* |
 
-Interactive charts and task breakdown: [remgraph.xyz/benchmarks](https://remgraph.xyz/benchmarks) ·
-Full methodology and raw runs:
+<details>
+<summary>Harbor 0.28.0 harness, corpus specs &amp; disclosed trade-offs</summary>
+
+- **Harness & leak audit:** Executed via **Harbor 0.28.0** (`LocalMacEnvironment`, isolated `HOME` and `mcp_config.json` per trial, 144 total trials across 2 models). Automated verifier scripts check exact symbol names, caller files, and flow paths in `answer.json`. Leak audit: `0/120` competitor & `no-mcp` trials accessed `.rem-graph/` or `docs/remgraph/`.
+- **Corpora:**
+  - `sculta` (`wrong-nebula/sculta`): 300 files, ~95.7K LOC Rust workspace (30 terms, 8 flows; 6 deterministic tasks).
+  - `enterprise-private`: 15,178 files, ~2.49M LOC private TypeScript/NestJS/React monorepo (302 terms, 83 flows; 6 deterministic tasks).
+- **Disclosed trade-offs:**
+  - **Cold index time:** `CBM 0.13.0` (`48.15 s`) and `CodeGraph 1.6.7` (`115.6 s`) finish cold indexing faster on `enterprise-private` because they skip offline semantic embeddings. RemGraph (`149.6 s`) builds both the full graph and CPU semantic vectors, then wins incremental sync by **13×–113×** (`2.15 s` vs `28.97 s – 243.76 s`) at **1.31 GB** peak RAM.
+  - **Neon Medium `sculta` wall time:** `no-mcp` finishes `sculta` faster (`237.3 s` vs `310.0 s`) in slightly fewer turns (`6.2T` vs `6.5T`), while RemGraph cuts total tokens by **63.1%** (`452.8K` vs `1.23M`).
+
+</details>
+
+Interactive charts, model switcher, and 12-task breakdown:
+[remgraph.xyz/benchmarks](https://remgraph.xyz/benchmarks) · Full methodology and raw runs:
 [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison).
 
 ---
