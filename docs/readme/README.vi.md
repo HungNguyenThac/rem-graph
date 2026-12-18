@@ -55,9 +55,10 @@ _Một binary Rust duy nhất: truy vấn mili giây, Layer-Lens tách nhánh wo
 > [!TIP]
 > **Index một lần. Cô lập từng branch. Soi rõ từng flow.**
 > Chạy một shared daemon trên `main` và gắn các layer `git worktree` cô lập trong 8.1 s / 3.0 MiB
-> mỗi nhánh. Trong bài đo agent trực tiếp trên monorepo nội bộ 2.49M LOC, RemGraph giảm **61.2%**
-> lượng API token (**−80.9%** token nội dung thực), không gọi LLM, không cần API key và không gửi
-> dòng code nào ra khỏi máy.
+> mỗi nhánh. Trong bài đo Harbor 0.28.0 trên 12 bài toán (`sculta` 95.7K LOC Rust +
+> `enterprise-private` 2.49M LOC TS), RemGraph giảm **52.6%** token trên Hydrogen High và **61.2%**
+> trên Neon Medium với tỉ lệ đạt **12/12** ở cả 2 model — không gọi LLM, không cần API key và không
+> gửi dòng code nào ra khỏi máy.
 
 ---
 
@@ -74,7 +75,7 @@ template, mô hình embedding offline tuỳ chọn 32 MB, cùng MCP stdio/HTTP c
 
 | Năng lực                                                                   | Vấn đề giải quyết                                    | Kết quả đo kiểm                                                                  |
 | :------------------------------------------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------- |
-| **Core Graph Engine**                                                      | Quét `rg` mù quáng và đổ cả file dài vào context     | **−61.2%** API token trên 2.49M LOC; **13.7 ms** `callers` p50 trên 424K LOC     |
+| **Core Graph Engine**                                                      | Quét `rg` mù quáng và đổ cả file dài vào context     | **−61.2% / −52.6%** API token (12/12 pass); **1.00 / 1.00** Recall@10; **2.15 s** sync trên 2.49M LOC |
 | [**Layer-Lens**](#layer-lens-một-index-dùng-chung-cho-mọi-git-worktree)    | Worktree song song nhân bản index hàng gigabyte      | **8.1 s · 3.0 MiB** mỗi nhánh con (nhỏ hơn **980×** trên monorepo 39k file)      |
 | [**Terms**](#terms-ánh-xạ-ngôn-ngữ-đội-ngũ-sang-symbol-trong-code)         | Spec dùng thuật ngữ sản phẩm, không dùng tên symbol  | Tỉ lệ khớp `explore` tăng **17.3% → 96.4%** (0% lệch trên tập đối chứng)         |
 | [**Business Flows**](#flows-giữ-thay-đổi-đi-đúng-luồng-nghiệp-vụ-thật)     | Call graph tĩnh dừng ở event, queue, UI và bài test  | **55 / 55** luồng production khớp sạch trên monorepo 39k file + cổng kiểm tra CI |
@@ -94,7 +95,7 @@ ngắn thời gian phát triển và giảm tải RAM/CPU trên máy.
 
 | Ứng dụng                                     | Cách RemGraph tham gia                                                                                                                                                                                     | Lệnh & góc nhìn dùng                                        |
 | :------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
-| **Coding với AI gọn context, không rò data** | Đưa vào model khung cấu trúc gọn, caller chính xác và flow đã kiểm chứng thay vì đổ file nghìn dòng. Giảm 61.2% API token (−80.9% token nội dung), tối ưu chi phí và chạy 100% cục bộ không rò rỉ dữ liệu. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
+| **Coding với AI gọn context, không rò data** | Đưa vào model khung cấu trúc gọn, caller chính xác và flow đã kiểm chứng thay vì đổ file nghìn dòng. Giảm tới 61.2% API token (đạt 12/12 trên cả 2 model), tối ưu chi phí và chạy 100% cục bộ không rò rỉ dữ liệu. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
 | **Knowledge base theo từng feature**         | Phát hiện chính xác feature hoặc flow nào bị thay đổi trên commit/PR, rồi chỉ kích hoạt làm mới tài liệu cho đúng phạm vi đó thay vì dựng lại toàn bộ repo.                                                | `flows touched`, `impact`, `explore`                        |
 | **Review local & review PR nhanh, gọn**      | Kiểm tra phạm vi ảnh hưởng, caller trực tiếp và các luồng nghiệp vụ liên quan trong vài mili giây ngay trên máy hoặc trong CI — nhanh, tiết kiệm và an toàn hơn để LLM tự đoán diff.                       | `callers`, `impact`, `flows touched --base origin/main`     |
 | **Thay thế công cụ agent memory**            | Lưu từ vựng đội ngũ trong `terms` và luồng nghiệp vụ trong `flows` để agent nắm ngay hành vi hệ thống từ lượt đầu, gắn chặt vào code thật thay vì bộ nhớ vector dễ lệch.                                   | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
@@ -330,47 +331,58 @@ Hướng dẫn: [Agents & IDEs](https://remgraph.xyz/vi/docs/guide/agents) ·
 
 ## Benchmarks <a href="https://remgraph.xyz/vi/benchmarks"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/vi/benchmarks%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Xem Benchmark tương tác trên remgraph.xyz" /></a>
 
-Đo kiểm qua 4 kho mã mở ghim commit (`fd`, `express`, `tokio` 93K LOC, `microsoft/TypeScript` 424K
-LOC) và một monorepo doanh nghiệp nội bộ 2.49M LOC (11,842 file mã nguồn, 273K node, 842K cạnh,
-không nằm trong dữ liệu pre-train), đối chiếu với `no-mcp` (`glob` + `rg` + `read`), CodeGraph TS
-([colbymchenry/codegraph](https://github.com/colbymchenry/codegraph), `v1.6.7`), CodeGraph Rust
-([sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust), `v0.57.1`) và Jakedismo
-([Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust), `1.0.0`).
+**Tiết kiệm tới 61.2% token so với `no-mcp`, đạt tỉ lệ pass 12/12 trên cả 2 model.**
+Đo bằng **Harbor 0.28.0** qua 12 bài toán tất định trên `sculta` (95.7K LOC Rust) và
+`enterprise-private` (monorepo 2.49M LOC TS/NestJS/React), đối chiếu **RemGraph** với
+`no-mcp` (mốc chuẩn 0%), [codebase-memory-mcp 0.13.0](https://github.com/DeusData/codebase-memory-mcp) (`CBM`),
+[oraios/serena 2.1.0](https://github.com/oraios/serena),
+[colbymchenry/codegraph 1.6.7](https://github.com/colbymchenry/codegraph) và
+[GitNexus 1.6.12](https://github.com/abhigyanpatwari/GitNexus) (kiểm toán chống rò rỉ `0/120`).
 
-### 1. Hiệu quả token AI agent thực tế (`o200k_base`, sandbox MCP cách ly, 0 rò rỉ tool)
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-benchmarks-dark.svg" />
+  <img src="../site/public/rem-graph-benchmarks-light.svg" width="960" alt="Benchmark Harbor 0.28.0: RemGraph tiết kiệm 52.6% token trên Gemini 4 Hydrogen High và 61.2% trên Gemini 4 Neon Medium với tỉ lệ pass 12/12, Recall@10 1.00/1.00, 0.00% drift, incremental sync 2.15 s và Peak RAM 1.31 GB trên 2.49M LOC." />
+</picture>
+</div>
 
-| Bộ benchmark                                                              | Chỉ số                         | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/vi/benchmarks) |  `no-mcp` (`rg`+`read`)  |  CodeGraph TS (`v1.6.7`)  | CodeGraph Rust (`v0.57.1`) |
-| :------------------------------------------------------------------------ | :----------------------------- | :---------------------------------------------------------------------------------------------------------------: | :----------------------: | :-----------------------: | :------------------------: |
-| **Monorepo nội bộ (2.49M LOC)**<br>_9 tác vụ: 3 Code · 3 Domain · 3 Flow_ | **Tỉ lệ đạt**                  |                                                     **9 / 9**                                                     |          8 / 9           |           6 / 9           |           9 / 9            |
-|                                                                           | **Tổng API token**             |                                             **78,281** _(**−61.2%**)_                                             |         201,603          |     267,352 _(3.4×)_      |      444,907 _(5.7×)_      |
-|                                                                           | **Token nội dung thực**        |                                             **34,624** _(**−80.9%**)_                                             |         181,449          |     238,621 _(6.9×)_      |     372,504 _(10.8×)_      |
-|                                                                           | **3 tác vụ Business Flow**     |                                           **23,349 tok** _(**−82.3%**)_                                           |       131,957 tok        |        198,776 tok        |        273,563 tok         |
-|                                                                           | **Ngữ cảnh thô (ký tự)**       |                                                     **87.1K**                                                     |     235.0K _(2.7×)_      |      440.1K _(5.1×)_      |      584.6K _(6.7×)_       |
-| **`tokio` công khai (93K LOC)**<br>_9 tác vụ: 6 Code · 3 Domain_          | **Đạt / API token**            |                                                 **9/9 · 63,017**                                                  |    9/9 · **52,158**¹     |       9/9 · 80,275        |       9/9 · 119,669        |
-|                                                                           | **Token nội dung / Ký tự thô** |                                             **27,663 · 45.3K ký tự**                                              |   46,465 · 40.2K ký tự   |   65,852 · 194.4K ký tự   |   81,233 · 176.2K ký tự    |
-| **Rà soát mã nguồn đa file**<br>_2.49M LOC, thang 10 điểm_                | **Chất lượng / API token**     |                                     **9.5/10 · 198,937**² _(100% đường dẫn)_                                      | 7.5/10 · 232,881 _(88%)_ | 9.5/10 · 319,437 _(100%)_ |      6.5/10 · 206,747      |
+<br />
 
-_¹ Trên repo mở quen thuộc (`tokio`), `no-mcp` không tốn MCP schema (`52.2K` vs `63.0K` tổng chưa cache). RemGraph vẫn gửi ít hơn 40.5% token nội dung thực (`27.7K` vs `46.5K`) trong ít turn hơn (`3` vs `4`). Sang monorepo nội bộ 2.49M LOC, `no-mcp` tăng 3.87× còn RemGraph chỉ tăng 1.24×._
-_² Đo khi bật Terms, Business Flows và Guard Hooks. Xem log chạy gốc và phương pháp đầy đủ tại [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison)._
+### Ma trận đối chiếu đầy đủ 6 arm
 
-### 2. Lập chỉ mục, độ trễ truy vấn, RAM & năng lực
+> **Chú thích:** `✅` Tốt nhất / chi phí thấp nhất trong hàng · `🔺` Chi phí cao nhất / chậm nhất / trượt trong hàng · `%` của agent biểu diễn mức chênh lệch so với `no-mcp` (`0.0%` mốc chuẩn; số âm = tiết kiệm).
 
-| Hạng mục                                          | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/vi/benchmarks) | CodeGraph TS (`v1.6.7`)            | CodeGraph Rust (`v0.57.1`)         | Jakedismo (`1.0.0`)         |
-| :------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------- | :--------------------------------- | :--------------------------------- | :-------------------------- |
-| **Runtime & dung lượng**                          | **Rust thuần · 61.3 MiB · 7.8 ms** khởi động                                                                      | Node 22 + WASM · 233.4 MiB · 74 ms | Rust thuần · 63.0 MiB · **7.1 ms** | Rust + SurrealKV · 62.6 MiB |
-| **Yêu cầu LLM / API ngoài**                       | **Không** (CPU cục bộ + tải model 32 MB)                                                                          | Không                              | Không                              | Có (truy vấn phụ thuộc LLM) |
-| **MCP `tools/list` schema (`o200k`)**             | **1,025 tok** (5 tool) / 1,197 (6 khi có flow)                                                                    | **465 tok** (1 tool)               | 1,378 tok (4 tool)                 | 940 tok (4 tool)            |
-| **Độ trễ `callers` / `impact` p50 (424K)**        | **13.7 ms / 15.9 ms** (**11–12 MiB** RSS)                                                                         | 94.8 ms / 94.7 ms (65–67 MiB)      | 125.9 ms / 128.4 ms (173 MiB)      | Phi tất định                |
-| **Độ trễ `node` / `search` p50 (424K)**           | **13.1 ms / 11.9 ms**                                                                                             | 118.9 ms / 93.0 ms                 | 29.3 ms / 29.1 ms                  | –                           |
-| **Độ trễ `explore` p50 (`--skeleton`)**           | **136 ms** (424K) · **18.9 ms** thư mục (2.49M)                                                                   | 511 ms (338 MiB RSS)               | 204 ms (177 MiB RSS)               | –                           |
-| **Cold index — `TypeScript` (424K LOC)**          | **17.9 s** (AST) / **22.0 s** (+sem, 624 MiB)                                                                     | 86.0 s (1.84 GiB RSS)              | **14.8 s** (chỉ AST, 507 MiB)      | **Quá giờ (>180 s)**        |
-| **Cold index — 2.49M LOC (Peak RAM · Thời gian)** | **1.09 GiB** · 157–195 s _(+100% semantic)_                                                                       | 5.62 GiB · **60.1 s** _(chỉ AST)_  | 1.53 GiB · 115.5 s _(chỉ AST)_     | Không hoàn thành            |
-| **Incremental `sync` (424K: 1 / 10 file)**        | **60–68 ms / 6.2 s** (522 MiB)                                                                                    | 173.7 s / **Quá giờ (>180 s)**     | 185 ms / 19.4 s (1.0 GiB)          | –                           |
-| **Đa worktree (`layer-lens`)**                    | **Có** (**8.1 s · +3.0 MiB**, nhỏ hơn 980×)                                                                       | Không (copy toàn bộ mỗi worktree)  | Không (copy toàn bộ mỗi worktree)  | Không                       |
-| **`terms`, `flows` & Guard Hooks**                | **Có** (17.3% → 96.4% hit, kiểm tra CI, 3 hook)                                                                   | Không                              | Không                              | Không                       |
-| **Độ khớp đồ thị `callers` (Jaccard)**            | **1.000** so với CodeGraph Rust (cả 4 repo mở)                                                                    | 0.498–0.942                        | 1.000 (chuẩn đối chiếu)            | –                           |
+| Chỉ số | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/vi/benchmarks) | `no-mcp` (mốc 0%) | CBM `0.13.0` | Serena `2.1.0` | CodeGraph `1.6.7` | GitNexus `1.6.12` |
+| :----- | :---------------------------------------------------------------------------------------------------------------: | :---------------: | :----------: | :------------: | :---------------: | :---------------: |
+| **Hydrogen High · 12 Bài toán** *(Pass · % · Token)* | ✅ **12/12 · −52.6%** *(4.05M)* | 12/12 · 0.0% *(8.55M)* | 12/12 · −14.9% *(7.27M)* | 12/12 · −6.0% *(8.03M)* | 12/12 · +7.0% *(9.15M)* | 🔺 12/12 · +20.5% *(10.30M)* |
+| &nbsp;&nbsp;↳ `sculta` *(6 bài Rust · Lượt · Wall)* | ✅ **6/6 · −40.6%** · 9.8T · 226.8s | 6/6 · 0.0% · 10.8T · 265.6s | 6/6 · +10.8% · 12.7T · 379.5s | 6/6 · +23.3% · 12.8T · 492.8s | 6/6 · +40.6% · 13.0T · 449.1s | 🔺 6/6 · +48.1% · 14.3T · 393.9s |
+| &nbsp;&nbsp;↳ `enterprise-private` *(6 bài TS · Lượt · Wall)* | ✅ **6/6 · −58.9%** · 11.2T · 248.1s | 6/6 · 0.0% · 17.7T · 470.0s | 6/6 · −28.5% · 14.0T · 418.2s | 6/6 · −21.5% · 14.0T · 520.7s | 6/6 · −10.8% · 13.8T · 360.9s | 🔺 6/6 · +5.8% · 15.2T · 401.8s |
+| **Neon Medium · 12 Bài toán** *(Pass · % · Token)* | ✅ **12/12 · −61.2%** *(0.92M)* | 12/12 · 0.0% *(2.37M)* | 12/12 · +30.9% *(3.11M)* | 🔺 11/12 · +29.4% *(3.07M)* | 🔺 11/12 · +13.4% *(2.69M)* | 🔺 12/12 · +66.4% *(3.95M)* |
+| &nbsp;&nbsp;↳ `sculta` *(6 bài Rust · Lượt · Wall)* | ✅ **6/6 · −63.1%** · 6.5T · 310.0s | 6/6 · 0.0% · 6.2T · 237.3s | 6/6 · +27.8% · 9.5T · 385.9s | 6/6 · +10.3% · 9.2T · 387.6s | 6/6 · +0.6% · 7.8T · 318.7s | 🔺 6/6 · +76.9% · 10.0T · 461.4s |
+| &nbsp;&nbsp;↳ `enterprise-private` *(6 bài TS · Lượt · Wall)* | ✅ **6/6 · −59.2%** · 5.7T · 237.7s | 6/6 · 0.0% · 7.7T · 290.5s | 6/6 · +34.3% · 8.2T · 341.5s | 🔺 5/6 · +49.8% · 9.2T · 422.5s | 🔺 5/6 · +27.1% · 7.5T · 290.8s | 🔺 6/6 · +55.2% · 8.8T · 337.1s |
+| **Trụ cột 2 · `sculta` Edge F1** *(P / R)* | ✅ **0.97** *(1.00 / 0.95)* | — | ✅ 0.97 *(1.00 / 0.95)* | 0.92 *(0.94 / 0.89)* | ✅ 0.97 *(0.95 / 1.00)* | 🔺 0.67 *(0.95 / 0.51)* |
+| **Trụ cột 2 · `enterprise` Edge F1** *(P / R)* | ✅ **0.89** *(0.85 / 0.94)* | — | 0.69 *(0.74 / 0.65)* | 🔺 0.65 *(0.81 / 0.55)* | ✅ 0.89 *(0.85 / 0.94)* | 0.80 *(0.69 / 0.94)* |
+| **Trụ cột 2 · Truy xuất Recall@10** *(sculta / ent)* | ✅ **1.00 / 1.00** *(R@5: 0.95 / 0.85)* | 0.83 / 0.47 | 🔺 0.48 / 0.00 | 0.75 / 0.23 | 0.80 / 0.77 | 🔺 0.75 / 0.00 |
+| **Trụ cột 2 · Post-Edit Drift %** *(sculta / ent)* | ✅ **0.00% / 0.00%** | — | ✅ 0.00% / 0.00% | 33.3% / 0.00% | 🔺 33.3% / 33.3% | 33.3% / 0.00% |
+| **Trụ cột 1 · Cold Index** *(sculta / ent)* | 3.88 s / 149.6 s | N/A | ✅ **3.59 s / 48.15 s** | 14.58 s / 202.8 s | 4.46 s / 115.6 s | 🔺 253.3 s / 295.3 s |
+| **Trụ cột 1 · Incremental Sync** *(sculta / ent)* | ✅ **371 ms / 2.15 s** | N/A | 3.26 s / 53.16 s | 1.88 s / 45.65 s | 890 ms / 28.97 s | 🔺 53.23 s / 243.76 s |
+| **Trụ cột 1 · Peak RAM / RSS** *(sculta / ent)* | ✅ **301.6 MB / 1.31 GB** | N/A | 235.1 MB / 2.81 GB | 271.4 MB / 6.10 GB | 807.3 MB / 5.05 GB | 🔺 1.74 GB / 6.25 GB |
+| **Trụ cột 1 · Chi phí MCP Schema** *(`o200k`)* | ✅ **1,556 tok** *(6 tools)* | 0 tok *(no MCP)* | 6,380 tok *(17 tools)* | 8,007 tok *(22 LSP)* | 2,999 tok *(8 tools)* | 🔺 16,670 tok *(17 tools)* |
 
-Biểu đồ tương tác và phân tách tác vụ:
+<details>
+<summary>Cấu hình Harbor 0.28.0, thông số kho mã nguồn &amp; đánh đổi minh bạch</summary>
+
+- **Harness & kiểm toán chống rò rỉ:** Chạy qua **Harbor 0.28.0** (`LocalMacEnvironment`, cô lập `HOME` và `mcp_config.json` riêng cho từng trial, tổng 144 trial trên 2 model). Script verifier tự động kiểm chứng tên symbol, file caller và luồng thực thi trong `answer.json`. Kiểm toán chống rò rỉ: `0/120` trial đối thủ và `no-mcp` truy cập `.rem-graph/` hoặc `docs/remgraph/`.
+- **Hai kho mã nguồn:**
+  - `sculta` (`wrong-nebula/sculta`): 300 file, ~95.7K LOC Rust workspace (30 terms, 8 flows; 6 bài toán tất định).
+  - `enterprise-private`: 15,178 file, ~2.49M LOC monorepo nội bộ TypeScript/NestJS/React (302 terms, 83 flows; 6 bài toán tất định).
+- **Đánh đổi minh bạch:**
+  - **Thời gian Cold Index:** `CBM 0.13.0` (`48.15 s`) và `CodeGraph 1.6.7` (`115.6 s`) lập chỉ mục lạnh nhanh hơn trên `enterprise-private` vì không tạo vector ngữ nghĩa offline. RemGraph (`149.6 s`) dựng đồng thời đồ thị đầy đủ và vector ngữ nghĩa trên CPU, đổi lại nhanh hơn **13×–113×** ở incremental sync (`2.15 s` so với `28.97 s – 243.76 s`) với Peak RAM chỉ **1.31 GB**.
+  - **Thời gian wall trên `sculta` (Neon Medium):** `no-mcp` kết thúc nhanh hơn (`237.3 s` so với `310.0 s`) với số lượt ít hơn nhẹ (`6.2T` so với `6.5T`), nhưng RemGraph cắt giảm tới **63.1%** tổng token (`452.8K` so với `1.23M`).
+
+</details>
+
+Biểu đồ tương tác, chuyển đổi model và chi tiết 12 bài toán:
 [remgraph.xyz/vi/benchmarks](https://remgraph.xyz/vi/benchmarks) · Phương pháp đầy đủ và dữ liệu
 gốc: [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison).
 
