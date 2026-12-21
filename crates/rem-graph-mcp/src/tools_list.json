@@ -44,7 +44,7 @@
   },
   {
     "name": "rem_graph_callers",
-    "description": "Direct call/ref callers of <symbol> (omits import-only files by default). Use rem_graph_explore for flows.",
+    "description": "Direct call/ref callers of <symbol> (omits import-only files by default).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -82,7 +82,7 @@
   },
   {
     "name": "rem_graph_callees",
-    "description": "Direct callees of <symbol>. Use rem_graph_explore for cross-file flows.",
+    "description": "Direct callees of <symbol>.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -222,7 +222,7 @@
   },
   {
     "name": "rem_graph_explore",
-    "description": "Call paths or area overview in one capped call. skeleton omits source—follow with batch rem_graph_node(symbols: [...]); full is Read-equivalent verbatim source (do not re-open).",
+    "description": "Call paths or area overview in one capped call. skeleton omits source; full includes verbatim source (do not re-open). Read bodies via batch rem_graph_node(symbols: [...]).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -362,7 +362,7 @@
   },
   {
     "name": "rem_graph_semantic",
-    "description": "Locate code by meaning when names are unknown. Returns paths, ranges, and symbols (no graph); read bodies via batch rem_graph_node(symbols: [...]) or paths via rem_graph_explore.",
+    "description": "Locate code by meaning when names are unknown. Returns paths, ranges, and symbols (no graph). Read bodies via batch rem_graph_node(symbols: [...]).",
     "inputSchema": {
       "type": "object",
       "properties": {

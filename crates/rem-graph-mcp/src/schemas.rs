@@ -205,6 +205,7 @@ fn visible_tool_definitions_with_allow(
     options: ToolSurfaceOptions,
 ) -> Value {
     let cached = tool_definitions_cached();
+    let node_visible = is_tool_listed("node", allow, options.include_flow);
     let mut visible = Vec::with_capacity(cached.len());
     for tool in cached {
         let name = tool
@@ -213,7 +214,15 @@ fn visible_tool_definitions_with_allow(
             .map(short_name)
             .unwrap_or("");
         if is_tool_listed(name, allow, options.include_flow) {
-            visible.push(tool.clone());
+            let mut definition = tool.clone();
+            if !node_visible
+                && let Some(text) = tool["description"].as_str()
+                && let Some(base) =
+                    text.strip_suffix(" Read bodies via batch rem_graph_node(symbols: [...]).")
+            {
+                definition["description"] = Value::from(base);
+            }
+            visible.push(definition);
         }
     }
     let defs = Value::Array(visible);

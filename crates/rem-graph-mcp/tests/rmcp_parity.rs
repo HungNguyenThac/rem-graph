@@ -14,6 +14,72 @@ use explore_env::{ExploreModeEnvGuard, lock_env};
 use parity::{GOLDEN_FIXTURES, assert_parity, load_golden, run_rmcp_stdio, setup_mini_project};
 
 #[test]
+fn instructions_route_by_intent_and_follow_the_session() {
+    let _env = lock_env();
+    let project = setup_mini_project();
+    let key = "REM_GRAPH_MCP_TOOLS";
+    let previous = std::env::var_os(key);
+    let session = |tools: &str| {
+        // SAFETY: all tests in this binary hold the same environment lock.
+        unsafe { std::env::set_var(key, tools) };
+        let init = run_rmcp_stdio(project.path(), load_golden("initialize").0);
+        let list = run_rmcp_stdio(project.path(), load_golden("tools_list").0);
+        (
+            init["result"]["instructions"].clone(),
+            list["result"]["tools"].clone(),
+        )
+    };
+    let all = "search,node,callers,explore,semantic,flow";
+    let full = session(all);
+    let reduced = session("search");
+    let locators = session("search,semantic,explore,callers,callees");
+    let again = session(all);
+    // SAFETY: still holding the environment lock.
+    unsafe {
+        match previous {
+            Some(value) => std::env::set_var(key, value),
+            None => std::env::remove_var(key),
+        }
+    }
+    assert_eq!(full, again);
+    let guide = full.0.as_str().unwrap();
+    for (example, intent, tool) in [
+        ("Where is parseTide defined?", "Locate by name", "search"),
+        (
+            "Show the parseTide implementation",
+            "Read a function body",
+            "node",
+        ),
+        ("Who calls parseTide?", "Direct callers", "callers"),
+        ("Map src/ocean", "Area structure", "explore"),
+        ("Where are waves smoothed?", "Find by meaning", "semantic"),
+        (
+            "Outline the declared buoy deployment",
+            "Declared business flow",
+            "flow",
+        ),
+    ] {
+        assert!(
+            guide
+                .lines()
+                .any(|line| line.contains(intent) && line.contains(&format!("`rem_graph_{tool}`"))),
+            "{example}"
+        );
+    }
+    let text = reduced.0.as_str().unwrap();
+    println!("{text}");
+    assert!(text.contains("Locate by name") && text.contains("rem_graph_search"));
+    assert!(text.contains("Use Read or `rg` for unsupported languages"));
+    assert_eq!(reduced.1.as_array().unwrap().len(), 1);
+    assert_eq!(reduced.1[0]["name"], "rem_graph_search");
+    for hidden in ["node", "callers", "explore", "semantic", "flow"] {
+        assert!(!text.contains(&format!("rem_graph_{hidden}")));
+    }
+    assert!(!locators.1.to_string().contains("rem_graph_node"));
+    assert!(again.1.to_string().contains("rem_graph_node(symbols:"));
+}
+
+#[test]
 fn all_16_golden_fixtures_reach_parity_over_rmcp_stdio() {
     let _env = lock_env();
     let project = setup_mini_project();
