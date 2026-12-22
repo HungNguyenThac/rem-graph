@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { canonicalPath, declaresFlows, initializedRoot, isIndexed } from "./project.mjs";
+import { canonicalPath, declaresFlows, holdsCode, initializedRoot, isIndexed } from "./project.mjs";
 import { checkDisplay, displayCall, loadGuarded, mcpCall, outlineDeadline } from "./read.mjs";
 import {
   CODE_EXTENSIONS,
@@ -212,13 +212,23 @@ function allowedListing(rawPath, cwd, root) {
   ) {
     return true;
   }
-  return Boolean(rel) && !isIndexed(rel, root);
+  if (rel && !isIndexed(rel, root)) return true;
+  return isDirectory(target) && !holdsCode(rel, root);
 }
 
 // A file name or glob whose extension no RemGraph parser reads.
 function globIsUnindexed(glob) {
   const extensions = /\.\{?([\w,]+)\}?$/.exec(glob)?.[1].split(",");
   return Boolean(extensions) && !extensions.some((ext) => CODE_EXTENSION.test(ext));
+}
+
+// The same for a glob matched against whole names: `Makefile` or `migrations` spelled in full, and
+// dotfiles (`.env*`), are no source file either.
+function nameIsUnindexed(glob) {
+  const base = glob.split("/").pop();
+  return (
+    globIsUnindexed(glob) || /^[\w-]+$/.test(base) || (/^\.\w/.test(base) && !CODE_FILE.test(base))
+  );
 }
 
 // Free text or an upper-case code (`MAP-REG-01`): never a symbol, field or file name.
@@ -307,11 +317,26 @@ function keepsFewLines(next) {
   const { name, args } = program(next);
   if (name === "wc") return true;
   if (name !== "head" && name !== "tail") return false;
-  const count = /(?:^|\s)(?:-n\s*|--lines[= ]|-)(\d+)(?=\s|$)/.exec(args.join(" "))?.[1];
-  return (
-    Number(count ?? 10) <= MAX_LITERAL_LINES && !args.some((a) => /^(?:-c|--bytes|\+)/.test(a))
-  );
+  let count = "10";
+  for (let i = 0; i < args.length; i += 1) {
+    // Bytes do not bound lines, and `+N` prints everything from line N.
+    if (/^(?:--bytes|-[a-z]*c|\+)/.test(args[i])) return false;
+    const lines = /^(?:--lines(?:=|$)|-[qvz]*n|-(?=\d))(.*)$/.exec(args[i]);
+    if (lines) count = lines[1] || (args[++i] ?? "");
+  }
+  // `head -n -5` prints all but five lines; `tail -n -5` prints five.
+  const shown = name === "tail" ? count.replace(/^-/, "") : count;
+  return /^\d+$/.test(shown) && Number(shown) <= MAX_LITERAL_LINES;
 }
+
+const GLOB = /[*?[{]/;
+
+// `src/pay` for `src/pay/*.ts`: the part of a glob that names a directory.
+const globDirectory = (glob) =>
+  glob
+    .slice(0, glob.search(GLOB))
+    .replace(/[^/]*$/, "")
+    .replace(/\/$/, "");
 
 const isDirectory = (path) =>
   Boolean(path && statSync(path, { throwIfNoEntry: false })?.isDirectory());
@@ -325,11 +350,9 @@ function searchesSourceTree(rawPath, cwd, root) {
   const rel = relative(root, target).replaceAll("\\", "/");
   if (rel.startsWith("..") || isAbsolute(rel)) return false;
   if (rel && !isIndexed(rel, root)) return false;
-  try {
-    return statSync(target).isDirectory();
-  } catch {
-    return /[*?{]/.test(expanded) && !globIsUnindexed(expanded);
-  }
+  if (existsSync(target)) return isDirectory(target) && holdsCode(rel, root);
+  if (!GLOB.test(expanded) || globIsUnindexed(expanded)) return false;
+  return holdsCode(globDirectory(rel), root);
 }
 
 const DEFINITION =
@@ -338,31 +361,43 @@ const NOISE =
   /^(?:export|default|async|await|public|private|protected|static|readonly|abstract|return|import|from|new|this|void|get|set|test|tests|spec|src)$/i;
 const SYMBOL_SHAPE = /[a-z\d][A-Z]|\w_\w|^[A-Z]{2,}[a-z]/;
 
-// The names and plain words a search pattern looks for, without its regex syntax.
+// The names and plain words a search pattern looks for, without its regex syntax. `apart`: some
+// alternative (`a|b`) holds only plain words, so a name in another one does not cover it.
 function searchTerms(patterns) {
   const names = new Set();
   const words = new Map();
   let defines = false;
-  for (const pattern of patterns) {
+  let apart = false;
+  for (const pattern of patterns.flatMap((p) => p.normalize("NFC").split(/\\?\|/))) {
+    let named = false;
+    let worded = false;
     const text = pattern
       .replace(/\[(\w)(\w)\]/g, (_, x, y) =>
         x.toLowerCase() === y.toLowerCase() ? y.toLowerCase() : " ",
       )
       .replace(/\[[^\]]*\]|\{\d+(?:,\d*)?\}|\\[bBsSdDwW]/g, " ")
       .replace(/\\(.)/g, "$1");
-    for (const token of text.split(/[^\w$]+/)) {
+    // Vietnamese words are syllables, often of two letters ("an toàn").
+    const minLength = /[^\0-\x7f]/.test(text) ? 2 : 3;
+    for (const token of text.split(/[^\p{L}\p{M}\p{N}_$]+/u)) {
       if (DEFINITION.test(token)) defines = true;
-      else if (token.length < 3 || /^\d/.test(token) || NOISE.test(token)) continue;
-      else if (SYMBOL_SHAPE.test(token)) names.add(token);
-      else if (!words.has(token.toLowerCase())) words.set(token.toLowerCase(), token);
+      else if (token.length < minLength || /^\d/.test(token) || NOISE.test(token)) continue;
+      else if (SYMBOL_SHAPE.test(token)) {
+        names.add(token);
+        named = true;
+      } else {
+        if (!words.has(token.toLowerCase())) words.set(token.toLowerCase(), token);
+        worded = true;
+      }
     }
+    apart ||= worded && !named;
   }
-  return { names: [...names], words: [...words.values()], defines };
+  return { names: [...names], words: [...words.values()], defines, apart };
 }
 
 // `initialize` → "Tool selection by intent", applied to what a blocked command was looking for.
 function route({ patterns = [], target, listing = false }, root) {
-  const { names, words, defines } = searchTerms(patterns);
+  const { names, words, defines, apart } = searchTerms(patterns);
   const terms = [...names, ...words];
   if (!terms.length) {
     const dir = target && relative(root, target).replaceAll("\\", "/");
@@ -370,13 +405,15 @@ function route({ patterns = [], target, listing = false }, root) {
       ? mcpCall("explore", { query: `${dir}/` })
       : "`rem_graph_search` with a name, or `rem_graph_explore` with a directory";
   }
-  if (terms.length === 1) {
+  // Words around one known name (`await createPayment(order`) only describe its use.
+  if (terms.length === 1 || (names.length === 1 && !apart)) {
     const search = mcpCall("search", { query: terms[0] });
     if (!names.length || defines || listing) return search;
     return `${mcpCall("callers", { symbol: names[0] })} for who uses it, or ${search} for where it is`;
   }
-  if (names.length > 1) {
-    const longest = names.toSorted((x, y) => y.length - x.length).slice(0, 4);
+  if (names.length === 1) return mcpCall("explore", { query: terms.slice(0, 4).join(" ") });
+  if (names.length) {
+    const longest = [...names].sort((x, y) => y.length - x.length).slice(0, 4);
     return mcpCall("explore", { query: names.filter((n) => longest.includes(n)).join(" ") });
   }
   const query = terms.slice(0, 6).join(" ");
@@ -399,7 +436,7 @@ function searchReason(name, args, { piped, inputFiles, next }, dir, root) {
   const { globs, types } = search;
   if (
     (globs.length || types.length) &&
-    globs.every(globIsUnindexed) &&
+    globs.every(nameIsUnindexed) &&
     types.every((type) => UNINDEXED_TYPES.has(type))
   ) {
     return null;
@@ -443,8 +480,18 @@ function searchReason(name, args, { piped, inputFiles, next }, dir, root) {
 function findReason(args, dir, root) {
   const firstTest = args.findIndex((a) => /^[-(!]/.test(a));
   const starts = firstTest < 0 ? args : args.slice(0, firstTest);
-  const wanted = args.filter((_, i) => /^-i?(?:name|path|wholename)$/.test(args[i - 1] ?? ""));
-  if (wanted.length && wanted.every(globIsUnindexed)) return null;
+  // What `find` leaves out (`-not -path x`, `-path x -prune`) is not what it looks for.
+  const wanted = args.filter(
+    (_, i) =>
+      /^-i?(?:name|path|wholename)$/.test(args[i - 1] ?? "") &&
+      !/^(?:!|-not)$/.test(args[i - 2] ?? "") &&
+      args[i + 1] !== "-prune",
+  );
+  const unindexed = (value) =>
+    /^-i?name$/.test(args[args.indexOf(value) - 1])
+      ? nameIsUnindexed(value)
+      : globIsUnindexed(value);
+  if (wanted.length && wanted.every(unindexed)) return null;
   const tree = (starts.length ? starts : ["."]).find((p) => !allowedListing(p, dir, root));
   if (tree === undefined) return null;
   const patterns = wanted.map((p) => p.replace(/\.\w+$/, ""));
@@ -470,14 +517,36 @@ function listReason(args, dir, root) {
     : blocked("Listing", route({ target: resolveFrom(tree, dir) }, root));
 }
 
-const isInPlace = (args) => args.some((a) => /^-[a-z0-9]*i/.test(a) || a === "--in-place");
+// Flags that may share a cluster with the in-place one (`sed -Ei`, `perl -0pi`).
+const IN_PLACE = {
+  sed: /^(?:-[Enrsuz]*[iI]|--in-place(?:=|$))/,
+  perl: /^-[acFlnpsuwW\d]*i/,
+  ruby: /^-[alnpswW\d]*i/,
+};
 
-// A command that may change source: the index is stale for whatever runs after it.
-function editsSource({ name, args, outputFiles }) {
+function editsInPlace({ name, args }) {
+  if (name === "awk" || name === "gawk")
+    return args.some((a, i) => a === "-i" && args[i + 1] === "inplace");
+  return Object.hasOwn(IN_PLACE, name) && args.some((a) => IN_PLACE[name].test(a));
+}
+
+// A command that may change indexed source: the index is stale for whatever runs after it.
+function editsSource(segment, piped, dir, root) {
+  const { name, args, outputFiles } = segment;
   if (name === "apply_patch" || name === "patch") return true;
-  if (["sed", "perl", "ruby"].includes(name) && isInPlace(args)) return true;
-  if (name === "git" && args.includes("apply")) return true;
-  return [...outputFiles, ...(name === "tee" ? args : [])].some((f) => CODE_FILE.test(f));
+  if (name === "git") {
+    const { sub, subArgs } = parseGitCommand(args, dir, root);
+    return sub === "apply" && !subArgs.some((a) => /^--(?:check|stat|numstat|summary)$/.test(a));
+  }
+  const inPlace = editsInPlace(segment);
+  // The files come from `xargs` or a variable, so they are not known here.
+  if (inPlace && (piped || args.some((a) => a.startsWith("$")))) return true;
+  return [...outputFiles, ...(inPlace || name === "tee" ? args : [])].some((file) => {
+    if (!CODE_FILE.test(file)) return false;
+    const target = resolveFrom(file, dir);
+    const rel = target && relative(root, target).replaceAll("\\", "/");
+    return Boolean(rel) && !rel.startsWith("..") && !isAbsolute(rel) && isIndexed(rel, root);
+  });
 }
 
 const REM_GRAPH_VALUE_FLAGS = new Set(["-p", "--path", "--max-files", "--max-chars"]);
@@ -584,7 +653,7 @@ export function checkGrepTool(toolInput, cwd, root) {
   const resolvedRoot = initializedRoot(cwd, root);
   if (!resolvedRoot) return null;
   if (!toolInput || typeof toolInput !== "object") return null;
-  if (toolInput.glob && globIsUnindexed(String(toolInput.glob))) return null;
+  if (toolInput.glob && nameIsUnindexed(String(toolInput.glob))) return null;
   if (toolInput.type && UNINDEXED_TYPES.has(String(toolInput.type))) return null;
   const pattern = String(toolInput.pattern ?? toolInput.Query ?? "");
   if (!pattern || LITERAL_TEXT.test(pattern)) return null;
@@ -615,19 +684,32 @@ function displayReason({ name, args, inputFiles, outputFiles }, next, dir, root,
   const consumer = next?.piped ? program(next).name : null;
   // `sed … file | rg x` prints what `rg x file` would.
   if (SEARCHERS.has(consumer) || consumer === "wc") return null;
-  const sources = [...args, ...inputFiles]
-    .flatMap(expandBraces)
+  const operands = [...args, ...inputFiles].flatMap(expandBraces);
+  const sources = operands
     .filter((a) => CODE_FILE.test(a))
     .map((a) => loadGuarded(a, dir, root))
     .filter((file) => file && isIndexed(file.relPath, root));
-  if (!sources.length) {
+  // The shell expands `src/*.ts` after this check, to any number of files.
+  // A `sed` or `awk` script can look like a glob, so those need a source extension.
+  const glob = operands.find(
+    (a) =>
+      /[*?[]/.test(a) &&
+      (CODE_FILE.test(a) || (DISPLAY.has(name) && a.includes("/"))) &&
+      searchesSourceTree(a, dir, root),
+  );
+  if (!sources.length && !glob) {
     if (consumer || name === "awk") return null;
     return checkDisplay(name, args, inputFiles, dir, root, deadline);
   }
-  const call =
-    sources.length === 1
-      ? displayCall(name, args, sources[0])
-      : mcpCall("node", { symbols: sources.slice(0, 10).map((f) => `${f.relPath}#<symbol>`) });
+  let call;
+  if (glob) {
+    const target = resolveFrom(globDirectory(expandHome(glob)) || ".", dir);
+    call = route({ target }, root);
+  } else if (sources.length === 1) {
+    call = displayCall(name, args, sources[0]);
+  } else {
+    call = mcpCall("node", { symbols: sources.slice(0, 10).map((f) => `${f.relPath}#<symbol>`) });
+  }
   return `${name} on indexed source: read it through RemGraph. Make this ONE call: ${call}. Files edited since the last sync: the Read tool, or \`rg\` on that file.`;
 }
 
@@ -674,10 +756,11 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
       dir = resolveCd(segment.args, dir, resolvedRoot);
       continue;
     }
-    if (editsSource(segment)) {
+    if (editsSource(segment, tokens.piped, dir, resolvedRoot)) {
       edited = true;
       continue;
     }
+    if (editsInPlace(segment)) continue;
     const reason = segmentReason(tokens, all[index + 1], {
       dir,
       root: resolvedRoot,

@@ -23,16 +23,16 @@
 
 该守卫执行 MCP 服务器 `initialize` 指令中的同一策略：查找与追踪已索引代码时先用 RemGraph，再用 Shell。每次拦截只给出**一个**应执行的调用，参数取自被拦截的命令：
 
-| 命令想找的内容               | 建议的调用                                                                                                      |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 多个普通词（业务流程或行为） | 项目声明了 flow 时用 `rem_graph_flow`（`detail: "outline"`）；无明确匹配或未声明 flow 时用 `rem_graph_semantic` |
-| 单个符号                     | `rem_graph_callers`，或用 `rem_graph_search` 定位                                                               |
-| 声明、单词或文件名           | `rem_graph_search`                                                                                              |
-| 2–4 个名称，或一个目录       | `rem_graph_explore`                                                                                             |
-| 源码文件或行区间             | 对同一文件与行区间使用 `rem_graph_node`；多个文件时用一次 `symbols` 批量调用                                    |
+| 命令想找的内容                 | 建议的调用                                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| 多个普通词（业务流程或行为）   | 项目声明了 flow 时用 `rem_graph_flow`（`detail: "outline"`）；无明确匹配或未声明 flow 时用 `rem_graph_semantic` |
+| 单个符号（可带其他词）         | `rem_graph_callers`，或用 `rem_graph_search` 定位                                                               |
+| 声明、单词或文件名             | `rem_graph_search`                                                                                              |
+| 2–4 个名称或备选项，或一个目录 | `rem_graph_explore`                                                                                             |
+| 源码文件或行区间               | 对同一文件与行区间使用 `rem_graph_node`；多个文件时用一次 `symbols` 批量调用                                    |
 
-- **在已索引代码上拦截**：针对目录或 glob 的 `rg`、递归 `grep`、`git grep` 与 `Grep` 工具；`find`、`rg --files`、`git ls-files` 以及目录上的 `ls`；`cat`、`head`、`tail`、`less`、`more`、`nl`、`bat`、`sed`、`awk` 输出源码文件（**无论大小**）。全仓库 `git diff` 与大于 5 的 `git diff -U` 同样拦截。
-- **留给 Shell**：字面文本（`rg -F` 搜索短语或大写编码，或仅输出文件名/计数、或经 `head`/`tail` 限制在 80 行以内的任意 `rg -F`），这也是 RemGraph 未命中时的后备方式；在已定位文件内搜索；RemGraph 不索引的扩展名；对具体文件的 `ls`、`ls -d` 与项目根目录；经 `rg`/`grep`/`wc` 过滤的源码；以及同一命令中位于源码修改之后的查询，因为此时索引已过期。
+- **在已索引代码上拦截**：针对目录或 glob 的 `rg`、递归 `grep`、`git grep` 与 `Grep` 工具；`find`、`rg --files`、`git ls-files` 以及目录上的 `ls`；`cat`、`head`、`tail`、`less`、`more`、`nl`、`bat`、`sed`、`awk` 输出源码文件或匹配源码的 glob（**无论大小**）。全仓库 `git diff` 与大于 5 的 `git diff -U` 同样拦截。
+- **留给 Shell**：字面文本（`rg -F` 搜索短语或大写编码，或仅输出文件名/计数、或经 `head`/`tail` 限制在 80 行以内的任意 `rg -F`），这也是 RemGraph 未命中时的后备方式；在已定位文件内搜索；RemGraph 不索引的扩展名、不含源码的目录，以及用 `find` 查找点文件或无扩展名的完整名称（`Makefile`）；对具体文件的 `ls`、`ls -d` 与项目根目录；经 `rg`/`grep`/`wc` 过滤的源码；以及同一命令中位于已索引源码修改之后的查询，因为此时索引已过期。判断目录是否含源码时最多读取 2,000 个条目，更大的目录树视为含源码。
 - **组合命令**：长命令中某个查询被拦截时，提示会说明整条命令均未执行，便于重新发送其余部分。
 - **`rem_graph_explore`**：单个名称转到 `rem_graph_node` 或 `rem_graph_callers`；超过四个名称转到一次 `rem_graph_node` 批量调用。任何语言的问句均放行。
 - **`rem_graph_semantic`**：只返回位置，因此非零 `maxSnippetLines`（CLI：`--max-snippet-lines`）会被拦截；用一次 `rem_graph_node` 批量调用读取其返回的名称。

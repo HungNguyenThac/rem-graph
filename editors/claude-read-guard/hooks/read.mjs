@@ -293,9 +293,10 @@ function shownRange(name, args, lines) {
         to === "$" ? Math.max(1, total - start + 1) : Math.max(1, Number(to) - start + 1),
       ];
     });
-    // ponytail: several ranges are measured as one block at the first start; sum each if that misjudges.
+    // ponytail: several ranges are measured as one block at the lowest start; sum each if that misjudges.
+    const first = Math.min(...ranges.map(([start]) => start));
     const last = Math.max(...ranges.map(([start, length]) => start + length - 1));
-    return [ranges[0][0], ranges.reduce((sum, [, length]) => sum + length, 0), last];
+    return [first, ranges.reduce((sum, [, length]) => sum + length, 0), last];
   }
   return [1, null];
 }
@@ -303,7 +304,12 @@ function shownRange(name, args, lines) {
 /** The `rem_graph_node` call that returns what a display command would print from `file`. */
 export function displayCall(name, args, { relPath, lines }) {
   const [start, limit, last] = shownRange(name, args, lines) ?? [1, null];
-  const end = Math.min(lines.length, last ?? (limit === null ? Infinity : start + limit - 1));
+  // Lines past the end do not exist: the symbol map says where the code is.
+  if (start > lines.length && lines.length) {
+    return mcpCall("node", { file: relPath, symbolsOnly: true });
+  }
+  const wanted = last ?? (limit === null ? Infinity : start + limit - 1);
+  const end = Math.max(start, Math.min(lines.length, wanted));
   const whole = start === 1 && end >= lines.length;
   return mcpCall("node", { file: whole ? relPath : `${relPath}:${start}-${end}` });
 }

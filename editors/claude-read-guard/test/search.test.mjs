@@ -150,6 +150,7 @@ function project(t, { flows = false } = {}) {
   writeFileSync(join(root, "src/pay/a.ts"), "export const a = 1;\n".repeat(300));
   writeFileSync(join(root, "src/pay/b.ts"), "export const b = 1;\n");
   writeFileSync(join(root, "AGENTS.md"), "# Rules\n" + "rule\n".repeat(300));
+  writeFileSync(join(root, "guide.md"), "# Guide\n" + "line\n".repeat(300));
   if (flows) {
     writeFileSync(join(root, ".rem-graph/config.toml"), '[flows]\ndir = "docs/flows"\n');
     writeFileSync(join(root, "docs/flows/pay.json"), "{}");
@@ -180,6 +181,8 @@ test("a blocked lookup names the one call its intent maps to", async (t) => {
       { query: "createPayment settlePayment" },
     ],
     ["ls src/pay", "rem_graph_explore", { query: "src/pay/" }],
+    // Leaving names out is still a listing of the rest.
+    ["rg --files src | rg --invert-match legacy", "rem_graph_explore", { query: "src/" }],
     ["rg --files src/pay | sort", "rem_graph_explore", { query: "src/pay/" }],
     // Behavior without a name.
     ["rg -i 'refund|settle' src", "rem_graph_semantic", { query: "refund settle" }],
@@ -187,6 +190,33 @@ test("a blocked lookup names the one call its intent maps to", async (t) => {
     ["head -n 20 src/pay/a.ts", "rem_graph_node", { file: "src/pay/a.ts:1-20" }],
     ["sed -n '18,36p;94,133p' src/pay/a.ts", "rem_graph_node", { file: "src/pay/a.ts:18-133" }],
     ["cat src/pay/b.ts", "rem_graph_node", { file: "src/pay/b.ts" }],
+    ["sed -n '94,133p;18,36p' src/pay/a.ts", "rem_graph_node", { file: "src/pay/a.ts:18-133" }],
+    // Never a reversed or empty range, which `node` would read as part of the path.
+    [
+      "sed -n '900,950p' src/pay/a.ts",
+      "rem_graph_node",
+      { file: "src/pay/a.ts", symbolsOnly: true },
+    ],
+    ["sed -n '290,950p' src/pay/a.ts", "rem_graph_node", { file: "src/pay/a.ts:290-300" }],
+    ["head -n 0 src/pay/a.ts", "rem_graph_node", { file: "src/pay/a.ts:1-1" }],
+    // A glob is any number of files.
+    ["cat src/pay/*.ts", "rem_graph_explore", { query: "src/pay/" }],
+    ["cat src/pay/*", "rem_graph_explore", { query: "src/pay/" }],
+    ["cd src && head -n 5 pay/*.ts", "rem_graph_explore", { query: "src/pay/" }],
+    // Words around one known name describe its use; an alternative is a second target.
+    [
+      String.raw`rg 'await createPayment\(order' src`,
+      "rem_graph_callers",
+      { symbol: "createPayment" },
+    ],
+    ["rg 'function createPayment.*order' src", "rem_graph_search", { query: "createPayment" }],
+    ["rg 'createPayment|refund' src", "rem_graph_explore", { query: "createPayment refund" }],
+    ["find src -name 'createPayment*'", "rem_graph_search", { query: "createPayment" }],
+    // Words keep their letters in any script.
+    ["rg 'hoàn tiền' src", "rem_graph_semantic", { query: "hoàn tiền" }],
+    ["rg -i 'đăng ký|ghi danh' src", "rem_graph_semantic", { query: "đăng ký ghi danh" }],
+    ["rg 'an toàn' src", "rem_graph_semantic", { query: "an toàn" }],
+    ["rg 'hoa\u0300n' src", "rem_graph_search", { query: "hoàn" }],
     [
       "cat src/pay/{a,b}.ts",
       "rem_graph_node",
@@ -203,6 +233,10 @@ test("a blocked lookup names the one call its intent maps to", async (t) => {
   );
   assert.doesNotMatch(check("rg -i 'refund|settle' src", plain, plain), /rem_graph_flow/);
   assert.equal(route("rg -n createPayment src", flows)[0], "rem_graph_callers");
+  assert.deepEqual(route("rg 'hoàn tiền' src", flows), [
+    "rem_graph_flow",
+    { query: "hoàn tiền", detail: "outline" },
+  ]);
   // Without `[flows] dir`, declarations live in the index directory.
   writeFileSync(join(flows, ".rem-graph/config.toml"), "");
   assert.equal(route("rg -i 'refund|settle' src", flows)[0], "rem_graph_semantic");
@@ -238,6 +272,32 @@ test("shell stays open where RemGraph has no answer or a bounded one is cheaper"
     // The index is stale right after an edit.
     "sed -i '' 's/a/b/' src/pay/a.ts && rg -n createPayment src",
     "cat > src/pay/c.ts <<'EOF'\nx\nEOF\ncat src/pay/c.ts",
+    "git apply fix.patch && cat src/pay/a.ts",
+    "rg -l a src/pay/a.ts | xargs sed -i '' 's/a/b/'; cat src/pay/a.ts",
+    "echo x | tee src/pay/c.ts; cat src/pay/a.ts",
+    // Every spelling of an in-place edit is an edit, not a display.
+    "sed -Ei 's/a/b/' src/pay/a.ts",
+    "sed --in-place=.bak 's/a/b/' src/pay/a.ts",
+    "sed -i.bak 's/a/b/' src/pay/*.ts",
+    "sed -I '' 's/a/b/' src/pay/a.ts",
+    "sed -i '' 's/a/b/' guide.md",
+    "perl -0pi -e 's/a/b/' src/pay/a.ts",
+    "awk -i inplace '{print}' src/pay/a.ts",
+    // Output bounded by lines.
+    "rg -F createPayment src | tail -n -5",
+    "rg -F createPayment src | head -40",
+    "rg -F createPayment src | head --lines=40",
+    // Directories without source, and names no source file has.
+    "ls docs",
+    "find docs -type f",
+    "git ls-files docs",
+    "rg -n createPayment docs",
+    "cat docs/*",
+    "find . -name Makefile",
+    "find . -name '.env*'",
+    "find . -type d -name migrations",
+    "rg --files -g Makefile",
+    "awk '{ a[$1] = $2 / 2 }' notes.log",
   ]) {
     assert.equal(check(command, root, root), null, command);
   }
@@ -250,12 +310,48 @@ test("shell stays open where RemGraph has no answer or a bounded one is cheaper"
     "bash -lc 'rg createPayment src'",
     "ls -R",
     "rg --files | rg 'pay|^answer.json$'",
+    // Only a change to indexed source makes the index stale.
+    "echo x > /tmp/z.ts; cat src/pay/a.ts",
+    "echo x > dist/z.ts; cat src/pay/a.ts",
+    "git log -- apply; cat src/pay/a.ts",
+    "git apply --check fix.patch; cat src/pay/a.ts",
+    "sed -i '' 's/a/b/' AGENTS.md; cat src/pay/a.ts",
+    // Everything but, or everything from, a few lines.
+    "rg -F createPayment src | tail -n+5",
+    "rg -F createPayment src | tail -n +5",
+    "rg -F createPayment src | head -n -5",
+    "rg -F createPayment src | head -c 50000",
+    // What `find` leaves out is not what it looks for.
+    "find . -not -path ./docs -type f",
+    "find . -not -name Makefile",
+    "find . -name docs -prune -o -type f",
+    "find src -path src/pay",
   ]) {
     assert.ok(check(command, root, root), command);
   }
   const bundled = /Nothing in this command ran/;
   assert.match(check("rg foo src; echo x > answer.json", root, root), bundled);
   assert.doesNotMatch(check("cd src && rg foo . | sort", root, root), bundled);
+});
+
+test("the scan for source is bounded and skips what is not indexed", async (t) => {
+  const { holdsCode } = await import("../hooks/project.mjs");
+  const root = project(t);
+  assert.equal(holdsCode("", root), true);
+  assert.equal(holdsCode("src", root), true);
+  assert.equal(holdsCode("docs", root), false);
+  assert.equal(holdsCode("missing", root), false);
+  mkdirSync(join(root, "docs/node_modules"));
+  writeFileSync(join(root, "docs/node_modules/x.ts"), "");
+  mkdirSync(join(root, "docs/demo"));
+  writeFileSync(join(root, "docs/demo/x.ts"), "");
+  assert.equal(holdsCode("docs", root), true);
+  writeFileSync(join(root, ".rem-graph/config.toml"), 'exclude = [\n  "docs/demo/",\n]\n');
+  assert.equal(holdsCode("docs", root), false);
+  // Too large to tell: the guard stays on.
+  mkdirSync(join(root, "assets"));
+  for (let i = 0; i <= 2000; i += 1) writeFileSync(join(root, `assets/${i}.png`), "");
+  assert.equal(holdsCode("assets", root), true);
 });
 
 test("explore denials keep questions and send known names to node", async () => {

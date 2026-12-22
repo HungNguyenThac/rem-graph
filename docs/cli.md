@@ -289,7 +289,7 @@ to skip). The embedded authoring/recovery `SKILL.md` is **opt-in** (pass `--with
    structural `rg`/`grep`/`find`/`ls`, a source dump, or a noisy
    `rem_graph_explore`/`rem_graph_semantic` call on indexed code is denied with the one
    RemGraph call to make instead. Literal text (`rg -F`), located files, unindexed files,
-   and lookups after an edit stay in shell; repo-wide `git diff` is bounded.
+   directories without source, and lookups after an edit of indexed source stay in shell; repo-wide `git diff` is bounded.
 2. `large-read-guard` — blocks direct unbounded reads on in-repo Markdown files
    (`.md`/`.mdx`/`.markdown`, except `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`) and
    exploratory head probes (`offset: 1, limit >= 80` on Markdown > 250 lines),
