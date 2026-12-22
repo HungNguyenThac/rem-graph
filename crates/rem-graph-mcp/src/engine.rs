@@ -1136,27 +1136,19 @@ impl RemGraphEngine {
     /// [`crate::flows::head_block`]). Extra, like a label: a failure is warned
     /// about and never costs the answer.
     fn flow_block(&self, question: &str, room: usize) -> Option<String> {
+        use crate::flows::Opening;
         let flows = self.load_flows();
         let block = flows.as_ref().and_then(|flows| {
             let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
-            let query = rem_graph_core::flows::active_filter_query(question)?;
-            let scored = flows.filter_scored(query, bare);
-            let top = scored.first()?;
-            // An isolated symbol is weak evidence unless it is an exact id.
-            if !top.exact_id_match && top.exact_phrase_tier == 0 && top.matched_tokens < 2 {
-                return None;
-            }
+            let opening = crate::flows::explore_opening(flows, question, bare)?;
             let stale = |file: &str| {
                 let source = self.project_source(file);
                 source.content.is_none() || source.is_possibly_drifted()
             };
-            let clear = rem_graph_core::flows::is_clear_top_flow(&scored);
             let mut shown = self.headed_flows.borrow_mut();
-            if top.exact_phrase_tier > 0 && !top.exact_id_match {
-                let asked = flows.asked_about(query, bare);
-                let named = crate::flows::opening_phrases(flows, &asked, bare, top, clear);
-                if !named.is_empty() {
-                    let selected: Vec<_> = named.iter().map(|hit| hit.flow).collect();
+            match opening {
+                Opening::Named { hits, complete } => {
+                    let selected: Vec<_> = hits.iter().map(|hit| hit.flow).collect();
                     let resolved = crate::flows::resolve_flows_batch(
                         &self.store,
                         &self.project_root,
@@ -1164,26 +1156,30 @@ impl RemGraphEngine {
                     )
                     .inspect_err(|error| tracing::warn!("flows not shown: {error:#}"))
                     .ok()?;
-                    let entries: Vec<_> = named.into_iter().zip(resolved).collect();
+                    let entries: Vec<_> = hits.into_iter().zip(resolved).collect();
                     let block = crate::flows::head_block(&entries, room, &stale)?;
                     shown.extend(selected.iter().map(|flow| flow.id.clone()));
                     // All phrase hits are already visible. Only symbols can add a closing flow.
-                    if asked.len() == selected.len() {
+                    if complete {
                         self.answer_question.borrow_mut().take();
                     }
-                    return Some(block);
+                    Some(block)
+                }
+                Opening::Candidates(scored) => {
+                    crate::flows::ranked_candidates(&scored, room, &mut shown)
+                }
+                Opening::Outline(flow) => {
+                    let resolutions =
+                        crate::flows::resolve_flow(&self.store, &self.project_root, flow)
+                            .inspect_err(|error| {
+                                tracing::warn!("flow {} not shown: {error:#}", flow.id)
+                            })
+                            .ok()?;
+                    let block = crate::flows::ranked_outline(flow, &resolutions, room, &stale)?;
+                    shown.push(flow.id.clone());
+                    Some(block)
                 }
             }
-            if !clear {
-                return crate::flows::ranked_candidates(&scored, room, &mut shown);
-            }
-            let flow = top.flow;
-            let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, flow)
-                .inspect_err(|error| tracing::warn!("flow {} not shown: {error:#}", flow.id))
-                .ok()?;
-            let block = crate::flows::ranked_outline(flow, &resolutions, room, &stale)?;
-            shown.push(flow.id.clone());
-            Some(block)
         });
         self.answer_flows.replace(Some(flows));
         block

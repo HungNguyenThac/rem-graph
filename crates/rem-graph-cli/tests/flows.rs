@@ -907,14 +907,26 @@ fn a_question_that_names_a_flow_reads_its_steps_before_any_source() {
     assert!(!text.contains("### Flows this question names"), "{text}");
     assert!(text.contains("### Business flows"), "{text}");
 
-    // One word is too often said about something else to open an answer.
+    // A one-word phrase alone is weak evidence. An exact flow ID is not.
+    project.write(
+        ".rem-graph/flows/enrollment.json",
+        &FLOW.replace("ghi danh", "registration"),
+    );
+    let text = explore("registration");
+    assert!(!text.contains("### Flows this question names"), "{text}");
+    assert!(text.contains("matches \"registration\""), "{text}");
+
     project.write(
         ".rem-graph/flows/enrollment.json",
         &FLOW.replace("ghi danh", "enrollment"),
     );
     let text = explore("enrollment");
-    assert!(!text.contains("### Flows this question names"), "{text}");
-    assert!(text.contains("matches \"enrollment\""), "{text}");
+    assert!(text.contains("### Flows this question names"), "{text}");
+    assert!(
+        text.contains("1. [logic] EnrollmentService.enroll"),
+        "{text}"
+    );
+    assert!(!text.contains("### Business flows"), "{text}");
 }
 
 #[test]

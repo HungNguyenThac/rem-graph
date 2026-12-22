@@ -116,6 +116,29 @@ fn flow_caps_only_ambiguous_queries_after_ranking() {
         let text = call(json!({"query":query}));
         assert!(text.starts_with("## Flow: book-room"), "{text}");
     }
+    // Descriptions depend on all matches, not the three visible rows.
+    for hits in 5..=12 {
+        let id = format!("desk-z{hits}");
+        let flow = json!({"id":id, "title":format!("desk z{hits}"), "description":"Booking",
+            "phrases":["desk"], "steps":[{"role":"logic", "symbol":"add", "file":"src/math.ts"}]});
+        std::fs::write(dir.join(format!("{id}.json")), flow.to_string()).unwrap();
+        let text = call(json!({"query":"desk"}));
+        assert_eq!(
+            ids(&text),
+            ["desk-four", "desk-one", "desk-three"],
+            "{text}"
+        );
+        assert!(text.contains(&format!("({hits}/{})", hits + 1)), "{text}");
+        assert!(
+            text.contains(&format!("+{} more matching flows", hits - 3)),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches(": Booking").count(),
+            if hits <= 10 { 3 } else { 0 },
+            "{text}"
+        );
+    }
 }
 
 #[test]

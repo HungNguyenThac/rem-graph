@@ -226,6 +226,26 @@ pub struct Asked<'a> {
     pub words: usize,
 }
 
+impl Asked<'_> {
+    /// `matches` must be the complete `asked_about` result for the same folding mode.
+    /// Any phrase contained in this hit also occurs in the original question.
+    pub fn uniquely_names_flow(&self, matches: &[Asked<'_>], ignore_diacritics: bool) -> bool {
+        let tokens = words(self.phrase, ignore_diacritics);
+        !matches.iter().any(|other| {
+            other.words >= MULTI_WORD_PHRASE_MIN_WORDS
+                && !std::ptr::eq(other.flow, self.flow)
+                && other
+                    .flow
+                    .pretokenized(ignore_diacritics)
+                    .iter()
+                    .any(|phrase| {
+                        phrase.len() >= MULTI_WORD_PHRASE_MIN_WORDS
+                            && tokens.windows(phrase.len()).any(|window| window == phrase)
+                    })
+        })
+    }
+}
+
 /// A declaration left out because it cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
@@ -632,6 +652,29 @@ mod tests {
             let json = ENROLL.replace(from, to);
             assert_ne!(json, ENROLL, "{from}");
             assert!(parse(&json, "enroll").is_err(), "{to}");
+        }
+    }
+
+    #[test]
+    fn flow_phrase_uniqueness_checks_shorter_aliases_of_other_matches() {
+        let mut a = parse(ENROLL, "enroll").unwrap();
+        a.set_phrases(vec!["đăng ký học".into(), "ký học".into()]);
+        let mut b = a.clone();
+        b.id = "other".into();
+        b.set_phrases(vec![
+            "dang ky".into(),
+            "học".into(),
+            "pay tuition fees now".into(),
+        ]);
+        let flows = Flows {
+            flows: vec![a, b],
+            ..Flows::default()
+        };
+        for bare in [false, true] {
+            let hits = flows.asked_about("đăng ký học and pay tuition fees now", bare);
+            assert_eq!(hits[0].phrase, "pay tuition fees now");
+            assert!(hits[0].uniquely_names_flow(&hits, bare));
+            assert_eq!(hits[1].uniquely_names_flow(&hits, bare), !bare);
         }
     }
 

@@ -4,12 +4,14 @@
 //! gone must read as missing, not as whatever looks closest.
 
 mod list;
+mod opening;
 pub(crate) use list::{
     FLOW_INLINE_OTHER_CAP, flow_inline_body_budget, render_flow_inline_tail,
     render_flow_inline_with_tail, render_flow_list, render_no_declared_flows,
     render_no_flow_matches, render_unknown_flow,
 };
 pub use list::{normalize_ws_truncated, normalize_ws_truncated_bounded};
+pub(crate) use opening::{Opening, explore_opening};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -652,37 +654,6 @@ pub fn headed<'q, 'a>(asked: &'q [Asked<'a>]) -> impl Iterator<Item = &'q Asked<
         .iter()
         .filter(|asked| asked.words >= HEADED_MIN_WORDS)
         .take(HEADED_FLOWS)
-}
-
-pub(crate) fn opening_phrases<'a>(
-    flows: &'a Flows,
-    asked: &[Asked<'a>],
-    bare: bool,
-    top: &ScoredFlow<'a>,
-    clear: bool,
-) -> Vec<Asked<'a>> {
-    let mut named: Vec<_> = headed(asked).copied().collect();
-    // A shared phrase is not a request for two flows. Check only the two
-    // potential openers, using the same normalization as the original query.
-    if named.len() == 2
-        && named[0].phrase != named[1].phrase
-        && named.iter().any(|hit| hit.flow.id == top.flow.id)
-        && named.iter().all(|hit| {
-            flows
-                .asked_about(hit.phrase, bare)
-                .iter()
-                .filter(|other| other.words >= HEADED_MIN_WORDS)
-                .count()
-                == 1
-        })
-    {
-        return named;
-    }
-    named.clear();
-    if clear {
-        named.extend(asked.iter().find(|hit| hit.flow.id == top.flow.id).copied());
-    }
-    named
 }
 
 /// The block an answer opens with when its question names a flow: what is
