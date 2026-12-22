@@ -976,6 +976,8 @@ pub fn render(
     ];
     if view == View::Sources {
         lines.push("Declared: step order, role, symbol, file, via and note. Symbol locations and signatures: index.".into());
+    } else if view == View::Outline {
+        lines.push("Declared order, not call edges. Symbol locations: index.".into());
     }
     for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(resolutions)) {
         lines.push(format!(
@@ -1266,7 +1268,8 @@ mod tests {
         assert_eq!(
             view(View::Outline),
             format!(
-                "{head}{moved}   via: run.started\n2. [job] jobs.yml — missing{tail}\n\n\
+                "{head}Declared order, not call edges. Symbol locations: index.\n\
+                 {moved}   via: run.started\n2. [job] jobs.yml — missing{tail}\n\n\
                  Outline: notes, signatures and source details are left out. Read the whole \
                  flow before changing it: `rem_graph_flow` with `id` and no `detail` if that \
                  tool is listed, else CLI `rem-graph flows show run`."

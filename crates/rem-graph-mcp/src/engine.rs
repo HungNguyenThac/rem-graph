@@ -8622,6 +8622,70 @@ mod tests {
     }
 
     #[test]
+    fn flow_outline_distinguishes_indexed_locations_from_declared_order() {
+        let mut engine = test_engine();
+        let a = "fn save() {}\nfn enroll() { private_body(); }\n";
+        let b = "\n\nfn save() {}\n";
+        put_indexed_source(&engine, "a.rs", a, Language::Rust, 2);
+        put_indexed_source(&engine, "b.rs", b, Language::Rust, 1);
+        let mut enroll = node("enroll", "a.rs", 2, 2, NodeKind::Function);
+        enroll.signature = Some("fn enroll()".into());
+        put_nodes(
+            &mut engine,
+            &[
+                enroll,
+                node("save", "a.rs", 1, 1, NodeKind::Function),
+                node("save", "b.rs", 3, 3, NodeKind::Function),
+            ],
+        );
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("join.json"),
+            r#"{"id":"join","title":"Join","description":"Join a class.","steps":[
+                {"role":"logic","symbol":"enroll","note":"Validate first."},
+                {"role":"storage","symbol":"save","file":"a.rs"},
+                {"role":"storage","symbol":"save"},
+                {"role":"job","symbol":"notify"}
+            ]}"#,
+        )
+        .unwrap();
+        let call = |args: Value| text_of(&engine.execute("rem_graph_flow", &args));
+        let full = call(serde_json::json!({"id":"join", "detail":"full"}));
+        assert!(
+            full.contains("fn enroll()") && full.contains("Validate first."),
+            "{full}"
+        );
+        for args in [
+            serde_json::json!({"id":"join", "detail":"outline"}),
+            serde_json::json!({"query":"join", "detail":"outline"}),
+        ] {
+            let outline = call(args);
+            assert!(
+                outline.contains("Declared order, not call edges."),
+                "{outline}"
+            );
+            for omitted in [
+                "fn enroll()",
+                "Validate first.",
+                "private_body",
+                "Observed calls",
+            ] {
+                assert!(!outline.contains(omitted), "{outline}");
+            }
+            for row in [
+                "1. [logic] enroll — a.rs:2",
+                "2. [storage] save — a.rs:1",
+                "3. [storage] save — ambiguous: a.rs:1, b.rs:3",
+                "4. [job] notify — missing",
+            ] {
+                assert!(outline.lines().any(|line| line == row), "{outline}");
+                assert!(full.lines().any(|line| line == row), "{full}");
+            }
+        }
+    }
+
+    #[test]
     fn the_flow_tool_lists_flows_and_prints_one() {
         let mut engine = test_engine();
         let call = |engine: &RemGraphEngine, args: Value| {
