@@ -721,7 +721,10 @@ reach an agent through the tools it already calls, with no extra call:
   changed since its sync is named without a line number. A flow shown there is
   not repeated at the end. Without such a phrase the block opens only for an
   exact flow id, or for one clearly best flow sharing at least two meaningful
-  words of the question with its id, title or phrases. When several flows share
+  words of the question with its id, title or phrases. English and Vietnamese
+  function words do not count, and in a title or phrase written with diacritics a
+  word counts only next to another shared one, in the same order: one shared
+  Vietnamese syllable names nothing. When several flows share
   the phrase and none is clearly best, up to three are listed by id under
   `### Possible business flows`, without steps. The search itself is unchanged;
 - `rem_graph_flow` reads them directly: without `id` or `query` it prints a

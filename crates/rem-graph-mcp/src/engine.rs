@@ -17753,6 +17753,49 @@ mod tests {
         assert!(!shared.contains("`checkout`"), "{shared}");
     }
 
+    /// Vietnamese writes one syllable per word: "đơn vị của" shares two words
+    /// with "đơn hàng của" and nothing of its meaning.
+    #[test]
+    fn explore_opens_no_flow_for_shared_vietnamese_syllables() {
+        for ignore_diacritics in [false, true] {
+            let mut engine = test_engine();
+            Arc::make_mut(&mut engine.config).terms = Some(
+                serde_json::from_value(
+                    serde_json::json!({ "ignore_diacritics": ignore_diacritics }),
+                )
+                .unwrap(),
+            );
+            let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("checkout.json"),
+                serde_json::json!({
+                    "id": "checkout", "title": "Thanh toán cho đơn hàng của khách",
+                    "description": "d", "phrases": ["đặt mua"],
+                    "steps": [{"role": "logic", "symbol": "charge_card"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let opens = |query: &str| {
+                text_of(&engine.execute(
+                    "rem_graph_explore",
+                    &serde_json::json!({"query": query, "mode": "skeleton"}),
+                ))
+                .contains("### Flows this question names")
+            };
+            for query in [
+                "hàng đợi của daemon",
+                "đơn vị của timeout",
+                "khoá của khách",
+            ] {
+                assert!(!opens(query), "{query}");
+            }
+            assert!(opens("thanh toán đơn hàng"));
+            assert_eq!(opens("thanh toan don hang"), ignore_diacritics);
+        }
+    }
+
     #[test]
     fn explore_max_chars_includes_the_flow_section() {
         let mut engine = test_engine();

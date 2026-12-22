@@ -176,37 +176,106 @@ fn bounded_exact_id_token(after_ws: &str, max_bytes: usize) -> Option<&str> {
     Some(trimmed)
 }
 
+/// Vietnamese words that carry grammar, not subject, each with its spelling
+/// without diacritics. English ones come from the caller's own list.
+const VIETNAMESE_FUNCTION_WORDS: &[(&str, &str)] = &[
+    ("bị", "bi"),
+    ("bằng", "bang"),
+    ("các", "cac"),
+    ("cho", "cho"),
+    ("có", "co"),
+    ("của", "cua"),
+    ("do", "do"),
+    ("để", "de"),
+    ("đến", "den"),
+    ("đó", "do"),
+    ("được", "duoc"),
+    ("gì", "gi"),
+    ("hay", "hay"),
+    ("hoặc", "hoac"),
+    ("khi", "khi"),
+    ("không", "khong"),
+    ("là", "la"),
+    ("một", "mot"),
+    ("này", "nay"),
+    ("nào", "nao"),
+    ("như", "nhu"),
+    ("những", "nhung"),
+    ("ở", "o"),
+    ("sau", "sau"),
+    ("theo", "theo"),
+    ("thì", "thi"),
+    ("trong", "trong"),
+    ("trước", "truoc"),
+    ("từ", "tu"),
+    ("và", "va"),
+    ("về", "ve"),
+    ("với", "voi"),
+];
+
+fn is_vietnamese_function_word(word: &str) -> bool {
+    VIETNAMESE_FUNCTION_WORDS
+        .iter()
+        .any(|(marked, bare)| *marked == word || *bare == word)
+}
+
+fn alphanumeric_words(folded: &str) -> impl Iterator<Item = &str> {
+    folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
 impl Flow {
-    /// Distinct words of `question` found whole in this flow's `id`, `title` or
-    /// `phrases`, not counting those `skip` rejects. The description is left
-    /// out: its prose shares words with almost any question.
+    /// Distinct words of `question` that name this flow through its `id`,
+    /// `title` or `phrases`, not counting function words and those `skip`
+    /// rejects. The description is left out: its prose shares words with
+    /// almost any question.
+    ///
+    /// In a text written with diacritics a word counts only next to another
+    /// one that also counts, in the same order as in `question`. Vietnamese
+    /// writes one syllable per word, so a lone shared syllable (`đơn` in "đơn
+    /// hàng" and "đơn vị") says nothing about the subject.
+    ///
+    /// Linear in the bounded question plus this flow's own names.
     pub fn naming_words(
         &self,
         question: &str,
         ignore_diacritics: bool,
         skip: impl Fn(&str) -> bool,
     ) -> usize {
-        let split = |text: &str, out: &mut HashSet<String>| {
-            out.extend(
-                fold_text(text, ignore_diacritics)
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|word| !word.is_empty())
-                    .map(str::to_owned),
-            );
-        };
-        let mut asked = HashSet::new();
-        split(
+        let question = fold_text(
             bound_query_prefix(question, FLOW_QUERY_MAX_BYTES),
-            &mut asked,
+            ignore_diacritics,
         );
-        let mut names = HashSet::new();
-        for text in [&self.id, &self.title].into_iter().chain(&self.phrases) {
-            split(text, &mut names);
+        let counts = |word: &str| !skip(word) && !is_vietnamese_function_word(word);
+        let mut asked = HashSet::new();
+        let mut asked_pairs = HashSet::new();
+        let mut previous = None;
+        for word in alphanumeric_words(&question) {
+            let word = counts(word).then_some(word);
+            asked.extend(word);
+            asked_pairs.extend(previous.zip(word));
+            previous = word;
         }
-        asked
-            .iter()
-            .filter(|word| names.contains(*word) && !skip(word))
-            .count()
+        let mut named: HashSet<&str> = HashSet::new();
+        for text in [&self.id, &self.title].into_iter().chain(&self.phrases) {
+            let folded = fold_text(text, ignore_diacritics);
+            if text.is_ascii() {
+                named.extend(alphanumeric_words(&folded).filter_map(|word| asked.get(word)));
+                continue;
+            }
+            let mut previous = None;
+            for word in alphanumeric_words(&folded) {
+                let word = asked.get(word).copied();
+                if let Some((a, b)) = previous.zip(word)
+                    && asked_pairs.contains(&(a, b))
+                {
+                    named.extend([a, b]);
+                }
+                previous = word;
+            }
+        }
+        named.len()
     }
 }
 
@@ -559,6 +628,42 @@ mod tests {
         assert_eq!(count("duyet bai hoc", false), 0);
         assert_eq!(count("duyet bai hoc", true), 3);
         assert_eq!(count("", false), 0);
+    }
+
+    #[test]
+    fn naming_words_need_neighbours_in_a_text_with_diacritics() {
+        let flow = make_flow(
+            "checkout",
+            "Thanh toán cho đơn hàng của khách",
+            "",
+            &["đặt mua"],
+        );
+        let count = |question: &str, bare: bool| flow.naming_words(question, bare, |_| false);
+        for (question, bare) in [
+            // One shared syllable, or two that are not neighbours.
+            ("hàng đợi của daemon", "hang doi cua daemon"),
+            ("đơn vị của timeout", "don vi cua timeout"),
+            ("đơn vị của hàng đợi", "don vi cua hang doi"),
+            // Neighbours in the other order.
+            ("hàng đơn", "hang don"),
+            // A function word does not complete a pair.
+            ("lease của khách", "lease cua khach"),
+            ("reader cho đơn vị", "reader cho don vi"),
+            // Nor does it join the words around it, on either side.
+            ("đơn của hàng", "don cua hang"),
+            ("toán đơn", "toan don"),
+        ] {
+            assert_eq!(count(question, false), 0, "{question}");
+            assert_eq!(count(question, true), 0, "{question}");
+            assert_eq!(count(bare, true), 0, "{bare}");
+        }
+        assert_eq!(count("đơn hàng thanh toán ở đâu", false), 4);
+        assert_eq!(count("don hang thanh toan o dau", true), 4);
+        // Decomposed input is the same word.
+        assert_eq!(count("d\u{323}\u{306}t", false), 0);
+        assert_eq!(count("\u{111}a\u{306}\u{323}t mua", false), 2);
+        // An English id still counts word by word.
+        assert_eq!(count("checkout đơn hàng", false), 3);
     }
 
     #[test]
