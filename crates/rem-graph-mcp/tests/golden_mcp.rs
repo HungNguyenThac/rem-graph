@@ -604,6 +604,72 @@ fn callers_matches_golden() {
 }
 
 #[test]
+fn callers_distinguish_files_sites_tests_and_imports() {
+    use rem_graph_resolve::{ReferenceResolver, StoreResolutionContext};
+    let files = [
+        ("src/api.ts", "export function save() {}\n"),
+        (
+            "src/app.ts",
+            "import { save } from './api';\nexport class App {\n  run() {\n    save();\n    save();\n  }\n}\nexport function flush() { save(); }\n",
+        ),
+        (
+            "src/app.test.ts",
+            "import { save } from './api';\nexport function check() { save(); }\n",
+        ),
+        ("src/unused.ts", "import { save } from './api';\n"),
+    ];
+    let project = index_fixture(&files);
+    let root = project.path();
+    {
+        let mut store =
+            rem_graph_store::Store::open(&root.join(".rem-graph/rem-graph.db")).unwrap();
+        for (path, _) in files {
+            let result = rem_graph_extract::engine::extract_file(root, path).unwrap();
+            store
+                .insert_unresolved_refs(&result.unresolved_references)
+                .unwrap();
+        }
+        let path = root.to_string_lossy().to_string();
+        let mut resolver = ReferenceResolver::new(&path);
+        resolver.initialize(&StoreResolutionContext::new(&store, &path));
+        resolver.resolve_and_persist(&mut store).unwrap();
+    }
+    let query = |imports| {
+        let response = roundtrip(
+            root,
+            json!({
+                "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": {"name": "rem_graph_callers", "arguments": {
+                    "symbol": "save", "projectPath": "/placeholder", "includeImports": imports
+                }}
+            }),
+        );
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for imports in [false, true] {
+        let text = query(imports);
+        assert!(text.contains("Shown: 3 callers in 2 files"), "{text}");
+        assert!(
+            text.contains("run (method) - src/app.ts:3 [calls L4]"),
+            "{text}"
+        );
+        assert!(
+            text.contains("flush (function) - src/app.ts:8 [calls L8]"),
+            "{text}"
+        );
+        assert!(
+            text.contains("check (function) - src/app.test.ts:2 [test path] [calls L2]"),
+            "{text}"
+        );
+        assert_eq!(text.contains("src/unused.ts"), imports, "{text}");
+        assert!(!text.contains("save();"), "{text}");
+    }
+}
+
+#[test]
 fn callees_matches_golden() {
     run_tool_case("rem_graph_callees");
 }
