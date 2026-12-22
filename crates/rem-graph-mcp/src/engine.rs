@@ -1420,6 +1420,7 @@ impl RemGraphEngine {
         let traverser = GraphTraverser::new(&self.store);
         struct PartitionedRelated {
             actual: Vec<Node>,
+            actual_edges: Vec<rem_graph_core::types::Edge>,
             import_only: Vec<Node>,
             import_only_files: usize,
             import_only_file_paths: Vec<String>,
@@ -1443,6 +1444,7 @@ impl RemGraphEngine {
                     self.mark_answer_files(&related);
                     return Ok(PartitionedRelated {
                         actual: related,
+                        actual_edges: Vec::new(),
                         import_only: Vec::new(),
                         import_only_files: 0,
                         import_only_file_paths: Vec::new(),
@@ -1475,6 +1477,7 @@ impl RemGraphEngine {
                 };
                 Ok(PartitionedRelated {
                     actual: part.actual,
+                    actual_edges: part.actual_edges,
                     import_only: part.import_only,
                     import_only_files,
                     import_only_file_paths,
@@ -1610,9 +1613,18 @@ impl RemGraphEngine {
             } else {
                 String::new()
             };
+            let list = match dir {
+                CallDir::Callers => format!(
+                    "## {title} of {symbol}\n\n{}",
+                    format_caller_rows(&part.actual[..shown], &part.actual_edges)
+                ),
+                CallDir::Callees => {
+                    format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown])
+                }
+            };
             let mut formatted = format!(
                 "{}{}{}{}{}{}",
-                format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown]),
+                list,
                 cut.as_deref().unwrap_or_default(),
                 imp_tail,
                 note,
@@ -1688,6 +1700,19 @@ impl RemGraphEngine {
             }
             if part.actual.is_empty() {
                 lines.push(format!("- (no direct {label})"));
+            } else if matches!(dir, CallDir::Callers) {
+                any_actual = true;
+                let shown = part.actual.len().min(limit);
+                lines.push(format_caller_rows(
+                    &part.actual[..shown],
+                    &part.actual_edges,
+                ));
+                if shown < part.actual.len() {
+                    lines.push(format!(
+                        "> Showing {shown} of {} callers; pass `limit` (up to 100) to widen.",
+                        part.actual.len()
+                    ));
+                }
             } else {
                 any_actual = true;
                 for node in part.actual.iter().take(limit) {
@@ -6851,6 +6876,46 @@ fn format_node_list(title: &str, nodes: &[Node]) -> String {
     lines.join("\n")
 }
 
+fn format_caller_rows(nodes: &[Node], edges: &[rem_graph_core::types::Edge]) -> String {
+    let files = nodes
+        .iter()
+        .map(|n| n.file_path.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    let mut lines = vec![format!(
+        "Shown: {} caller{} in {files} file{} (declarations; sample edges, not site counts)",
+        nodes.len(),
+        plural(nodes.len()),
+        plural(files)
+    )];
+    // The partition emits nodes in first-edge order. A single cursor skips
+    // repeated sources without indexing or scanning all edges per row.
+    let mut edges = edges.iter();
+    for node in nodes {
+        let mut row = format!(
+            "- {} ({}) - {}",
+            node.name,
+            node.kind.as_str(),
+            node.file_path
+        );
+        if node.start_line > 0 {
+            row.push_str(&format!(":{}", node.start_line));
+        }
+        if is_test_file(&node.file_path) {
+            row.push_str(" [test path]");
+        }
+        if let Some(edge) = edges.find(|e| e.source == node.id) {
+            row.push_str(&format!(" [{}", edge.kind.as_str()));
+            if let Some(line) = edge.line.filter(|&line| line > 0) {
+                row.push_str(&format!(" L{line}"));
+            }
+            row.push(']');
+        }
+        lines.push(row);
+    }
+    lines.join("\n")
+}
+
 /// `formatImpact` (`tools.ts:3352-3378`): group by file (insertion order).
 fn format_impact(symbol: &str, nodes: &[&Node]) -> String {
     let mut lines = vec![
@@ -10245,6 +10310,8 @@ mod tests {
         );
         let text = text_of(&result);
         assert!(text.contains("Showing 1 of 2 callers"), "got: {text}");
+        assert!(text.contains("Shown: 1 caller in 1 file ("), "{text}");
+        assert!(text.contains("a.rs:1 [calls]"), "{text}");
         assert!(text.contains("pass `limit` (up to 100)"), "got: {text}");
     }
 
