@@ -176,6 +176,40 @@ fn bounded_exact_id_token(after_ws: &str, max_bytes: usize) -> Option<&str> {
     Some(trimmed)
 }
 
+impl Flow {
+    /// Distinct words of `question` found whole in this flow's `id`, `title` or
+    /// `phrases`, not counting those `skip` rejects. The description is left
+    /// out: its prose shares words with almost any question.
+    pub fn naming_words(
+        &self,
+        question: &str,
+        ignore_diacritics: bool,
+        skip: impl Fn(&str) -> bool,
+    ) -> usize {
+        let split = |text: &str, out: &mut HashSet<String>| {
+            out.extend(
+                fold_text(text, ignore_diacritics)
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_owned),
+            );
+        };
+        let mut asked = HashSet::new();
+        split(
+            bound_query_prefix(question, FLOW_QUERY_MAX_BYTES),
+            &mut asked,
+        );
+        let mut names = HashSet::new();
+        for text in [&self.id, &self.title].into_iter().chain(&self.phrases) {
+            split(text, &mut names);
+        }
+        asked
+            .iter()
+            .filter(|word| names.contains(*word) && !skip(word))
+            .count()
+    }
+}
+
 impl Flows {
     /// Filter flows by weighted multi-field match across `id`, `title`,
     /// pre-tokenized `phrases`, and `description`, with optional diacritic
@@ -503,6 +537,28 @@ mod tests {
                 note: None,
             }],
         )
+    }
+
+    #[test]
+    fn naming_words_count_whole_words_outside_the_description() {
+        let flow = make_flow(
+            "lesson-review",
+            "Duyệt bài học for the class",
+            "The teacher approves it.",
+            &["submit lesson_draft"],
+        );
+        let count = |question: &str, bare: bool| {
+            flow.naming_words(question, bare, |word| ["for", "the"].contains(&word))
+        };
+        assert_eq!(
+            count("Lesson review, lesson/REVIEW for the draft", false),
+            3
+        );
+        assert_eq!(count("the teacher approves it", false), 0);
+        assert_eq!(count("rev less", false), 0, "a prefix is not the word");
+        assert_eq!(count("duyet bai hoc", false), 0);
+        assert_eq!(count("duyet bai hoc", true), 3);
+        assert_eq!(count("", false), 0);
     }
 
     #[test]

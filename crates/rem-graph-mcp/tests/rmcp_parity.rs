@@ -118,11 +118,15 @@ fn flow_distinguishes_missing_declarations_from_read_failures() {
     assert_ne!(missing["isError"], true);
     assert_eq!(
         text(&missing),
-        "No business flows are declared. Search source with rem_graph_search."
+        "No business flows are declared. Search source with rem_graph_search.\n\
+         ⚠ [flows] dir declared does not exist"
     );
     assert!(!dir.exists());
     fs::create_dir(&dir).unwrap();
-    assert_eq!(text(&call(json!({"id":"booking"}))), text(&missing));
+    assert_eq!(
+        text(&call(json!({"id":"booking"}))),
+        "No business flows are declared. Search source with rem_graph_search."
+    );
     env.set("flow");
     assert!(text(&call(json!({"query":"booking"}))).ends_with("with `rg`."));
     fs::write(dir.join("broken.json"), "{").unwrap();

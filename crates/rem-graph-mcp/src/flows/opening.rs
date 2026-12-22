@@ -1,8 +1,10 @@
 //! Choose the Explore opening before resolving any steps.
 
 use rem_graph_core::flows::{
-    Asked, Flow, Flows, ScoredFlow, active_filter_query, is_clear_top_flow,
+    Asked, Flow, Flows, MULTI_WORD_PHRASE_MIN_WORDS, ScoredFlow, active_filter_query,
+    is_clear_top_flow,
 };
+use rem_graph_graph::query::scoring::STOP_WORDS;
 
 pub(crate) enum Opening<'a> {
     Named {
@@ -19,37 +21,41 @@ pub(crate) fn explore_opening<'a>(
     bare: bool,
 ) -> Option<Opening<'a>> {
     let query = active_filter_query(question)?;
-    let scored = flows.filter_scored(query, bare);
-    let top = scored.first()?;
-    // An isolated symbol is weak evidence unless it is an exact id.
-    if !top.exact_id_match && top.exact_phrase_tier == 0 && top.matched_tokens < 2 {
-        return None;
-    }
+    let mut scored = flows.filter_scored(query, bare);
+    let top = *scored.first()?;
     let clear = is_clear_top_flow(&scored);
-    if top.exact_phrase_tier > 0 && !top.exact_id_match {
-        let mut hits = flows.asked_about(query, bare);
-        let total = hits.len();
-        // A shared phrase is not a request for two flows. Check both openers
-        // against all matches before discarding any shorter aliases.
-        if distinct_pair(&hits, top.flow, bare) {
-            hits.truncate(2);
-        } else if clear {
-            hits.retain(|hit| hit.flow.id == top.flow.id);
-        } else {
-            return Some(Opening::Candidates(scored));
+    if top.exact_id_match {
+        if clear {
+            return Some(Opening::Outline(top.flow));
         }
-        if !hits.is_empty() {
-            return Some(Opening::Named {
-                complete: hits.len() == total,
-                hits,
-            });
-        }
+        scored.retain(|hit| hit.exact_id_match);
+        return Some(Opening::Candidates(scored));
     }
-    if clear {
-        Some(Opening::Outline(top.flow))
+    if top.exact_phrase_tier == 0 {
+        // The ranking serves flow queries: it counts "the" and words of the
+        // description, which any question about code shares with some flow.
+        let named = top
+            .flow
+            .naming_words(query, bare, |word| STOP_WORDS.contains(&word));
+        return (clear && named >= MULTI_WORD_PHRASE_MIN_WORDS)
+            .then_some(Opening::Outline(top.flow));
+    }
+    let mut hits = flows.asked_about(query, bare);
+    let total = hits.len();
+    // A shared phrase is not a request for two flows. Check both openers
+    // against all matches before discarding any shorter aliases.
+    if distinct_pair(&hits, top.flow, bare) {
+        hits.truncate(2);
+    } else if clear {
+        hits.retain(|hit| hit.flow.id == top.flow.id);
     } else {
-        Some(Opening::Candidates(scored))
+        scored.retain(|hit| hit.exact_phrase_tier > 0);
+        return Some(Opening::Candidates(scored));
     }
+    (!hits.is_empty()).then_some(Opening::Named {
+        complete: hits.len() == total,
+        hits,
+    })
 }
 
 fn distinct_pair(hits: &[Asked<'_>], top: &Flow, bare: bool) -> bool {

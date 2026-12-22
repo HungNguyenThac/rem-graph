@@ -424,7 +424,7 @@ impl RemGraphEngine {
                     (rendered, Some(nodes.as_slice()))
                 }
                 TargetResolution::Overloaded(matches) => (
-                    format_overload_locator(raw, matches, OVERLOAD_LIST_CAP),
+                    format_overload_locator(raw, matches, OVERLOAD_LIST_CAP, self.hints.search),
                     None,
                 ),
                 TargetResolution::Missing(miss) => (format!("> {miss}"), None),
@@ -772,6 +772,15 @@ mod tests {
         assert!(single_text.contains("15 definitions named \"new\""));
         assert!(single_text.contains("+3 more"));
         assert!(engine.source_probes.borrow().is_empty());
+        for listed in [true, false] {
+            engine.hints.search = listed;
+            for args in [json!({ "symbol": "new" }), json!({ "symbols": ["new"] })] {
+                let result = engine.execute("rem_graph_node", &args);
+                let text = &result.content[0].text;
+                assert!(text.contains("pin with `file#Symbol`"), "{text}");
+                assert_eq!(text.contains("rem_graph_search"), listed, "{text}");
+            }
+        }
 
         // 3. Single inline `file#Symbol` pin resolves exactly one definition.
         let pinned = engine.execute("rem_graph_node", &json!({ "symbol": "src/n_3.rs#new" }));

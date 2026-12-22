@@ -8,18 +8,28 @@ use super::CallDir;
 use crate::node::{MAX_OUTPUT_LENGTH, cut_to_byte_budget, plural, truncate_output};
 
 const TRUNCATED: &str = "\n\n... (output truncated)";
+/// What the rows mean, said once per answer.
+const LEGEND: &str = " (declarations; sample edges, not site counts)";
 const BODY_LIMIT: usize = MAX_OUTPUT_LENGTH - TRUNCATED.len();
 
-fn header(count: usize, files: usize) -> String {
+fn header(count: usize, files: usize, legend: bool) -> String {
     format!(
-        "Shown: {count} caller{} in {files} file{} (declarations; sample edges, not site counts)",
+        "Shown: {count} caller{} in {files} file{}{}",
         plural(count),
-        plural(files)
+        plural(files),
+        if legend { LEGEND } else { "" }
     )
 }
 
-/// Append one definition's rows. False means the response is already final.
-pub(super) fn append(out: &mut String, nodes: &[Node], edges: &[Edge], has_tail: bool) -> bool {
+/// Append one definition's rows, with the legend when `legend` (the answer's
+/// first). False means the response is already final.
+pub(super) fn append(
+    out: &mut String,
+    nodes: &[Node],
+    edges: &[Edge],
+    legend: bool,
+    has_tail: bool,
+) -> bool {
     if out.len() > BODY_LIMIT {
         *out = cut_to_byte_budget(out, BODY_LIMIT, "");
         out.push_str(TRUNCATED);
@@ -30,7 +40,7 @@ pub(super) fn append(out: &mut String, nodes: &[Node], edges: &[Edge], has_tail:
     let mut shown = 0;
     // The partition emits nodes in first-edge order, so one cursor suffices.
     let mut edges = edges.iter();
-    let max_header = header(nodes.len(), nodes.len()).len();
+    let max_header = header(nodes.len(), nodes.len(), legend).len();
     for node in nodes {
         let before = out.len();
         write!(
@@ -62,7 +72,7 @@ pub(super) fn append(out: &mut String, nodes: &[Node], edges: &[Edge], has_tail:
             BODY_LIMIT
         };
         if out.len() + max_header > budget
-            && out.len() + header(shown + 1, files.len()).len() > budget
+            && out.len() + header(shown + 1, files.len(), legend).len() > budget
         {
             out.truncate(before);
             if new_file {
@@ -73,7 +83,7 @@ pub(super) fn append(out: &mut String, nodes: &[Node], edges: &[Edge], has_tail:
         shown += 1;
     }
     if shown > 0 {
-        out.insert_str(start, &header(shown, files.len()));
+        out.insert_str(start, &header(shown, files.len(), legend));
     }
     if shown < nodes.len() {
         out.push_str(TRUNCATED);

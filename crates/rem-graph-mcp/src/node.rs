@@ -807,7 +807,12 @@ pub(crate) fn format_trail_entries(edges: &[NodeEdge]) -> String {
 
 /// Compact locator list emitted when a symbol exceeds [`BATCH_OVERLOAD_CAP`] or
 /// [`SINGLE_OVERLOAD_CAP`], avoiding unbounded disk reads and trail queries.
-pub(crate) fn format_overload_locator(symbol: &str, matches: &[Node], cap: usize) -> String {
+pub(crate) fn format_overload_locator(
+    symbol: &str,
+    matches: &[Node],
+    cap: usize,
+    search_visible: bool,
+) -> String {
     let shown = matches.len().min(cap);
     let mut out = vec![
         format!(
@@ -826,8 +831,13 @@ pub(crate) fn format_overload_locator(symbol: &str, matches: &[Node], cap: usize
         ));
     }
     if matches.len() > shown {
+        let narrow = if search_visible {
+            " or narrow with `rem_graph_search`"
+        } else {
+            ""
+        };
         out.push(format!(
-            "- … +{} more; pin with `file#Symbol` or narrow with `rem_graph_search`",
+            "- … +{} more; pin with `file#Symbol`{narrow}",
             matches.len() - shown
         ));
     }

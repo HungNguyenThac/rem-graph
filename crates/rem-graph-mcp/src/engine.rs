@@ -947,7 +947,7 @@ impl RemGraphEngine {
                 } else {
                     "`rg`"
                 };
-                format!("No business flows are declared. Search source with {tool}.")
+                crate::flows::render_no_flows(&flows, tool)
             };
             return Ok(if id.is_some() || active_query.is_some() {
                 ToolResult::not_found_text(text)
@@ -1048,9 +1048,9 @@ impl RemGraphEngine {
                     crate::flows::render_flow_inline_with_tail(&rendered, &tail),
                 ));
             }
-            const AMBIGUOUS_FLOW_CAP: usize = 3;
-            let mut slots = [scored[0].flow; AMBIGUOUS_FLOW_CAP];
-            let selected = &mut slots[..scored.len().min(AMBIGUOUS_FLOW_CAP)];
+            let mut slots = [scored[0].flow; crate::flows::SHOWN_FLOWS];
+            let shown = scored.len().min(slots.len());
+            let selected = &mut slots[..shown];
             for (slot, hit) in selected.iter_mut().zip(&scored) {
                 *slot = hit.flow;
             }
@@ -1489,7 +1489,7 @@ impl RemGraphEngine {
                 String::new()
             } else {
                 format!(
-                    "\n\n> {count} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact` for import dependents).",
+                    "\n\n> {count} import-only file{} omitted (pass `includeImports: true`).",
                     plural(count)
                 )
             }
@@ -1629,6 +1629,7 @@ impl RemGraphEngine {
                         &mut list,
                         &part.actual[..shown],
                         &part.actual_edges,
+                        true,
                         !tail.is_empty(),
                     ) {
                         return Ok(ToolResult::text(list));
@@ -1699,7 +1700,7 @@ impl RemGraphEngine {
                 formatted.push_str(&format!("- (no {label})"));
                 if !include_imports && part.import_only_files > 0 {
                     formatted.push_str(&format!(
-                        "\n> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                        "\n> {} import-only file{} omitted (pass `includeImports: true`).",
                         part.import_only_files,
                         plural(part.import_only_files)
                     ));
@@ -1709,6 +1710,7 @@ impl RemGraphEngine {
             if part.actual.is_empty() {
                 formatted.push_str(&format!("- (no direct {label})"));
             } else if matches!(dir, CallDir::Callers) {
+                let legend = !any_actual;
                 any_actual = true;
                 let shown = part.actual.len().min(limit);
                 let has_tail = index + 1 < grouped.groups.len()
@@ -1720,6 +1722,7 @@ impl RemGraphEngine {
                     &mut formatted,
                     &part.actual[..shown],
                     &part.actual_edges,
+                    legend,
                     has_tail,
                 ) {
                     return Ok(ToolResult::text(formatted));
@@ -1763,7 +1766,7 @@ impl RemGraphEngine {
                 ));
             } else if !include_imports && part.import_only_files > 0 {
                 formatted.push_str(&format!(
-                    "\n> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                    "\n> {} import-only file{} omitted (pass `includeImports: true`).",
                     part.import_only_files,
                     plural(part.import_only_files)
                 ));
@@ -2065,7 +2068,8 @@ impl RemGraphEngine {
         // respecting `budget.max_bytes`.
         let max_bytes = budget.max_bytes;
         if effective.len() > SINGLE_OVERLOAD_CAP {
-            let locator = format_overload_locator(symbol, &effective, OVERLOAD_LIST_CAP);
+            let locator =
+                format_overload_locator(symbol, &effective, OVERLOAD_LIST_CAP, self.hints.search);
             return Ok(ToolResult::text(cut_to_byte_budget(
                 &locator,
                 max_bytes,
@@ -10335,12 +10339,12 @@ mod tests {
             )
         });
         let mut rows = String::new();
-        assert!(caller_rows::append(&mut rows, &nodes, &[], false));
+        assert!(caller_rows::append(&mut rows, &nodes, &[], true, false));
         let mut exact = "x".repeat(MAX_OUTPUT_LENGTH - rows.len());
         let mut over = format!("{exact}x");
-        assert!(caller_rows::append(&mut exact, &nodes, &[], false));
+        assert!(caller_rows::append(&mut exact, &nodes, &[], true, false));
         assert!(exact.ends_with(&rows));
-        assert!(!caller_rows::append(&mut over, &nodes, &[], false));
+        assert!(!caller_rows::append(&mut over, &nodes, &[], true, false));
         assert!(over.contains("Shown: 1 caller in 1 file ("));
         assert!(over.ends_with("... (output truncated)"));
         assert!(over.len() <= MAX_OUTPUT_LENGTH);
@@ -10383,6 +10387,7 @@ mod tests {
             );
             let text = text_of(&result);
             assert_eq!(text.matches("Shown:").count(), groups);
+            assert_eq!(text.matches("not site counts").count(), 1);
             for section in text.split("Shown: ").skip(1) {
                 let rows = section.matches("[calls L2]").count();
                 assert_eq!(rows, section.matches("- run").count());
@@ -10597,7 +10602,9 @@ mod tests {
             def_txt.contains("validate (function) - src/used.ts:10")
                 && def_txt.contains("script.ts (file) - src/script.ts:1")
                 && !def_txt.contains("src/stale.ts")
-                && def_txt.contains("1 import-only file omitted"),
+                && def_txt.contains("1 import-only file omitted")
+                // Not listed by default.
+                && !def_txt.contains("rem_graph_impact"),
             "{def_txt}"
         );
         assert!(
@@ -10648,6 +10655,7 @@ mod tests {
         assert!(
             empty_txt.contains("No callers found")
                 && empty_txt.contains("1 import-only file omitted")
+                && !empty_txt.contains("rem_graph_impact")
                 && !empty_txt.contains("src/stale.ts"),
             "{empty_txt}"
         );
@@ -17650,15 +17658,14 @@ mod tests {
                 !text.contains("install_harbor") && text.len() <= 2000,
                 "{text}"
             );
-            let tied = explore("sensor deployment", mode);
-            assert!(!tied.contains("1. [logic]"), "{tied}");
-            assert_eq!(tied.matches("sensor deployment:").count(), 3, "{tied}");
-            let ids: Vec<_> = tied
+            // Words three titles share name none of them.
+            assert!(!explore("sensor deployment", mode).contains("sensor deployment:"));
+            let shared = explore("launch equipment", mode);
+            let ids: Vec<_> = shared
                 .lines()
                 .filter_map(|line| line.strip_prefix("- `")?.split_once('`').map(|(id, _)| id))
                 .collect();
-            assert_eq!(ids, ["buoy", "coast", "harbor"], "{tied}");
-            let shared = explore("launch equipment", mode);
+            assert_eq!(ids, ["buoy", "coast", "harbor"], "{shared}");
             assert_eq!(shared.matches("sensor deployment").count(), 3, "{shared}");
             assert!(!shared.contains("1. [logic]"), "{shared}");
             let clear = explore("prepare buoy", mode);
@@ -17669,6 +17676,81 @@ mod tests {
             assert!(!clear.contains("Possible business flows"), "{clear}");
             assert!(!explore("unrelated query", mode).contains("deployment"));
         }
+    }
+
+    /// The ranking behind `rem_graph_flow(query)` counts "the" and any word of
+    /// a description, so a question about code used to open with unrelated flows.
+    #[test]
+    fn explore_opens_with_no_flow_the_question_does_not_name() {
+        let engine = test_engine();
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let declare = |id: &str, title: &str, description: &str, phrases: &[&str]| {
+            std::fs::write(
+                dir.join(format!("{id}.json")),
+                serde_json::json!({
+                    "id": id, "title": title, "description": description, "phrases": phrases,
+                    "steps": [{"role": "logic", "symbol": "charge_card"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        let explore = |query: &str| {
+            text_of(&engine.execute(
+                "rem_graph_explore",
+                &serde_json::json!({"query": query, "mode": "skeleton"}),
+            ))
+        };
+        let silent = |queries: &[&str]| {
+            for query in queries {
+                let text = explore(query);
+                assert!(!text.contains("`checkout`"), "{query}: {text}");
+                assert!(!text.contains("usiness flows"), "{query}: {text}");
+            }
+        };
+        let unrelated = [
+            "for the lease",
+            "what is in the lease",
+            "how is the lease acquired in the store",
+            "where is the customer lease released",
+        ];
+        // Alone, a flow has no rival, so any shared word made it the clear top.
+        declare(
+            "checkout",
+            "Checkout for the cart",
+            "The customer pays for the items in the store.",
+            &["thanh toan"],
+        );
+        silent(&unrelated);
+        let named = explore("checkout flow for a cart");
+        assert!(
+            named.contains("### Flows this question names (declared order, not calls)")
+                && named.contains("1. [logic] charge_card"),
+            "{named}"
+        );
+
+        declare(
+            "refund",
+            "Refund",
+            "Return money to the customer.",
+            &["pay back"],
+        );
+        declare(
+            "chargeback",
+            "Chargeback",
+            "The bank reverses it.",
+            &["pay back"],
+        );
+        silent(&unrelated);
+        // Two flows share the phrase. "the" does not add a third.
+        let shared = explore("how do we pay back the loan");
+        assert!(shared.contains("### Possible business flows"), "{shared}");
+        assert!(
+            shared.contains("`refund`") && shared.contains("`chargeback`"),
+            "{shared}"
+        );
+        assert!(!shared.contains("`checkout`"), "{shared}");
     }
 
     #[test]

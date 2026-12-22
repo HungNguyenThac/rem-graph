@@ -7,8 +7,8 @@ mod list;
 mod opening;
 pub(crate) use list::{
     FLOW_INLINE_OTHER_CAP, flow_inline_body_budget, render_flow_inline_tail,
-    render_flow_inline_with_tail, render_flow_list, render_no_flow_matches, render_unknown_flow,
-    render_unreadable_flows,
+    render_flow_inline_with_tail, render_flow_list, render_no_flow_matches, render_no_flows,
+    render_unknown_flow, render_unreadable_flows,
 };
 pub use list::{normalize_ws_truncated, normalize_ws_truncated_bounded};
 pub(crate) use opening::{Opening, explore_opening};
@@ -29,6 +29,8 @@ use crate::engine::{is_ambient_bookkeeping_kind, project_regular_file_exists};
 const SHOWN_CANDIDATES: usize = 5;
 /// Flows one answer names, so that they never crowd it (design D5).
 pub(crate) const SHOWN_FLOWS: usize = 3;
+/// Heads the steps an Explore answer opens with, whatever room they get.
+const NAMED_HEADING: &str = "### Flows this question names (declared order, not calls)";
 /// Flows an answer opens with, step by step.
 const HEADED_FLOWS: usize = 2;
 /// Words a phrase needs for its flow to open an answer: a single word ("login",
@@ -670,7 +672,7 @@ pub fn head_block(
         return None;
     }
     let mut lines = vec![
-        "### Flows this question names".to_string(),
+        NAMED_HEADING.to_string(),
         "Declared as part of this project. Check what their steps already do and extend them \
          before writing something new."
             .to_string(),
@@ -715,15 +717,15 @@ pub(crate) fn ranked_outline(
     room: usize,
     stale: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
-    let heading = "### Flows this question names";
     let lines = flow_lines(
         flow,
         None,
         resolutions,
-        room.saturating_sub(heading.len() + 1),
+        room.saturating_sub(NAMED_HEADING.len() + 1),
         stale,
     );
-    (heading.len() + cost(&lines) <= room).then(|| format!("{heading}\n{}", lines.join("\n")))
+    (NAMED_HEADING.len() + cost(&lines) <= room)
+        .then(|| format!("{NAMED_HEADING}\n{}", lines.join("\n")))
 }
 
 pub(crate) fn ranked_candidates(

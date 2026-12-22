@@ -192,6 +192,21 @@ pub(crate) fn render_unknown_flow(id: &str, flows: &Flows) -> String {
     truncate_output(&lines.join("\n"))
 }
 
+/// No declaration exists. A configured directory that is missing, or a
+/// misspelled `[flows]` key, is said: both look like a project without flows.
+pub(crate) fn render_no_flows(flows: &Flows, tool: &str) -> String {
+    let mut text = format!("No business flows are declared. Search source with {tool}.");
+    for warning in flows.warnings.iter().take(FLOW_MAX_PROBLEM_LINES) {
+        text.push_str("\n⚠ ");
+        text.push_str(&normalize_ws_truncated_bounded(
+            warning,
+            FLOW_PROBLEM_LINE_MAX_CHARS,
+            FLOW_PROBLEM_LINE_MAX_BYTES,
+        ));
+    }
+    text
+}
+
 /// No declaration loaded successfully. Keep the bounded diagnostics.
 pub(crate) fn render_unreadable_flows(flows: &Flows) -> String {
     let problem_lines = build_problem_lines(flows);

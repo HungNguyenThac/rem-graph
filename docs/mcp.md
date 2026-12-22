@@ -696,15 +696,19 @@ reach an agent through the tools it already calls, with no extra call:
   the query uses as whole, adjacent words, even when nothing else is found.
   `[terms] ignore_diacritics` applies to these phrases too;
 - when such a phrase has two or more words, `rem_graph_explore` (and `explore`)
-  instead **opens** with a `### Flows this question names` block, ahead of any
-  source: for at most two flows (longest phrase first, then by id), the title,
-  description and every step in run order with its role, symbol, `path:line`,
-  `via` and `note`. It says to check those steps and extend them before writing
-  something new. The block takes at most about a fifth of the answer's size
+  instead **opens** with a `### Flows this question names` block, marked as
+  declared order rather than calls, ahead of any source: for at most two flows
+  (longest phrase first, then by id), the title, description and every step in
+  run order with its role, symbol, `path:line`, `via` and `note`. It says to
+  check those steps and extend them before writing something new. The block takes at most about a fifth of the answer's size
   budget, shared by the flows; a flow over its share loses `via` and `note`
   first, then its last steps, and says how many are left. A step in a file that
   changed since its sync is named without a line number. A flow shown there is
-  not repeated at the end. The search itself is unchanged;
+  not repeated at the end. Without such a phrase the block opens only for an
+  exact flow id, or for one clearly best flow sharing at least two meaningful
+  words of the question with its id, title or phrases. When several flows share
+  the phrase and none is clearly best, up to three are listed by id under
+  `### Possible business flows`, without steps. The search itself is unchanged;
 - `rem_graph_flow` reads them directly: without `id` or `query` it prints a
   compact 1-line-per-flow list (``- `id` title (state)``) via a single batched
   4-column lookup without over-marking answer files; with `query` (mutually

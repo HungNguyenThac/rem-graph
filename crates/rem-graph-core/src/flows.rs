@@ -389,6 +389,12 @@ impl Flows {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => bail!("{} is not a directory", path.display()),
             Err(e) if e.kind() == ErrorKind::NotFound && !required => {
+                // The default directory may be absent. A configured one is
+                // more likely misspelled, so say which.
+                if let Some(dir) = named {
+                    out.warnings
+                        .push(format!("[flows] dir {} does not exist", dir.display()));
+                }
                 out.dir = path;
                 return Ok(out);
             }
@@ -861,7 +867,11 @@ mod tests {
         let dir = root.join("docs/flows");
         assert!(Flows::load(Some(&section), &root, &index, None).is_err());
         let optional = || Flows::load_optional(Some(&section), &root, &index);
-        assert!(optional().unwrap().flows.is_empty());
+        let missing = optional().unwrap();
+        assert!(missing.flows.is_empty());
+        assert_eq!(missing.warnings, ["[flows] dir docs/flows does not exist"]);
+        let default = Flows::load_optional(None, &root, &index).unwrap();
+        assert!(default.warnings.is_empty(), "{:?}", default.warnings);
         assert!(!dir.exists());
         std::fs::write(root.join("docs"), "not a directory").unwrap();
         assert!(optional().is_err());
