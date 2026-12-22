@@ -1069,13 +1069,27 @@ impl RemGraphEngine {
         if symbols.is_empty() && question.is_none() {
             return None;
         }
-        let loaded = self.answer_flows.borrow_mut().take();
-        let flows = loaded.unwrap_or_else(|| self.load_flows())?;
-        let symbols: Vec<&Node> = symbols.iter().collect();
         let headed = std::mem::take(&mut *self.headed_flows.borrow_mut());
+        let remaining = crate::flows::SHOWN_FLOWS.saturating_sub(headed.len());
+        if remaining == 0 {
+            return None;
+        }
+        let loaded = self.answer_flows.borrow_mut().take();
+        let mut flows = loaded.unwrap_or_else(|| self.load_flows())?;
+        // This is the last use of the request's declarations. Exclude opened
+        // flows before matching symbols or reading their definitions again.
+        if !headed.is_empty() {
+            flows.flows.retain(|flow| !headed.contains(&flow.id));
+        }
+        if flows.flows.is_empty() {
+            return None;
+        }
+        let symbols: Vec<&Node> = symbols.iter().collect();
         let mut section = None;
         self.flow_mentions(&flows, &symbols, question.as_deref(), |mut mentions| {
-            mentions.retain(|mention| !headed.contains(&mention.flow.id));
+            if !headed.is_empty() {
+                mentions.truncate(remaining);
+            }
             section = crate::flows::section(&mentions);
         });
         section
@@ -1105,21 +1119,51 @@ impl RemGraphEngine {
         let flows = self.load_flows();
         let block = flows.as_ref().and_then(|flows| {
             let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
-            let asked = flows.asked_about(question, bare);
-            let mut named = Vec::new();
-            for asked in crate::flows::headed(&asked) {
-                match crate::flows::resolve_flow(&self.store, &self.project_root, asked.flow) {
-                    Ok(resolutions) => named.push((*asked, resolutions)),
-                    Err(error) => tracing::warn!("flow {} not shown: {error:#}", asked.flow.id),
-                }
+            let query = rem_graph_core::flows::active_filter_query(question)?;
+            let scored = flows.filter_scored(query, bare);
+            let top = scored.first()?;
+            // An isolated symbol is weak evidence unless it is an exact id.
+            if !top.exact_id_match && top.exact_phrase_tier == 0 && top.matched_tokens < 2 {
+                return None;
             }
-            self.headed_flows
-                .borrow_mut()
-                .extend(named.iter().map(|(asked, _)| asked.flow.id.clone()));
-            crate::flows::head_block(&named, room, &|file| {
+            let stale = |file: &str| {
                 let source = self.project_source(file);
                 source.content.is_none() || source.is_possibly_drifted()
-            })
+            };
+            let clear = rem_graph_core::flows::is_clear_top_flow(&scored);
+            let mut shown = self.headed_flows.borrow_mut();
+            if top.exact_phrase_tier > 0 && !top.exact_id_match {
+                let asked = flows.asked_about(query, bare);
+                let named = crate::flows::opening_phrases(flows, &asked, bare, top, clear);
+                if !named.is_empty() {
+                    let selected: Vec<_> = named.iter().map(|hit| hit.flow).collect();
+                    let resolved = crate::flows::resolve_flows_batch(
+                        &self.store,
+                        &self.project_root,
+                        &selected,
+                    )
+                    .inspect_err(|error| tracing::warn!("flows not shown: {error:#}"))
+                    .ok()?;
+                    let entries: Vec<_> = named.into_iter().zip(resolved).collect();
+                    let block = crate::flows::head_block(&entries, room, &stale)?;
+                    shown.extend(selected.iter().map(|flow| flow.id.clone()));
+                    // All phrase hits are already visible. Only symbols can add a closing flow.
+                    if asked.len() == selected.len() {
+                        self.answer_question.borrow_mut().take();
+                    }
+                    return Some(block);
+                }
+            }
+            if !clear {
+                return crate::flows::ranked_candidates(&scored, room, &mut shown);
+            }
+            let flow = top.flow;
+            let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, flow)
+                .inspect_err(|error| tracing::warn!("flow {} not shown: {error:#}", flow.id))
+                .ok()?;
+            let block = crate::flows::ranked_outline(flow, &resolutions, room, &stale)?;
+            shown.push(flow.id.clone());
+            Some(block)
         });
         self.answer_flows.replace(Some(flows));
         block
@@ -3089,12 +3133,24 @@ impl RemGraphEngine {
                 .chain(stale_term_lines)
                 .map(|l| format!("\n{l}"))
                 .collect();
-            let flows = flow_block
+            let mut flows = flow_block
                 .map(|block| format!("\n\n{block}"))
                 .unwrap_or_default();
-            return Ok(ToolResult::text(format!(
-                "No relevant code found for \"{query}\"{miss_note}{explanation}{applied}{flows}"
-            )));
+            let mut message =
+                format!("No relevant code found for \"{query}\"{miss_note}{explanation}{applied}");
+            if is_skeleton || asked_max_chars.is_some() {
+                if let Some(section) = self.take_flow_section()
+                    && let Some(section) = fit_flow_section(&section, max_chars / 5)
+                {
+                    flows.push_str("\n\n");
+                    flows.push_str(&section);
+                }
+                let room = max_chars.saturating_sub(flows.len());
+                if message.len() > room {
+                    message = cut_to_byte_budget(&message, room, "...");
+                }
+            }
+            return Ok(ToolResult::text(message + &flows));
         }
 
         let leading = subgraph.exact_ids.iter().chain(&subgraph.roots);
@@ -17308,6 +17364,73 @@ mod tests {
             put_indexed_source(engine, &path, &body, Language::Rust, 1);
         }
         put_nodes(engine, &nodes);
+    }
+
+    #[test]
+    fn explore_ranks_declared_flows_before_inlining_steps() {
+        let engine = test_engine();
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        for id in ["buoy", "harbor", "coast", "tide"] {
+            std::fs::write(dir.join(format!("{id}.json")), serde_json::json!({
+                "id": id, "title": format!("{id} sensor deployment"), "description": "Lắp đặt thiết bị. ".repeat(100),
+                "phrases": ["launch equipment", format!("prepare {id}"), "offshore"],
+                "steps": [{"role": "logic", "symbol": format!("install_{id}")},
+                          {"role": "logic", "symbol": format!("verify_{id}")}]
+            }).to_string()).unwrap();
+        }
+        let explore = |query: &str, mode: &str| {
+            text_of(&engine.execute(
+                "rem_graph_explore",
+                &serde_json::json!({"query": query, "mode": mode, "maxChars": 2000}),
+            ))
+        };
+        for mode in ["skeleton", "full"] {
+            assert!(explore("buoy", mode).contains("1. [logic] install_buoy"));
+            assert!(!explore("sensor", mode).contains("deployment"));
+            let pair = explore("prepare buoy and prepare coast", mode);
+            assert!(
+                pair.contains("1. [logic] install_buoy")
+                    && pair.contains("1. [logic] install_coast"),
+                "{pair}"
+            );
+            let mixed = explore("prepare buoy offshore", mode);
+            assert_eq!(mixed.matches("sensor deployment").count(), 3, "{mixed}");
+            assert_eq!(mixed.matches("`buoy`").count(), 1, "{mixed}");
+            assert!(mixed.contains("matched \"prepare buoy\""), "{mixed}");
+            let long = explore(&format!("prepare buoy offshore {}", "x".repeat(2100)), mode);
+            assert!(
+                long.len() <= 2000 && long.contains("install_buoy"),
+                "{long}"
+            );
+            let text = explore("buoy deployment", mode);
+            assert!(
+                text.contains("1. [logic] install_buoy") && text.contains("2. [logic] verify_buoy"),
+                "{text}"
+            );
+            assert!(
+                !text.contains("install_harbor") && text.len() <= 2000,
+                "{text}"
+            );
+            let tied = explore("sensor deployment", mode);
+            assert!(!tied.contains("1. [logic]"), "{tied}");
+            assert_eq!(tied.matches("sensor deployment:").count(), 3, "{tied}");
+            let ids: Vec<_> = tied
+                .lines()
+                .filter_map(|line| line.strip_prefix("- `")?.split_once('`').map(|(id, _)| id))
+                .collect();
+            assert_eq!(ids, ["buoy", "coast", "harbor"], "{tied}");
+            let shared = explore("launch equipment", mode);
+            assert_eq!(shared.matches("sensor deployment").count(), 3, "{shared}");
+            assert!(!shared.contains("1. [logic]"), "{shared}");
+            let clear = explore("prepare buoy", mode);
+            assert!(
+                clear.len() <= 2000 && clear.contains("install_buoy"),
+                "{clear}"
+            );
+            assert!(!clear.contains("Possible business flows"), "{clear}");
+            assert!(!explore("unrelated query", mode).contains("deployment"));
+        }
     }
 
     #[test]
