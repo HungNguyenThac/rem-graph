@@ -48,6 +48,77 @@ impl Drop for ToolEnv {
 }
 
 #[test]
+fn flow_caps_only_ambiguous_queries_after_ranking() {
+    use serde_json::json;
+
+    let env = ToolEnv::new();
+    env.set("flow");
+    let project = setup_mini_project();
+    let dir = project.path().join(".rem-graph/flows");
+    std::fs::create_dir_all(&dir).unwrap();
+    let call = |args| {
+        let request = json!({"jsonrpc":"2.0", "id":3, "method":"tools/call",
+            "params":{"name":"rem_graph_flow", "arguments":args}});
+        let response = run_rmcp_stdio(project.path(), request);
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let ids = |text: &str| {
+        text.lines()
+            .filter_map(|line| line.strip_prefix("- `"))
+            .map(|line| line.split('`').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    for id in [
+        "book-room",
+        "desk-one",
+        "desk-two",
+        "desk-three",
+        "desk-four",
+    ] {
+        let phrase = if id == "book-room" {
+            "reserve room"
+        } else {
+            "desk"
+        };
+        let flow = json!({"id":id, "title":id.replace('-', " "), "description":"Booking",
+            "phrases":[phrase], "steps":[{"role":"logic", "symbol":"add", "file":"src/math.ts"}]});
+        std::fs::write(dir.join(format!("{id}.json")), flow.to_string()).unwrap();
+        let expected = match id {
+            "desk-two" => vec!["desk-one", "desk-two"],
+            "desk-three" => vec!["desk-one", "desk-three", "desk-two"],
+            "desk-four" => vec!["desk-four", "desk-one", "desk-three"],
+            _ => continue,
+        };
+        let text = call(json!({"query":"desk"}));
+        assert_eq!(ids(&text), expected, "{text}");
+        assert!(!text.contains("## Flow:"));
+        assert_eq!(text.contains("+1 more"), id == "desk-four");
+        if id == "desk-four" {
+            assert!(text.contains("(4/5)"));
+        }
+    }
+    for args in [json!({}), json!({"detail":"outline"})] {
+        assert_eq!(
+            ids(&call(args)),
+            [
+                "book-room",
+                "desk-four",
+                "desk-one",
+                "desk-three",
+                "desk-two"
+            ]
+        );
+    }
+    for query in ["reserve room", "book room"] {
+        let text = call(json!({"query":query}));
+        assert!(text.starts_with("## Flow: book-room"), "{text}");
+    }
+}
+
+#[test]
 fn locator_results_only_suggest_listed_tools() {
     let env = ToolEnv::new();
     let project = setup_mini_project();
