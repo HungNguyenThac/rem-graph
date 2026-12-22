@@ -699,18 +699,30 @@ pub(crate) fn words_capped(text: &str, strip_diacritics: bool, max_words: usize)
 /// absolute paths, `..`, and symlinks on the way. The last component is
 /// checked again when it is opened (see [`read_regular`]).
 pub(crate) fn contained(root: &Path, file: &Path, what: &str) -> Result<PathBuf> {
+    Ok(contained_metadata(root, file, what)?.0)
+}
+
+/// Preserve the final lstat result so directory readers need not probe twice.
+pub(crate) fn contained_metadata(
+    root: &Path,
+    file: &Path,
+    what: &str,
+) -> Result<(PathBuf, std::io::Result<std::fs::Metadata>)> {
     let mut path = root.to_path_buf();
+    let mut last = None;
     for part in file.components() {
         match part {
             Component::Normal(name) => path.push(name),
             Component::CurDir => continue,
             _ => bail!("{what} must be a path inside the project"),
         }
-        if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+        let metadata = path.symlink_metadata();
+        if metadata.as_ref().is_ok_and(|m| m.is_symlink()) {
             bail!("{what} must not go through a symlink");
         }
+        last = Some(metadata);
     }
-    Ok(path)
+    Ok((path, last.unwrap_or_else(|| root.symlink_metadata())))
 }
 
 #[cfg(test)]

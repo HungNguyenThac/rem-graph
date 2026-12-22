@@ -48,6 +48,51 @@ impl Drop for ToolEnv {
 }
 
 #[test]
+#[cfg(unix)]
+fn flow_permission_denied_is_not_an_empty_project() {
+    use std::{fs, io::ErrorKind, os::unix::fs::PermissionsExt};
+    let env = ToolEnv::new();
+    env.set("flow");
+    let project = setup_mini_project();
+    let root = project.path();
+    let index = root.join(".rem-graph");
+    let parent = root.join("private");
+    let dir = parent.join("flows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(index.join("config.toml"), "[flows]\ndir='private/flows'\n").unwrap();
+    let section = serde_json::from_value(serde_json::json!({"dir":"private/flows"})).unwrap();
+    let original = parent.metadata().unwrap().permissions();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0)).unwrap();
+    let probe = dir.symlink_metadata();
+    let loaded = rem_graph_core::flows::Flows::load_optional(Some(&section), root, &index);
+    let response = run_rmcp_stdio(
+        root,
+        serde_json::json!({"jsonrpc":"2.0", "id":3,
+        "method":"tools/call", "params":{"name":"rem_graph_flow", "arguments":{"id":"booking"}}}),
+    );
+    fs::set_permissions(parent, original).unwrap();
+    let Err(error) = probe else {
+        eprintln!("privileged process bypassed mode 000; permission fixture unavailable");
+        return;
+    };
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+    assert_eq!(
+        loaded
+            .unwrap_err()
+            .downcast_ref::<std::io::Error>()
+            .unwrap()
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(
+        !response
+            .to_string()
+            .contains("No business flows are declared")
+    );
+}
+
+#[test]
 fn flow_distinguishes_missing_declarations_from_read_failures() {
     use serde_json::json;
     use std::fs;

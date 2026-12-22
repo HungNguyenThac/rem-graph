@@ -928,10 +928,11 @@ impl RemGraphEngine {
             return Ok(ToolResult::error("Pass either `id` or `query`, not both"));
         }
 
-        let flows = Flows::load_optional(
+        let flows = Flows::load_for_lookup(
             self.config.flows.as_ref(),
             &self.project_root,
             &self.index_dir,
+            id,
         )?;
         let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
         if flows.flows.is_empty() {
