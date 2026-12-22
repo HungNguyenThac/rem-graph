@@ -33,6 +33,7 @@ use rem_graph_graph::segments::extract_segment_search_words;
 use rem_graph_store::Store;
 use serde_json::Value;
 
+mod caller_rows;
 mod completeness;
 mod explore_dir;
 mod explore_skeleton;
@@ -1613,24 +1614,32 @@ impl RemGraphEngine {
             } else {
                 String::new()
             };
-            let list = match dir {
-                CallDir::Callers => format!(
-                    "## {title} of {symbol}\n\n{}",
-                    format_caller_rows(&part.actual[..shown], &part.actual_edges)
-                ),
-                CallDir::Callees => {
-                    format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown])
-                }
-            };
-            let mut formatted = format!(
-                "{}{}{}{}{}{}",
-                list,
+            let tail = format!(
+                "{}{}{}{}{}",
                 cut.as_deref().unwrap_or_default(),
                 imp_tail,
                 note,
                 filter_note,
                 godot.annotation(false)
             );
+            let mut formatted = match dir {
+                CallDir::Callers => {
+                    let mut list = format!("## {title} of {symbol}\n\n");
+                    if !caller_rows::append(
+                        &mut list,
+                        &part.actual[..shown],
+                        &part.actual_edges,
+                        !tail.is_empty(),
+                    ) {
+                        return Ok(ToolResult::text(list));
+                    }
+                    list
+                }
+                CallDir::Callees => {
+                    format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown])
+                }
+            };
+            formatted.push_str(&tail);
             let truncated_by_limit =
                 part.actual.len() > limit || (include_imports && part.import_only.len() > limit);
             if let Some(footer) = completeness::callers_completeness_footer(
@@ -1646,13 +1655,13 @@ impl RemGraphEngine {
             ) {
                 formatted.push_str(&footer);
             }
-            return Ok(ToolResult::text(truncate_output(&formatted)));
+            return Ok(ToolResult::text(caller_rows::finish(formatted, dir)));
         }
 
-        let mut lines = vec![format!(
+        let mut formatted = format!(
             "**{title} of {symbol} — {} distinct definitions (narrow with `file`)**",
             grouped.groups.len()
-        )];
+        );
         let mut any_actual = false;
         let mut any_truncated = false;
         let track_footer = matches!(dir, CallDir::Callers)
@@ -1661,16 +1670,15 @@ impl RemGraphEngine {
             && completeness::is_index_healthy_for_completeness(&self.store, watch_health.as_ref());
         let mut unique_actual_ids: HashSet<String> = HashSet::new();
         let mut unique_import_only_files: HashSet<String> = HashSet::new();
-        for group in &grouped.groups {
+        for (index, group) in grouped.groups.iter().enumerate() {
             let head = &group[0];
             let location = if head.start_line == 0 {
                 String::new()
             } else {
                 format!(":{}", head.start_line)
             };
-            lines.push(String::new());
-            lines.push(format!(
-                "### {} ({}) — {}{}",
+            formatted.push_str(&format!(
+                "\n\n### {} ({}) — {}{}\n",
                 head.qualified_name,
                 head.kind.as_str(),
                 head.file_path,
@@ -1688,10 +1696,10 @@ impl RemGraphEngine {
                 unique_import_only_files.extend(part.import_only_file_paths);
             }
             if part.actual.is_empty() && (!include_imports || part.import_only.is_empty()) {
-                lines.push(format!("- (no {label})"));
+                formatted.push_str(&format!("- (no {label})"));
                 if !include_imports && part.import_only_files > 0 {
-                    lines.push(format!(
-                        "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                    formatted.push_str(&format!(
+                        "\n> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
                         part.import_only_files,
                         plural(part.import_only_files)
                     ));
@@ -1699,29 +1707,41 @@ impl RemGraphEngine {
                 continue;
             }
             if part.actual.is_empty() {
-                lines.push(format!("- (no direct {label})"));
+                formatted.push_str(&format!("- (no direct {label})"));
             } else if matches!(dir, CallDir::Callers) {
                 any_actual = true;
                 let shown = part.actual.len().min(limit);
-                lines.push(format_caller_rows(
+                let has_tail = index + 1 < grouped.groups.len()
+                    || shown < part.actual.len()
+                    || part.import_only_files > 0
+                    || !filter_note.is_empty()
+                    || !godot.annotation(false).is_empty();
+                if !caller_rows::append(
+                    &mut formatted,
                     &part.actual[..shown],
                     &part.actual_edges,
-                ));
+                    has_tail,
+                ) {
+                    return Ok(ToolResult::text(formatted));
+                }
                 if shown < part.actual.len() {
-                    lines.push(format!(
-                        "> Showing {shown} of {} callers; pass `limit` (up to 100) to widen.",
+                    formatted.push_str(&format!(
+                        "\n> Showing {shown} of {} callers; pass `limit` (up to 100) to widen.",
                         part.actual.len()
                     ));
                 }
             } else {
                 any_actual = true;
-                for node in part.actual.iter().take(limit) {
+                for (i, node) in part.actual.iter().take(limit).enumerate() {
+                    if i > 0 {
+                        formatted.push('\n');
+                    }
                     let location = if node.start_line == 0 {
                         String::new()
                     } else {
                         format!(":{}", node.start_line)
                     };
-                    lines.push(format!(
+                    formatted.push_str(&format!(
                         "- {} ({}) - {}{}",
                         node.name,
                         node.kind.as_str(),
@@ -1730,31 +1750,27 @@ impl RemGraphEngine {
                     ));
                 }
                 if part.actual.len() > limit {
-                    lines.push(format!(
-                        "- … +{} more (pass `limit` to widen)",
+                    formatted.push_str(&format!(
+                        "\n- … +{} more (pass `limit` to widen)",
                         part.actual.len() - limit
                     ));
                 }
             }
             if include_imports && !part.import_only.is_empty() {
-                lines.push(format_import_only_section(
-                    "#### Import-only",
+                formatted.push_str(&format_import_only_section(
+                    "\n#### Import-only",
                     &part.import_only,
                 ));
             } else if !include_imports && part.import_only_files > 0 {
-                lines.push(format!(
-                    "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                formatted.push_str(&format!(
+                    "\n> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
                     part.import_only_files,
                     plural(part.import_only_files)
                 ));
             }
         }
-        let mut formatted = format!(
-            "{}{}{}",
-            lines.join("\n"),
-            filter_note,
-            godot.annotation(!any_actual)
-        );
+        formatted.push_str(&filter_note);
+        formatted.push_str(&godot.annotation(!any_actual));
         if track_footer
             && !any_truncated
             && let Some(footer) = completeness::callers_completeness_footer(
@@ -1771,7 +1787,7 @@ impl RemGraphEngine {
         {
             formatted.push_str(&footer);
         }
-        Ok(ToolResult::text(truncate_output(&formatted)))
+        Ok(ToolResult::text(caller_rows::finish(formatted, dir)))
     }
 
     // === rem_graph_impact ================================================
@@ -6876,46 +6892,6 @@ fn format_node_list(title: &str, nodes: &[Node]) -> String {
     lines.join("\n")
 }
 
-fn format_caller_rows(nodes: &[Node], edges: &[rem_graph_core::types::Edge]) -> String {
-    let files = nodes
-        .iter()
-        .map(|n| n.file_path.as_str())
-        .collect::<HashSet<_>>()
-        .len();
-    let mut lines = vec![format!(
-        "Shown: {} caller{} in {files} file{} (declarations; sample edges, not site counts)",
-        nodes.len(),
-        plural(nodes.len()),
-        plural(files)
-    )];
-    // The partition emits nodes in first-edge order. A single cursor skips
-    // repeated sources without indexing or scanning all edges per row.
-    let mut edges = edges.iter();
-    for node in nodes {
-        let mut row = format!(
-            "- {} ({}) - {}",
-            node.name,
-            node.kind.as_str(),
-            node.file_path
-        );
-        if node.start_line > 0 {
-            row.push_str(&format!(":{}", node.start_line));
-        }
-        if is_test_file(&node.file_path) {
-            row.push_str(" [test path]");
-        }
-        if let Some(edge) = edges.find(|e| e.source == node.id) {
-            row.push_str(&format!(" [{}", edge.kind.as_str()));
-            if let Some(line) = edge.line.filter(|&line| line > 0) {
-                row.push_str(&format!(" L{line}"));
-            }
-            row.push(']');
-        }
-        lines.push(row);
-    }
-    lines.join("\n")
-}
-
 /// `formatImpact` (`tools.ts:3352-3378`): group by file (insertion order).
 fn format_impact(symbol: &str, nodes: &[&Node]) -> String {
     let mut lines = vec![
@@ -10279,6 +10255,87 @@ mod tests {
             text_of(&ce)
         );
         assert!(text_of(&ce).contains("helper"));
+    }
+
+    #[test]
+    fn callers_keep_the_last_row_at_the_exact_byte_limit() {
+        let nodes = ["a", "b"].map(|name| {
+            node_lang(
+                name,
+                name,
+                "same.rs",
+                1,
+                2,
+                NodeKind::Function,
+                Language::Rust,
+            )
+        });
+        let mut rows = String::new();
+        assert!(caller_rows::append(&mut rows, &nodes, &[], false));
+        let mut exact = "x".repeat(MAX_OUTPUT_LENGTH - rows.len());
+        let mut over = format!("{exact}x");
+        assert!(caller_rows::append(&mut exact, &nodes, &[], false));
+        assert!(exact.ends_with(&rows));
+        assert!(!caller_rows::append(&mut over, &nodes, &[], false));
+        assert!(over.contains("Shown: 1 caller in 1 file ("));
+        assert!(over.ends_with("... (output truncated)"));
+        assert!(over.len() <= MAX_OUTPUT_LENGTH);
+    }
+
+    #[test]
+    fn callers_count_only_whole_rows_inside_the_byte_budget() {
+        let mut engine = test_engine();
+        let mut nodes = ["a.rs", "b.rs"]
+            .map(|path| node_lang("save", path, path, 1, 5, NodeKind::Function, Language::Rust))
+            .to_vec();
+        let mut edges = Vec::new();
+        for i in 100..200 {
+            let path = format!("{}/{}/{i}.rs", "a".repeat(232), "é".repeat(116));
+            let name = format!("run{i}");
+            let caller = node_lang(
+                &name,
+                &name,
+                &path,
+                1,
+                2,
+                NodeKind::Function,
+                Language::Rust,
+            );
+            for target in &nodes[..2] {
+                let mut edge = mk_edge(&caller.id, &target.id, EdgeKind::Calls);
+                edge.line = Some(2);
+                edges.push(edge);
+            }
+            nodes.push(caller);
+        }
+        put_nodes(&mut engine, &nodes);
+        put_edges(&mut engine, &edges);
+        for (file, limit, groups) in [(Some("a.rs"), 100, 1), (None, 60, 2)] {
+            let result = engine.execute(
+                "rem_graph_callers",
+                &serde_json::json!({
+                    "symbol": "save", "file": file, "limit": limit
+                }),
+            );
+            let text = text_of(&result);
+            assert_eq!(text.matches("Shown:").count(), groups);
+            for section in text.split("Shown: ").skip(1) {
+                let rows = section.matches("[calls L2]").count();
+                assert_eq!(rows, section.matches("- run").count());
+                assert!(
+                    section.starts_with(&format!("{rows} callers in {rows} files")),
+                    "{rows} rows, header: {:?}",
+                    section.lines().next()
+                );
+            }
+            assert_eq!(
+                text.matches("[calls L2]").count(),
+                if groups == 1 { 98 } else { 97 }
+            );
+            assert!(text.len() <= MAX_OUTPUT_LENGTH);
+            assert!(text.contains("output truncated"));
+            assert!(!text.contains("complete in current index"));
+        }
     }
 
     #[test]
