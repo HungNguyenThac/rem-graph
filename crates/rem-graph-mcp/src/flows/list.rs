@@ -223,15 +223,15 @@ pub(crate) fn render_flow_list(
     flows: &Flows,
     selected: &[&Flow],
     all_statuses: &[Vec<Status>],
-    active_query: Option<&str>,
+    active_query: Option<(&str, usize)>,
 ) -> String {
     let problem_lines = build_problem_lines(flows);
-    let display_query = active_query.map(display_query_or_id);
-    let show_desc = active_query.is_some() && selected.len() <= FLOW_QUERY_DESC_MAX_HITS;
-    let header = match display_query.as_deref() {
-        Some(q) => format!(
-            "## Business flows matching \"{q}\" ({}/{})",
-            selected.len(),
+    let hits = active_query.map_or(selected.len(), |(_, count)| count);
+    let show_desc = active_query.is_some() && hits <= FLOW_QUERY_DESC_MAX_HITS;
+    let header = match active_query {
+        Some((query, _)) => format!(
+            "## Business flows matching \"{}\" ({hits}/{})",
+            display_query_or_id(query),
             flows.flows.len()
         ),
         None => "## Business flows".to_string(),
@@ -273,7 +273,7 @@ pub(crate) fn render_flow_list(
         } else {
             format!("- `{}` {title} ({state})", flow.id)
         };
-        let remaining_after = selected.len() - idx - 1;
+        let remaining_after = hits - idx - 1;
         let elision_reserve = if remaining_after > 0 {
             let digits = remaining_after.ilog10() as usize + 1;
             1 + elision_prefix.len() + digits + elision_suffix.len()
@@ -288,11 +288,13 @@ pub(crate) fn render_flow_list(
         lines.push(bullet);
         shown += 1;
     }
-    if shown < selected.len() {
-        lines.push(format!(
-            "{elision_prefix}{}{elision_suffix}",
-            selected.len() - shown
-        ));
+    if shown < hits {
+        let hidden = hits - shown;
+        if active_query.is_some() && hidden == 1 {
+            lines.push("… (+1 more; narrow `query`)".to_string());
+        } else {
+            lines.push(format!("{elision_prefix}{hidden}{elision_suffix}"));
+        }
     }
     lines.push(footer.to_string());
     lines.extend(problem_lines);

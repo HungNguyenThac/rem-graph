@@ -1021,8 +1021,12 @@ impl RemGraphEngine {
                     crate::flows::render_flow_inline_with_tail(&rendered, &tail),
                 ));
             }
-            let selected: Vec<&rem_graph_core::flows::Flow> =
-                scored.iter().map(|hit| hit.flow).collect();
+            const AMBIGUOUS_FLOW_CAP: usize = 3;
+            let selected: Vec<_> = scored
+                .iter()
+                .take(AMBIGUOUS_FLOW_CAP)
+                .map(|hit| hit.flow)
+                .collect();
             let all_statuses = crate::flows::resolve_flows_status_batch(
                 &self.store,
                 &self.project_root,
@@ -1032,7 +1036,7 @@ impl RemGraphEngine {
                 &flows,
                 &selected,
                 &all_statuses,
-                Some(q),
+                Some((q, scored.len())),
             )));
         }
 
@@ -8793,6 +8797,8 @@ mod tests {
         let many_txt =
             text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": "batch" })));
         assert!(many_txt.contains("(12/14)"), "{many_txt}");
+        assert!(many_txt.contains("(+9 more matching flows; narrow `query`)"));
+        assert_eq!(many_txt.matches("\n- `").count(), 3);
         assert!(
             !many_txt.contains("UNIQUE_DESC_MARKER"),
             "> 10 hits must stay compact 1-line: {many_txt}"
