@@ -121,17 +121,16 @@ const SERVER_INSTRUCTIONS_BODY: &str = r#"# RemGraph — code intelligence over 
 
 ## Tool selection by intent
 
-For indexed code in supported languages, choose by question. Stop when answered.
+For supported, indexed code:
 
-?search - **Locate by name**, `Type::method` or `terms.json` phrase → `rem_graph_search` (locations only).
-?node - **Read a function body** by symbol or ID → `rem_graph_node` (`symbol`; types list members).
-?node - Batch 2–10 bodies with `rem_graph_node(symbols: ["fileA#SymA", "fileB#SymB"])`; omit `file` across files; 9.6K cap, 3+ auto-fold >120L; `trail: false` for more.
-?node - **File / slice** → `rem_graph_node(file: ...)` (`path`, basename, or `path:start-end`; `symbolsOnly: true` for map).
-?node - **Markdown from disk** → `rem_graph_node(file: ...)` (root-relative path): pass `symbols: ["Phase 39"]` / `["10", "11"]` when known, else `symbolsOnly: true`. Use `rg` for literal text.
-?callers - **Direct callers** → `rem_graph_callers` (calls/refs only; `includeImports: true` for imports)
-?explore - **Area structure or call paths** → `rem_graph_explore` (directory, 2–4 names or one sentence; `skeleton` ≤ 6K; `mode: "full"` for source).
-?semantic - **Find by meaning** when names are unknown → `rem_graph_semantic` (default `maxSnippetLines: 0`).
-?flow - **Declared business flow** → `rem_graph_flow` (`query` to filter, `detail: "outline"` for a summary; or `id` for a known flow).
+?search - **Locate by name** or term → `rem_graph_search`
+?node - **Read a function body** or file slice → `rem_graph_node`
+?node   Batch 2–10 `file#symbol` targets in `symbols`; omit `file` across files. 9.6K cap; 3+ fold bodies over 120 lines. `trail: false` saves space.
+?node   Markdown (root-relative path): select headings or use `symbolsOnly: true` for a map. Use `rg` for literal text.
+?callers - **Direct callers** → `rem_graph_callers` (`includeImports: true` adds imports)
+?explore - **Area structure or call paths** → `rem_graph_explore` (directory, 2–4 names or a sentence)
+?semantic - **Find by meaning** → `rem_graph_semantic`
+?flow - **Declared business flow** → `rem_graph_flow` (`query` to filter; `detail: "outline"` for a summary)
 ?callees - **Direct callees** → `rem_graph_callees`
 ?impact - **Blast radius** → `rem_graph_impact` (prefer over walking callers)
 ?files - **Project layout** → `rem_graph_files`
@@ -139,10 +138,9 @@ For indexed code in supported languages, choose by question. Stop when answered.
 
 ## Guardrails & staleness
 
-?flow - **Authoritative & stop:** `[flow verified:]`, `[index: ... complete]`, & AST/term hits are authoritative — skip `rg`/`Read`/`includeImports` unless checking dynamic dispatch or unsynced edits. Stop once enough is known.
-!flow - **Authoritative & stop:** `[index: ... complete]` & AST/term hits are authoritative — skip `rg`/`Read`/`includeImports` unless checking dynamic dispatch or unsynced edits. Stop once enough is known.
-- Trust concrete `file#symbol` hits; avoid re-reading fresh source. Miss ≠ absence.
-- On "⚠️ Some files referenced below were edited…" Read only pending files (`{status}` also lists pending files); "⚠️ RemGraph auto-sync is RECOVERING" clears after catch-up. Uninitialized → offer `rem-graph init .`.
+- Stop when answered. Use fresh AST/term hits without re-reading source unless checking dynamic dispatch or unsynced edits. A miss doesn't prove absence; try `rg` or Read.
+?flow - `[flow verified:]` describes declared steps, not runtime calls.
+- Edited files warning: Read only pending files (`{status}` also lists pending files). RECOVERING means sync is catching up. Uninitialized: offer `rem-graph init .`.
 "#;
 
 #[cfg(test)]
