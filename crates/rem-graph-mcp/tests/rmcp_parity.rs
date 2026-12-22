@@ -334,7 +334,10 @@ fn instructions_route_by_intent_and_follow_the_session() {
         "{} + {descriptions}",
         guide.len()
     );
+    // Keep the six-tool T6 schema budget independent of prose savings.
+    assert!(schemas <= 3_394, "six input schemas: {schemas} bytes");
     assert!(guide.contains("A miss doesn't prove absence"));
+    assert!(guide.contains("`[flow verified:]` describes declared steps, not runtime calls"));
     for (example, intent, tool) in [
         ("Where is parseTide defined?", "Locate by name", "search"),
         (
@@ -363,6 +366,7 @@ fn instructions_route_by_intent_and_follow_the_session() {
         );
     }
     let text = reduced.0.as_str().unwrap();
+    assert!(!text.contains("[flow verified:]"));
     assert!(text.contains("Locate by name") && text.contains("rem_graph_search"));
     assert!(text.contains("Use Read or `rg` for unsupported languages"));
     assert_eq!(reduced.1.as_array().unwrap().len(), 1);
