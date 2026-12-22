@@ -350,6 +350,11 @@ roots sent inside `initialize.params` are adopted before rendering
   around. A list that drops one of them gets an opening notice naming the listed
   tools and sending everything else to the CLI.
 
+Clients that only read `tools/list` can choose by the descriptions. Search,
+semantic and explore point to batched body reads only when `node` is listed.
+The handshake adds guidance for stale or missing results. A miss does not
+establish absence, and declared flow order does not establish a call edge.
+
 Tool results can come from a shared daemon, which does not see a session's list,
 so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
 

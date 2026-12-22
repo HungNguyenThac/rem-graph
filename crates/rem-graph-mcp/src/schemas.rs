@@ -79,9 +79,8 @@ fn describe_tool(tool: &Value, node_visible: bool) -> Value {
         let base = tool["description"]
             .as_str()
             .expect("embedded tool description");
-        definition["description"] = Value::from(format!(
-            "{base} Read bodies via batch rem_graph_node(symbols: [...])."
-        ));
+        definition["description"] =
+            Value::from(format!("{base} Batch bodies: rem_graph_node via symbols."));
     }
     definition
 }
@@ -463,7 +462,7 @@ pub(crate) mod tests {
 
     /// The default 5-tool surface (0-flow repo) must stay within the compressed
     /// schema budget (<= 4,600 bytes compact JSON) and keep all three Turn-1
-    /// tools pointing at batched `rem_graph_node(symbols: [...])`.
+    /// tools pointing at the `symbols` batch parameter of `rem_graph_node`.
     ///
     /// Uses the pure internal helper (`allow = None`) so external
     /// `REM_GRAPH_MCP_TOOLS` env settings cannot flake this contract gate.
@@ -488,7 +487,7 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("{name} must be in default surface"));
             let desc = tool["description"].as_str().unwrap();
             assert!(
-                desc.contains("rem_graph_node(symbols: [...])"),
+                desc.contains("Batch bodies: rem_graph_node via symbols"),
                 "{name} description must guide callers to batch rem_graph_node(symbols: [...]): {desc}"
             );
         }

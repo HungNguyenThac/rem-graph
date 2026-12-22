@@ -62,7 +62,7 @@ fn flow_permission_denied_is_not_an_empty_project() {
     fs::write(index.join("config.toml"), "[flows]\ndir='private/flows'\n").unwrap();
     let section = serde_json::from_value(serde_json::json!({"dir":"private/flows"})).unwrap();
     let original = parent.metadata().unwrap().permissions();
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o0)).unwrap();
     let probe = dir.symlink_metadata();
     let loaded = rem_graph_core::flows::Flows::load_optional(Some(&section), root, &index);
     let response = run_rmcp_stdio(
@@ -314,6 +314,27 @@ fn instructions_route_by_intent_and_follow_the_session() {
     let again = session(all);
     assert_eq!(full, again);
     let guide = full.0.as_str().unwrap();
+    let tools = full.1.as_array().unwrap();
+    assert_eq!(tools.len(), 6);
+    let descriptions: usize = tools
+        .iter()
+        .map(|t| t["description"].as_str().unwrap().len())
+        .sum();
+    let schemas: usize = tools
+        .iter()
+        .map(|t| t["inputSchema"].to_string().len())
+        .sum();
+    eprintln!(
+        "UTF-8 bytes: instructions={}, descriptions={descriptions}, schemas={schemas}",
+        guide.len()
+    );
+    // UTF-8 bytes, excluding input schemas. The six-tool baseline was 3,824.
+    assert!(
+        guide.len() + descriptions <= 2_600,
+        "{} + {descriptions}",
+        guide.len()
+    );
+    assert!(guide.contains("A miss doesn't prove absence"));
     for (example, intent, tool) in [
         ("Where is parseTide defined?", "Locate by name", "search"),
         (
@@ -350,7 +371,7 @@ fn instructions_route_by_intent_and_follow_the_session() {
         assert!(!text.contains(&format!("rem_graph_{hidden}")));
     }
     assert!(!locators.1.to_string().contains("rem_graph_node"));
-    assert!(again.1.to_string().contains("rem_graph_node(symbols:"));
+    assert!(again.1.to_string().contains("rem_graph_node via symbols"));
 }
 
 #[test]

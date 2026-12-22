@@ -1,7 +1,7 @@
 [
   {
     "name": "rem_graph_search",
-    "description": "Find symbols by name, Type::method, or terms.json phrase (locations only).",
+    "description": "Locate symbols by name, Type::method or terms.json phrase; no bodies.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -44,7 +44,7 @@
   },
   {
     "name": "rem_graph_callers",
-    "description": "Direct call/ref callers of <symbol> (omits import-only files by default).",
+    "description": "Direct callers and references; excludes import-only files by default.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -148,7 +148,7 @@
   },
   {
     "name": "rem_graph_node",
-    "description": "Read symbols (source + trail; classes list members), files (source or symbol map above [node] large_file_lines without limit), or Markdown (.md/.mdx/.markdown: root-relative path; map lists headings; symbol/symbols take a heading or its number).",
+    "description": "Read symbol bodies with trail (classes list members) or file slices. Large files default to a map. Markdown: root-relative path; symbol/symbols take a heading or its number.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -222,7 +222,7 @@
   },
   {
     "name": "rem_graph_explore",
-    "description": "Call paths or area overview in one capped call. skeleton omits source; full includes verbatim source (do not re-open).",
+    "description": "Map an area or call paths. Capped skeleton omits source; full includes it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -362,7 +362,7 @@
   },
   {
     "name": "rem_graph_semantic",
-    "description": "Locate code by meaning when names are unknown. Returns paths, ranges, and symbols (no graph).",
+    "description": "Find code by meaning: paths, ranges and symbols, no graph.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -396,7 +396,7 @@
   },
   {
     "name": "rem_graph_flow",
-    "description": "Declared business flows in run order (including non-call handoffs). Omit id/query to list; query returns a clear top match's full steps in 1 turn; id shows one flow.",
+    "description": "Declared flows, not call traces. List, filter by query or open by id. Use outline for ordered steps without source.",
     "inputSchema": {
       "type": "object",
       "properties": {
