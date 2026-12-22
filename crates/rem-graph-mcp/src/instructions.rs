@@ -2,8 +2,7 @@
 //!
 //! Originally ported from upstream `SERVER_INSTRUCTIONS`
 //! (`upstream mcp/server-instructions.ts:18-78`) and now maintained as a
-//! RemGraph-native intent guide. The MCP client surfaces
-//! this in the agent's system prompt.
+//! RemGraph-native intent guide. Clients choose where to surface it.
 //!
 //! Each recommendation follows the tools the session lists.
 //!
@@ -108,7 +107,7 @@ fn render_supported_languages() -> &'static str {
             format!(
                 "\n## Supported languages\n\n\
                  RemGraph extracts these {} languages ({}). A file outside this set is \
-                 not indexed. Use Read or `rg` for unsupported languages.\n",
+                 not indexed.\n",
                 names.len(),
                 names.join(", ")
             )
@@ -119,28 +118,32 @@ fn render_supported_languages() -> &'static str {
 /// The body of the server instructions, before tool filtering.
 const SERVER_INSTRUCTIONS_BODY: &str = r#"# RemGraph — code intelligence over an indexed knowledge graph
 
+Find and trace indexed code with these tools before shell. Shell: literal text, unsupported files, stale or missing results.
+
+## How to work
+
+- Do required pre-reads. Then make the ONE call for the missing fact and wait; it often removes the next. Parallelize only calls needed either way.
+- Known symbol: skip search. Locations answer "where"; read bodies for behavior or edits.
+- Adding behavior: find what exists and extend it.
+?callers - Changing a signature or shared code: check `rem_graph_callers` first.
+- Stop when answered. Don't recheck fresh results in shell; verify only gaps or dynamic dispatch. A miss doesn't prove absence.
+
 ## Tool selection by intent
 
-For supported, indexed code:
-
-?search - **Locate by name** or term → `rem_graph_search`
-?node - **Read a function body** or file slice → `rem_graph_node`
-?node   Batch 2–10 `file#symbol` targets in `symbols`; omit `file` across files. 9.6K cap; 3+ fold bodies over 120 lines. `trail: false` saves space.
-?node   Markdown (root-relative path): select headings or use `symbolsOnly: true` for a map. Use `rg` for literal text.
-?callers - **Direct callers** → `rem_graph_callers` (`includeImports: true` adds imports)
-?explore - **Area structure or call paths** → `rem_graph_explore` (directory, 2–4 names or a sentence)
-?semantic - **Find by meaning** → `rem_graph_semantic`
-?flow - **Declared business flow** → `rem_graph_flow` (`query` to filter; `detail: "outline"` for a summary)
+?flow - **Business process or multi-step feature** → `rem_graph_flow` first (`query`, `detail: "outline"`). No clear match: use names you have. `[flow verified:]` is declared order, not runtime calls.
+?search - **Locate a name** or term → `rem_graph_search`
+?node - **Function body**, file slice or Markdown → `rem_graph_node`: one `symbols` batch of `file#symbol`, not parallel singles.
+?callers - **Direct callers** → `rem_graph_callers`
+?explore - **Area or path across files** → `rem_graph_explore`: a directory path, 2–4 names alone, or one question. `skeleton` for structure, `full` upfront for logic.
+?semantic - **Behavior, name unknown** → `rem_graph_semantic` once, then follow the names it returns.
 ?callees - **Direct callees** → `rem_graph_callees`
 ?impact - **Blast radius** → `rem_graph_impact` (prefer over walking callers)
 ?files - **Project layout** → `rem_graph_files`
-?status - **Index health** → `rem_graph_status` (errors/stale only, not Turn 1)
+?status - **Index health** → `rem_graph_status` (errors/stale only)
 
-## Guardrails & staleness
+## Staleness
 
-- Stop when answered. Use fresh AST/term hits without re-reading source unless checking dynamic dispatch or unsynced edits. A miss doesn't prove absence; try `rg` or Read.
-?flow - `[flow verified:]` describes declared steps, not runtime calls.
-- Edited files warning: Read only pending files (`{status}` also lists pending files). RECOVERING means sync is catching up. Uninitialized: offer `rem-graph init .`.
+- Edited files warning: Read only pending files (`{status}` lists them). RECOVERING means sync is catching up. Uninitialized: offer `rem-graph init .`.
 "#;
 
 #[cfg(test)]
@@ -263,18 +266,6 @@ mod tests {
         let text = render_server_instructions(&all_tools());
         let bytes = text.len();
         assert!(bytes <= 3_000, "instructions grew to {bytes} bytes");
-        assert!(
-            text.contains("(root-relative path)"),
-            "Markdown instructions must retain root-relative path warning"
-        );
-        assert!(
-            text.contains("Use `rg` for literal text."),
-            "Markdown instructions must retain rg guidance for literal body text"
-        );
-        assert!(
-            text.contains("`query` to filter"),
-            "flow instructions must advertise query filter"
-        );
     }
 
     #[test]
@@ -288,7 +279,7 @@ mod tests {
         for hidden in ["rem_graph_status", "rem_graph_flow", "rem_graph_callees"] {
             assert!(!text.contains(hidden), "{hidden} is not listed");
         }
-        assert!(text.contains("`rem-graph status .` also lists pending files"));
+        assert!(text.contains("`rem-graph status .` lists them"));
         assert!(text.contains("rem_graph_impact") && text.contains("rem_graph_files"));
 
         let all = render_server_instructions(&all_tools());

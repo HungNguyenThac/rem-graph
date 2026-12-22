@@ -350,8 +350,23 @@ roots sent inside `initialize.params` are adopted before rendering
   around. A list that drops one of them gets an opening notice naming the listed
   tools and sending everything else to the CLI.
 
+The text covers strategy before routing:
+
+- **Start:** do the project's required pre-reads, then make the one RemGraph call
+  that supplies the missing fact and wait for it. Shell is for literal text,
+  unsupported files, and stale or missing results.
+- **Implement:** find what exists and extend it. With `flow` listed, a business
+  process or multi-step feature starts at `flow(query, detail: "outline")`. Check
+  `callers` before changing a signature or shared code.
+- **Stop:** a location answers "where"; bodies are for behavior or edits. Fresh
+  results are not rechecked in shell.
+
+Limits and defaults (size caps, folding, `includeImports`) stay in the tool
+schemas and are not repeated in the instructions.
+
 Clients that only read `tools/list` can choose by the descriptions. Search,
-semantic and explore point to batched body reads only when `node` is listed.
+semantic and explore point to batched reads of missing bodies only when `node`
+is listed.
 The handshake adds guidance for stale or missing results. A miss does not
 establish absence, and declared flow order does not establish a call edge.
 

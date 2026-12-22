@@ -79,8 +79,9 @@ fn describe_tool(tool: &Value, node_visible: bool) -> Value {
         let base = tool["description"]
             .as_str()
             .expect("embedded tool description");
-        definition["description"] =
-            Value::from(format!("{base} Batch bodies: rem_graph_node via symbols."));
+        definition["description"] = Value::from(format!(
+            "{base} Missing bodies? rem_graph_node via symbols."
+        ));
     }
     definition
 }
@@ -487,7 +488,7 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("{name} must be in default surface"));
             let desc = tool["description"].as_str().unwrap();
             assert!(
-                desc.contains("Batch bodies: rem_graph_node via symbols"),
+                desc.contains("Missing bodies? rem_graph_node via symbols"),
                 "{name} description must guide callers to batch rem_graph_node(symbols: [...]): {desc}"
             );
         }

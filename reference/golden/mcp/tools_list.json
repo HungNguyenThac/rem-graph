@@ -12,7 +12,7 @@
       "tools": [
         {
           "name": "rem_graph_search",
-          "description": "Locate symbols by name, Type::method or terms.json phrase; no bodies. Batch bodies: rem_graph_node via symbols.",
+          "description": "Locate name, Type::method or terms.json phrase. Stop at locations. Missing bodies? rem_graph_node via symbols.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -55,7 +55,7 @@
         },
         {
           "name": "rem_graph_callers",
-          "description": "Direct callers and references; excludes import-only files by default.",
+          "description": "Start here for direct callers/refs. Import-only files excluded by default.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -93,7 +93,7 @@
         },
         {
           "name": "rem_graph_node",
-          "description": "Read symbol bodies with trail (classes list members) or file slices. Large files default to a map. Markdown: root-relative path; symbol/symbols take a heading or its number.",
+          "description": "Batch known bodies or read slices. Classes list members; large files default to a map. Markdown: root-relative path; symbol/symbols take a heading or its number.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -167,13 +167,13 @@
         },
         {
           "name": "rem_graph_explore",
-          "description": "Map an area or call paths. Capped skeleton omits source; full includes it. Batch bodies: rem_graph_node via symbols.",
+          "description": "Skeleton maps a directory or paths; full upfront for logic. Missing bodies? rem_graph_node via symbols.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "query": {
                 "type": "string",
-                "description": "One plain question, or 2-4 symbol/file names."
+                "description": "A question, 2-4 symbols/files, or a dir/path."
               },
               "maxFiles": {
                 "type": "number",
@@ -208,7 +208,7 @@
         },
         {
           "name": "rem_graph_semantic",
-          "description": "Find code by meaning: paths, ranges and symbols, no graph. Batch bodies: rem_graph_node via symbols.",
+          "description": "Unknown name? Locate by meaning, then follow returned symbols. Missing bodies? rem_graph_node via symbols.",
           "inputSchema": {
             "type": "object",
             "properties": {

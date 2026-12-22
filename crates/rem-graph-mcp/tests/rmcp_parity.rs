@@ -340,21 +340,39 @@ fn instructions_route_by_intent_and_follow_the_session() {
     );
     // Keep the six-tool T6 schema budget independent of prose savings.
     assert!(schemas <= 3_394, "six input schemas: {schemas} bytes");
-    assert!(guide.contains("A miss doesn't prove absence"));
-    assert!(guide.contains("`[flow verified:]` describes declared steps, not runtime calls"));
+    // Strategy, not routing: when to call, reuse, check impact and stop.
+    for rule in [
+        "with these tools before shell",
+        "Do required pre-reads",
+        "make the ONE call for the missing fact and wait",
+        "Known symbol: skip search",
+        "Adding behavior: find what exists and extend it",
+        "Changing a signature or shared code: check `rem_graph_callers` first",
+        "Stop when answered",
+        "A miss doesn't prove absence",
+        "declared order, not runtime calls",
+    ] {
+        assert!(guide.contains(rule), "missing workflow rule: {rule}");
+    }
+    // Clients that read only `tools/list` need the same first steps.
+    let description = |name: &str| {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        tool["description"].as_str().unwrap()
+    };
+    let flow = description("rem_graph_flow");
+    assert!(flow.contains("query + outline alone first") && flow.contains("extend"));
+    let explore = description("rem_graph_explore");
+    assert!(explore.contains("directory") && explore.contains("full upfront"));
+    assert!(description("rem_graph_node").contains("root-relative path"));
     for (example, intent, tool) in [
-        ("Where is parseTide defined?", "Locate by name", "search"),
-        (
-            "Show the parseTide implementation",
-            "Read a function body",
-            "node",
-        ),
+        ("Where is parseTide defined?", "Locate a name", "search"),
+        ("Show the parseTide implementation", "Function body", "node"),
         ("Who calls parseTide?", "Direct callers", "callers"),
-        ("Map src/ocean", "Area structure", "explore"),
-        ("Where are waves smoothed?", "Find by meaning", "semantic"),
+        ("Map src/ocean", "Area or path", "explore"),
+        ("Where are waves smoothed?", "Behavior", "semantic"),
         (
-            "Outline the declared buoy deployment",
-            "Declared business flow",
+            "Add a check to the buoy deployment",
+            "Business process",
             "flow",
         ),
     ] {
@@ -371,8 +389,8 @@ fn instructions_route_by_intent_and_follow_the_session() {
     }
     let text = reduced.0.as_str().unwrap();
     assert!(!text.contains("[flow verified:]"));
-    assert!(text.contains("Locate by name") && text.contains("rem_graph_search"));
-    assert!(text.contains("Use Read or `rg` for unsupported languages"));
+    assert!(text.contains("Locate a name") && text.contains("rem_graph_search"));
+    assert!(text.contains("Shell: literal text, unsupported files, stale or missing results"));
     assert_eq!(reduced.1.as_array().unwrap().len(), 1);
     assert_eq!(reduced.1[0]["name"], "rem_graph_search");
     for hidden in ["node", "callers", "explore", "semantic", "flow"] {
@@ -399,6 +417,24 @@ fn all_16_golden_fixtures_reach_parity_over_rmcp_stdio() {
         let new = run_rmcp_stdio(project.path(), req);
         assert_parity(fixture, &golden_resp, &new, fixture);
     }
+}
+
+/// `initialize.json` has no declared flow, so its guide omits the flow route.
+#[test]
+fn initialize_with_a_declared_flow_matches_its_golden() {
+    let _env = lock_env();
+    let project = setup_mini_project();
+    let dir = project.path().join(".rem-graph/flows");
+    std::fs::create_dir_all(&dir).unwrap();
+    let flow = serde_json::json!({"id":"add-up", "title":"Add up", "description":"Sum",
+        "phrases":["add up"], "steps":[{"role":"logic", "symbol":"add", "file":"src/math.ts"}]});
+    std::fs::write(dir.join("add-up.json"), flow.to_string()).unwrap();
+    let (req, golden) = load_golden("initialize_flow");
+    let actual = run_rmcp_stdio(project.path(), req);
+    assert_eq!(
+        golden["result"]["instructions"],
+        actual["result"]["instructions"]
+    );
 }
 
 #[test]
