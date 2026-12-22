@@ -928,12 +928,31 @@ impl RemGraphEngine {
             return Ok(ToolResult::error("Pass either `id` or `query`, not both"));
         }
 
-        let flows = Flows::load(
+        let flows = Flows::load_optional(
             self.config.flows.as_ref(),
             &self.project_root,
             &self.index_dir,
-            None,
         )?;
+        let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
+        if flows.flows.is_empty() {
+            let text = if !flows.problems.is_empty() {
+                crate::flows::render_unreadable_flows(&flows)
+            } else {
+                let tool = if self.hints.explore {
+                    "rem_graph_explore"
+                } else if self.hints.search {
+                    "rem_graph_search"
+                } else {
+                    "`rg`"
+                };
+                format!("No business flows are declared. Search source with {tool}.")
+            };
+            return Ok(if id.is_some() || active_query.is_some() {
+                ToolResult::not_found_text(text)
+            } else {
+                ToolResult::text(text)
+            });
+        }
 
         if let Some(id) = id {
             let Some(flow) = flows.get(id) else {
@@ -960,16 +979,6 @@ impl RemGraphEngine {
                 rendered.push_str(&footer);
             }
             return Ok(ToolResult::text(truncate_output(&rendered)));
-        }
-
-        let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
-        if flows.flows.is_empty() {
-            let text = crate::flows::render_no_declared_flows(&flows);
-            return Ok(if active_query.is_some() {
-                ToolResult::not_found_text(text)
-            } else {
-                ToolResult::text(text)
-            });
         }
 
         if let Some(q) = active_query {
@@ -8577,7 +8586,10 @@ mod tests {
             text_of(&engine.execute("rem_graph_flow", &args))
         };
         let none = call(&engine, serde_json::json!({}));
-        assert_eq!(none, "No business flows are declared in this project.");
+        assert_eq!(
+            none,
+            "No business flows are declared. Search source with rem_graph_explore."
+        );
 
         put_nodes(
             &mut engine,

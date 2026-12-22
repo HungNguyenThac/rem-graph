@@ -48,6 +48,65 @@ impl Drop for ToolEnv {
 }
 
 #[test]
+fn flow_distinguishes_missing_declarations_from_read_failures() {
+    use serde_json::json;
+    use std::fs;
+
+    let env = ToolEnv::new();
+    env.set("flow,search");
+    let project = setup_mini_project();
+    let dir = project.path().join("declared");
+    fs::write(
+        project.path().join(".rem-graph/config.toml"),
+        "[flows]\ndir = 'declared'\n",
+    )
+    .unwrap();
+    let call = |args| {
+        let request = json!({"jsonrpc":"2.0", "id":3, "method":"tools/call",
+            "params":{"name":"rem_graph_flow", "arguments":args}});
+        let response = run_rmcp_stdio(project.path(), request);
+        response["result"].clone()
+    };
+    let text =
+        |result: &serde_json::Value| result["content"][0]["text"].as_str().unwrap().to_owned();
+    let missing = call(json!({}));
+    assert_ne!(missing["isError"], true);
+    assert_eq!(
+        text(&missing),
+        "No business flows are declared. Search source with rem_graph_search."
+    );
+    assert!(!dir.exists());
+    fs::create_dir(&dir).unwrap();
+    assert_eq!(text(&call(json!({"id":"booking"}))), text(&missing));
+    env.set("flow");
+    assert!(text(&call(json!({"query":"booking"}))).ends_with("with `rg`."));
+    fs::write(dir.join("broken.json"), "{").unwrap();
+    let broken = text(&call(json!({})));
+    assert!(
+        broken.contains("could be loaded") && broken.contains("⚠ broken.json"),
+        "{broken}"
+    );
+    let valid = json!({"id":"booking", "title":"Booking", "description":"Reserve room",
+        "steps":[{"role":"logic", "symbol":"add", "file":"src/math.ts"}]});
+    fs::write(dir.join("booking.json"), valid.to_string()).unwrap();
+    let mixed = text(&call(json!({})));
+    assert!(
+        mixed.contains("`booking`") && mixed.contains("⚠ broken.json"),
+        "{mixed}"
+    );
+    #[cfg(unix)]
+    {
+        let other = setup_mini_project();
+        let outside = other.path().join("outside");
+        fs::rename(&dir, &outside).unwrap();
+        std::os::unix::fs::symlink(outside, dir).unwrap();
+        let denied = call(json!({}));
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert!(!text(&denied).contains("booking"));
+    }
+}
+
+#[test]
 fn flow_caps_only_ambiguous_queries_after_ranking() {
     use serde_json::json;
 

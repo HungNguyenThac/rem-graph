@@ -7,8 +7,8 @@ mod list;
 mod opening;
 pub(crate) use list::{
     FLOW_INLINE_OTHER_CAP, flow_inline_body_budget, render_flow_inline_tail,
-    render_flow_inline_with_tail, render_flow_list, render_no_declared_flows,
-    render_no_flow_matches, render_unknown_flow,
+    render_flow_inline_with_tail, render_flow_list, render_no_flow_matches, render_unknown_flow,
+    render_unreadable_flows,
 };
 pub use list::{normalize_ws_truncated, normalize_ws_truncated_bounded};
 pub(crate) use opening::{Opening, explore_opening};

@@ -192,12 +192,11 @@ pub(crate) fn render_unknown_flow(id: &str, flows: &Flows) -> String {
     truncate_output(&lines.join("\n"))
 }
 
-/// Render the empty-project message for `rem_graph_flow` (list or query mode),
-/// preserving bounded `⚠` problem lines.
-pub(crate) fn render_no_declared_flows(flows: &Flows) -> String {
+/// No declaration loaded successfully. Keep the bounded diagnostics.
+pub(crate) fn render_unreadable_flows(flows: &Flows) -> String {
     let problem_lines = build_problem_lines(flows);
     let mut lines = Vec::with_capacity(1 + problem_lines.len());
-    lines.push("No business flows are declared in this project.".to_string());
+    lines.push("No business flow declarations could be loaded.".to_string());
     lines.extend(problem_lines);
     truncate_output(&lines.join("\n"))
 }
