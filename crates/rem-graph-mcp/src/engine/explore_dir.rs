@@ -411,7 +411,7 @@ impl RemGraphEngine {
         lines.push("> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.".to_string());
         lines.push(String::new());
 
-        let node_visible = crate::schemas::node_is_listed();
+        let node_visible = self.hints.node;
         let omitted_note = |count| dir_omitted_full_note(count, &dir_prefix, node_visible);
         let inspect = |path: &str, reason: &str| {
             let action = if node_visible {
@@ -599,6 +599,7 @@ mod tests {
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         };
         (base, engine)
     }

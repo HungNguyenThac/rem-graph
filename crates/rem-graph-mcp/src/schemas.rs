@@ -159,9 +159,26 @@ fn is_tool_listed(short: &str, allow: Option<&HashSet<String>>, include_flow: bo
     }
 }
 
-/// Node visibility depends only on the allowlist, never on project flows.
-pub(crate) fn node_is_listed() -> bool {
-    is_tool_listed("node", tool_allowlist().as_ref(), false)
+/// Presentation only. Forward the session's hints, not the daemon's environment.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ToolHints {
+    pub(crate) node: bool,
+    pub(crate) search: bool,
+    pub(crate) explore: bool,
+}
+
+impl ToolHints {
+    pub const META: &'static str = "rem-graph/toolHints";
+
+    pub fn from_env() -> Self {
+        let allow = tool_allowlist();
+        let listed = |name| is_tool_listed(name, allow.as_ref(), false);
+        Self {
+            node: listed("node"),
+            search: listed("search"),
+            explore: listed("explore"),
+        }
+    }
 }
 
 fn has_declared_flows(paths: &rem_graph_core::IndexPaths) -> bool {

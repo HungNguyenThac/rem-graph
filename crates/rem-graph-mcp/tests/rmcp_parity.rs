@@ -119,6 +119,24 @@ fn flow_caps_only_ambiguous_queries_after_ranking() {
 }
 
 #[test]
+fn missing_symbols_only_suggest_search_when_listed() {
+    let env = ToolEnv::new();
+    let project = setup_mini_project();
+    for tool in ["callers", "callees", "impact"] {
+        for listed in [false, true] {
+            env.set(&format!("{tool}{}", if listed { ",search" } else { "" }));
+            let request = serde_json::json!({"jsonrpc":"2.0", "id":3, "method":"tools/call",
+                "params":{"name":format!("rem_graph_{tool}"), "arguments":{"symbol":"missingTide"}}});
+            let response = run_rmcp_stdio(project.path(), request);
+            assert_eq!(response["result"]["isError"], true, "{response}");
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("missingTide"), "{text}");
+            assert_eq!(text.contains("rem_graph_search"), listed, "{text}");
+        }
+    }
+}
+
+#[test]
 fn locator_results_only_suggest_listed_tools() {
     let env = ToolEnv::new();
     let project = setup_mini_project();

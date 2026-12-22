@@ -437,6 +437,46 @@ fn explore(serve: &mut ServeProcess, id: u64, query: &str) -> String {
         .to_owned()
 }
 
+#[test]
+fn shared_daemon_keeps_node_hints_per_session() {
+    let dir = TestDir::new("tool-hint-isolation");
+    let project = indexed_project(&dir);
+    let start = |tools| {
+        let mut session = ServeProcess::spawn_with_env(
+            &project,
+            &[
+                ("REM_GRAPH_MCP_TOOLS", tools),
+                ("REM_GRAPH_DEBUG", "1"),
+                ("REM_GRAPH_EXPLORE_MODE", "skeleton"),
+            ],
+        );
+        handshake(&mut session);
+        session
+    };
+    let mut a = start("search,explore");
+    assert!(search_until_daemon_answers(
+        &mut a,
+        &project,
+        100,
+        Duration::from_secs(15)
+    ));
+    let pid = recorded_daemon_pid(&project).unwrap();
+    let mut b = start("search,explore,node");
+    let check = |session: &mut ServeProcess, id, listed| {
+        let before = daemon_tool_calls(&project);
+        let text = explore(session, id, "add");
+        assert!(daemon_tool_calls(&project) > before);
+        assert_eq!(recorded_daemon_pid(&project), Some(pid));
+        assert!(text.contains("Skeleton view"), "{text}");
+        assert_eq!(text.contains("rem_graph_node"), listed, "{text}");
+    };
+    check(&mut a, 200, false);
+    check(&mut b, 300, true);
+    check(&mut a, 400, false);
+    drop((a, b));
+    kill_pid(pid);
+}
+
 /// Regression: a shared daemon spawned by a session with
 /// `REM_GRAPH_EXPLORE_MODE=full` must NEVER inherit that env var or leak `full`
 /// mode to subsequent sessions with `REM_GRAPH_EXPLORE_MODE` unset.

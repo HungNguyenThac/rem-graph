@@ -409,7 +409,7 @@ impl RemGraphEngine {
         // for files actually inspected for hints or rendered before `max_chars`.
         let mut cfg_test_spans: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
 
-        let batch = if crate::schemas::node_is_listed() {
+        let batch = if self.hints.node {
             let hint_symbols =
                 self.skeleton_hint_symbols(subgraph, &by_file, file_order, &mut cfg_test_spans, 4);
             let hint_list = if hint_symbols.is_empty() {
@@ -1150,6 +1150,7 @@ fn prod_final() {}
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         };
 
         let mut sg = ExploreSubgraph::default();
@@ -1320,6 +1321,7 @@ fn prod_final() {}
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         };
 
         let mut sg = ExploreSubgraph::default();

@@ -389,19 +389,22 @@ fn forwarder_to(
     let env_semantic_off = std::env::var_os("REM_GRAPH_SEMANTIC").is_some_and(|v| v == "0");
     let env_explore_mode = rem_graph_core::config::explore_mode_from_env();
     let env_node_max_chars = rem_graph_core::config::node_max_chars_from_env();
+    use rem_graph_mcp::schemas::ToolHints;
+    let hints = ToolHints::from_env();
     let projects = Arc::new(Projects::default());
     Arc::new(move |project, tool, arguments, semantic_off| {
         if !crate::project_settings(project).0.share_queries {
             return None;
         }
-        let mut params = json!({"name": tool, "arguments": arguments});
+        let mut params =
+            json!({"name": tool, "arguments": arguments, "_meta": {ToolHints::META: hints}});
         if let Some(arguments) = params["arguments"].as_object_mut() {
             arguments.remove("projectPath");
         }
         apply_explore_mode_override(&mut params["arguments"], tool, env_explore_mode);
         apply_node_max_chars_override(&mut params["arguments"], tool, env_node_max_chars);
         if semantic_off || env_semantic_off {
-            params["_meta"] = json!({ rem_graph_mcp::SEMANTIC_OFF_META: true });
+            params["_meta"][rem_graph_mcp::SEMANTIC_OFF_META] = Value::Bool(true);
         }
         // A kept session may belong to a daemon replaced since its last call,
         // so its failure earns one fresh attach. A daemon that says another
@@ -573,16 +576,20 @@ mod tests {
         let daemon = FakeDaemon::start("ready", env!("CARGO_PKG_VERSION"), 2);
         let forward = daemon.forwarder();
         let args = json!({"query": "q", "projectPath": daemon.dir});
-        assert_eq!(
-            text(forward(&daemon.dir, "rem_graph_search", &args, false)).as_deref(),
-            Some(r#"{"arguments":{"query":"q"},"name":"rem_graph_search"}"#)
-        );
-        assert_eq!(
-            text(forward(&daemon.dir, "rem_graph_search", &args, true)).as_deref(),
-            Some(
-                r#"{"_meta":{"rem-graph/semanticOff":true},"arguments":{"query":"q"},"name":"rem_graph_search"}"#
-            )
-        );
+        for off in [false, true] {
+            let frame = text(forward(&daemon.dir, "rem_graph_search", &args, off)).unwrap();
+            let params: Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(params["arguments"], json!({"query":"q"}));
+            assert_eq!(params["name"], "rem_graph_search");
+            assert_eq!(
+                params["_meta"]["rem-graph/toolHints"],
+                json!({"node":true,"search":true,"explore":true})
+            );
+            assert_eq!(
+                params["_meta"]["rem-graph/semanticOff"].as_bool(),
+                off.then_some(true)
+            );
+        }
         // The stand-in accepts one connection: both calls used it.
     }
 

@@ -755,6 +755,7 @@ mod tests {
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         };
 
         // 1. first_file_target ignores `file#Symbol`.

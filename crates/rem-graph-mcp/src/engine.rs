@@ -176,6 +176,7 @@ const SIG_EDGE_KINDS: [EdgeKind; 3] = [EdgeKind::References, EdgeKind::TypeOf, E
 /// Holds one request-scoped project store. Its retained shared lease remains
 /// live until the request has produced its final result.
 pub struct RemGraphEngine {
+    hints: crate::schemas::ToolHints,
     store: Store,
     project_root: PathBuf,
     /// Canonicalized `project_root` computed once on open so per-request
@@ -234,6 +235,13 @@ impl RemGraphEngine {
     /// directory). An unsafe or aliased
     /// configured root errors here rather than opening a reconstructed path.
     pub fn open(project_root: &Path) -> anyhow::Result<Self> {
+        Self::open_with_hints(project_root, crate::schemas::ToolHints::from_env())
+    }
+
+    pub(crate) fn open_with_hints(
+        project_root: &Path,
+        hints: crate::schemas::ToolHints,
+    ) -> anyhow::Result<Self> {
         let paths = rem_graph_core::IndexPaths::resolve(
             project_root,
             std::env::var(rem_graph_core::brand::ENV_DIR)
@@ -264,6 +272,7 @@ impl RemGraphEngine {
             headed_flows: RefCell::new(Vec::new()),
             index_dir: paths.current_root().to_path_buf(),
             semantic_root: true,
+            hints,
         })
     }
 
@@ -514,9 +523,14 @@ impl RemGraphEngine {
         let searched = terms.apply(query.trim());
         let Some(ranked) = self.top_chunks(&searched, top_k) else {
             let mut message = "Semantic search is unavailable: it is off (REM_GRAPH_SEMANTIC=0), \
-                               or this index has no chunks yet (run `rem-graph sync`). Use \
-                               rem_graph_explore or rem_graph_search instead."
+                               or this index has no chunks yet (run `rem-graph sync`)."
                 .to_string();
+            message.push_str(match (self.hints.explore, self.hints.search) {
+                (true, true) => " Use rem_graph_explore or rem_graph_search instead.",
+                (true, false) => " Use rem_graph_explore instead.",
+                (false, true) => " Use rem_graph_search instead.",
+                (false, false) => " Use `rg` instead.",
+            });
             // The question alone may still name a flow.
             if let Some(flows) = &flows {
                 self.flow_mentions(flows, &[], Some(query.trim()), |mentions| {
@@ -932,6 +946,7 @@ impl RemGraphEngine {
             let mut rendered = crate::flows::render(flow, &resolutions, view, &[]);
             let watch_health = self.request_watch_health.borrow();
             if let Some(footer) = completeness::flow_verified_footer(
+                self.hints.node,
                 &self.store,
                 &self.project_root,
                 self.config.indexing.max_file_size,
@@ -1005,6 +1020,7 @@ impl RemGraphEngine {
                 let body_budget = crate::flows::flow_inline_body_budget(&tail);
                 let watch_health = self.request_watch_health.borrow();
                 if let Some(footer) = completeness::flow_verified_footer(
+                    self.hints.node,
                     &self.store,
                     &self.project_root,
                     self.config.indexing.max_file_size,
@@ -1320,7 +1336,7 @@ impl RemGraphEngine {
                 rendered = format!("{note}\n\n{rendered}");
             }
         }
-        if !crate::schemas::node_is_listed() {
+        if !self.hints.node {
             return Ok(ToolResult::text(truncate_output(&rendered)));
         }
         let refs: Vec<&Node> = nodes.iter().collect();
@@ -1351,6 +1367,18 @@ impl RemGraphEngine {
         self.handle_call_direction(args, CallDir::Callees)
     }
 
+    fn missing_symbol(&self, symbol: &str) -> ToolResult {
+        let mut message = format!("Symbol \"{symbol}\" not found in the codebase.");
+        if self.hints.search {
+            message.push_str(&format!(
+                " Use rem_graph_search with query \"{symbol}\" to find fuzzy matches."
+            ));
+        } else {
+            message.push_str(" Check the spelling or use `rg`.");
+        }
+        ToolResult::error(message)
+    }
+
     fn handle_call_direction(&self, args: &Value, dir: CallDir) -> anyhow::Result<ToolResult> {
         let symbol = match require_string(args, "symbol") {
             Ok(s) => s,
@@ -1372,9 +1400,7 @@ impl RemGraphEngine {
 
         let all_matches = self.find_all_symbols(&symbol)?;
         if all_matches.nodes.is_empty() {
-            return Ok(ToolResult::error(format!(
-                "Symbol \"{symbol}\" not found in the codebase. Use rem_graph_search with query \"{symbol}\" to find fuzzy matches."
-            )));
+            return Ok(self.missing_symbol(&symbol));
         }
         let grouped = group_definitions(&all_matches.nodes, file_filter);
         let filter_note = if grouped.filtered_out {
@@ -1735,9 +1761,7 @@ impl RemGraphEngine {
 
         let all_matches = self.find_all_symbols(&symbol)?;
         if all_matches.nodes.is_empty() {
-            return Ok(ToolResult::error(format!(
-                "Symbol \"{symbol}\" not found in the codebase. Use rem_graph_search with query \"{symbol}\" to find fuzzy matches."
-            )));
+            return Ok(self.missing_symbol(&symbol));
         }
         let grouped = group_definitions(&all_matches.nodes, file_filter);
         let filter_note = if grouped.filtered_out {
@@ -3334,6 +3358,7 @@ impl RemGraphEngine {
                 file_order.len(),
                 file_ceiling,
                 indexed_file_count,
+                self.hints.node,
             ));
 
         for (file_index, file_path) in file_order.iter().enumerate() {
@@ -3587,6 +3612,7 @@ impl RemGraphEngine {
             &completeness_note,
             any_file_trimmed,
             indexed_file_count,
+            self.hints.node,
         ));
 
         // Final ABSOLUTE inline ceiling — cut at a `#### ` file-section boundary
@@ -5628,7 +5654,7 @@ impl RemGraphEngine {
         } else {
             ""
         };
-        let node = if crate::schemas::node_is_listed() {
+        let node = if self.hints.node {
             " or rem_graph_node"
         } else {
             ""
@@ -7948,6 +7974,7 @@ fn epilogue_note_lines(
     completeness_note: &str,
     any_file_trimmed: bool,
     file_count: Option<i64>,
+    node_visible: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if budget.include_completeness_signal {
@@ -7955,7 +7982,7 @@ fn epilogue_note_lines(
         lines.push(completeness_note.to_string());
         lines.push(String::new());
     } else if any_file_trimmed {
-        lines.push(trimmed_note(crate::schemas::node_is_listed()));
+        lines.push(trimmed_note(node_visible));
         lines.push(String::new());
     }
     if budget.include_budget_note
@@ -7986,6 +8013,7 @@ fn fixed_epilogue_reserve(
     file_order_len: usize,
     max_files: usize,
     file_count: Option<i64>,
+    node_visible: bool,
 ) -> usize {
     let mut reserve = 0usize;
     if budget.include_additional_files {
@@ -7997,7 +8025,13 @@ fn fixed_epilogue_reserve(
         ]);
     }
     let floor_note = "x".repeat(completeness_note_floor(max_files));
-    reserve += joined_line_cost(&epilogue_note_lines(budget, &floor_note, true, file_count));
+    reserve += joined_line_cost(&epilogue_note_lines(
+        budget,
+        &floor_note,
+        true,
+        file_count,
+        node_visible,
+    ));
     reserve
 }
 
@@ -8186,6 +8220,7 @@ mod tests {
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         }
     }
 
@@ -9535,7 +9570,7 @@ mod tests {
             vec![wanted("f", 1, 9, 10, "function")],
         )];
         let mut notes = completeness_notes(1, &trimmed, &["src/a.ts".to_string()]);
-        notes.push(trimmed_note(crate::schemas::node_is_listed()));
+        notes.push(trimmed_note(true));
         for note in &notes {
             assert!(!note.contains("name what was elided"), "{note}");
             assert!(!note.contains("Elided symbols are named"), "{note}");

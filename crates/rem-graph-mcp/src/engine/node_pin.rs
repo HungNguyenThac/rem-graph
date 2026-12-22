@@ -895,6 +895,7 @@ mod tests {
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         };
 
         // 1. Single & batch `Class#method`, `Class##priv`, `#privateField`, `file.ts##priv`, `file.ts#Class#method`.
