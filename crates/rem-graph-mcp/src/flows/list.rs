@@ -242,10 +242,10 @@ pub(crate) fn render_flow_list(
         "Pass `id` for steps or `query` to filter."
     };
     let elision_prefix = "… (+";
-    let elision_suffix = if active_query.is_some() {
-        " more matching flows; narrow `query`)"
-    } else {
-        " more flows; pass `query` to filter)"
+    let elision_suffix = |hidden| match active_query {
+        Some(_) if hidden == 1 => " more; narrow `query`)",
+        Some(_) => " more matching flows; narrow `query`)",
+        None => " more flows; pass `query` to filter)",
     };
     // Reserve exact bytes for header, footer, and bounded `⚠` problem lines
     // so oversized flow lists elide middle bullets instead of dropping warnings.
@@ -256,7 +256,9 @@ pub(crate) fn render_flow_list(
             .map(|line| 1 + line.len())
             .sum::<usize>();
     let max_body_bytes = MAX_OUTPUT_LENGTH.saturating_sub(header.len() + tail_bytes);
-    let mut lines = Vec::with_capacity(selected.len() + 2 + problem_lines.len());
+    let mut lines = Vec::with_capacity(
+        selected.len() + 2 + usize::from(hits > selected.len()) + problem_lines.len(),
+    );
     lines.push(header);
     let mut used_body_bytes = 0usize;
     let mut shown = 0usize;
@@ -276,7 +278,7 @@ pub(crate) fn render_flow_list(
         let remaining_after = hits - idx - 1;
         let elision_reserve = if remaining_after > 0 {
             let digits = remaining_after.ilog10() as usize + 1;
-            1 + elision_prefix.len() + digits + elision_suffix.len()
+            1 + elision_prefix.len() + digits + elision_suffix(remaining_after).len()
         } else {
             0
         };
@@ -290,11 +292,10 @@ pub(crate) fn render_flow_list(
     }
     if shown < hits {
         let hidden = hits - shown;
-        if active_query.is_some() && hidden == 1 {
-            lines.push("… (+1 more; narrow `query`)".to_string());
-        } else {
-            lines.push(format!("{elision_prefix}{hidden}{elision_suffix}"));
-        }
+        lines.push(format!(
+            "{elision_prefix}{hidden}{}",
+            elision_suffix(hidden)
+        ));
     }
     lines.push(footer.to_string());
     lines.extend(problem_lines);
@@ -361,6 +362,39 @@ pub(crate) fn render_flow_inline_with_tail(top_rendered: &str, tail: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flow_list_reserves_exact_bytes_for_one_hidden_match() {
+        let mut flows = Flows::default();
+        for id in ["a", "b", "c", "d"] {
+            let json = serde_json::json!({"id":id,"title":"Desk","description":"Booking",
+                "steps":[{"role":"logic","symbol":"add"}]});
+            flows
+                .flows
+                .push(rem_graph_core::flows::parse(&json.to_string(), id).unwrap());
+        }
+        let render = |flows: &Flows| {
+            let selected = [0, 1, 2].map(|i| &flows.flows[i]);
+            render_flow_list(
+                flows,
+                &selected,
+                &[vec![], vec![], vec![]],
+                Some(("desk", 4)),
+            )
+        };
+        // Pad the untruncated ID to exercise the exact UTF-8 output boundary.
+        let padding = MAX_OUTPUT_LENGTH - render(&flows).len();
+        flows.flows[2].id.push_str(&"x".repeat(padding));
+        let exact = render(&flows);
+        assert_eq!(exact.len(), MAX_OUTPUT_LENGTH);
+        assert_eq!(exact.matches("\n- `").count(), 3);
+        assert!(exact.ends_with("… (+1 more; narrow `query`)\nPass `id` for steps."));
+
+        flows.flows[2].id.push('x');
+        let over = render(&flows);
+        assert_eq!(over.matches("\n- `").count(), 2);
+        assert!(over.ends_with("… (+2 more matching flows; narrow `query`)\nPass `id` for steps."));
+    }
 
     #[test]
     fn normalize_ws_truncated_keeps_combining_marks_and_bounds_adversarial_inputs() {

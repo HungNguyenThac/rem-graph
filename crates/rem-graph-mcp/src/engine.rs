@@ -1038,19 +1038,19 @@ impl RemGraphEngine {
                 ));
             }
             const AMBIGUOUS_FLOW_CAP: usize = 3;
-            let selected: Vec<_> = scored
-                .iter()
-                .take(AMBIGUOUS_FLOW_CAP)
-                .map(|hit| hit.flow)
-                .collect();
+            let mut slots = [scored[0].flow; AMBIGUOUS_FLOW_CAP];
+            let selected = &mut slots[..scored.len().min(AMBIGUOUS_FLOW_CAP)];
+            for (slot, hit) in selected.iter_mut().zip(&scored) {
+                *slot = hit.flow;
+            }
             let all_statuses = crate::flows::resolve_flows_status_batch(
                 &self.store,
                 &self.project_root,
-                &selected,
+                selected,
             )?;
             return Ok(ToolResult::text(crate::flows::render_flow_list(
                 &flows,
-                &selected,
+                selected,
                 &all_statuses,
                 Some((q, scored.len())),
             )));
