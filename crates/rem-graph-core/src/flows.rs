@@ -329,8 +329,24 @@ impl Flows {
         dir: Option<&Path>,
     ) -> Result<Self> {
         let config = config(section)?;
-        let named = dir.is_some() || config.dir.is_some();
-        let path = directory(section, project_root, index_dir, dir)?;
+        let named = dir.or(config.dir.as_deref());
+        let path = resolve_directory(project_root, index_dir, named)?;
+        Self::read_directory(&config, path, named.is_some())
+    }
+
+    /// Discover declarations without requiring a configured directory to exist.
+    /// Invalid paths and failures reading an existing directory remain errors.
+    pub fn load_optional(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+    ) -> Result<Self> {
+        let config = config(section)?;
+        let path = resolve_directory(project_root, index_dir, config.dir.as_deref())?;
+        Self::read_directory(&config, path, false)
+    }
+
+    fn read_directory(config: &FlowsConfig, path: PathBuf, required: bool) -> Result<Self> {
         let mut out = Self {
             warnings: config
                 .unknown
@@ -342,9 +358,7 @@ impl Flows {
         match path.symlink_metadata() {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => bail!("{} is not a directory", path.display()),
-            // Only the default directory may be absent: a named one is meant
-            // to exist.
-            Err(e) if e.kind() == ErrorKind::NotFound && !named => {
+            Err(e) if e.kind() == ErrorKind::NotFound && !required => {
                 out.dir = path;
                 return Ok(out);
             }
@@ -478,7 +492,15 @@ pub fn directory(
     index_dir: &Path,
     dir: Option<&Path>,
 ) -> Result<PathBuf> {
-    match dir.or(config(section)?.dir.as_deref()) {
+    resolve_directory(
+        project_root,
+        index_dir,
+        dir.or(config(section)?.dir.as_deref()),
+    )
+}
+
+fn resolve_directory(project_root: &Path, index_dir: &Path, dir: Option<&Path>) -> Result<PathBuf> {
+    match dir {
         Some(dir) => contained(project_root, dir, "the flows directory"),
         None => Ok(index_dir.join(DIR_NAME)),
     }
@@ -732,7 +754,16 @@ mod tests {
         assert!(load(Some("docs/flows")).is_err(), "a named one must exist");
         assert!(load(Some("../flows")).is_err());
 
+        let section: toml::Value =
+            toml::Value::Table(toml::from_str("dir = 'docs/flows'").unwrap());
         let dir = root.join("docs/flows");
+        assert!(Flows::load(Some(&section), &root, &index, None).is_err());
+        let optional = || Flows::load_optional(Some(&section), &root, &index);
+        assert!(optional().unwrap().flows.is_empty());
+        assert!(!dir.exists());
+        std::fs::write(root.join("docs"), "not a directory").unwrap();
+        assert!(optional().is_err());
+        std::fs::remove_file(root.join("docs")).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("enroll.json"), ENROLL).unwrap();
         std::fs::write(dir.join("broken.json"), "{").unwrap();
@@ -744,8 +775,6 @@ mod tests {
         // The unknown role and the missing related flow.
         assert_eq!(flows.warnings.len(), 2, "{:?}", flows.warnings);
 
-        let section: toml::Value =
-            toml::Value::Table(toml::from_str("dir = 'docs/flows'").unwrap());
         let flows = Flows::load(Some(&section), &root, &index, None).unwrap();
         assert!(flows.get("enroll").is_some());
         let _ = std::fs::remove_dir_all(&root);
