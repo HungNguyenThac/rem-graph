@@ -138,3 +138,130 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
     rmSync(join(cwd, ".rem-graph", marker));
   }
 });
+
+// A project whose index marker, config and files exist, so `check` runs in-process.
+function project(t, { flows = false } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "rem-graph-route-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of [".rem-graph", "src/pay", "docs/flows"]) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+  writeFileSync(join(root, ".rem-graph/rem-graph.db"), "");
+  writeFileSync(join(root, "src/pay/a.ts"), "export const a = 1;\n".repeat(300));
+  writeFileSync(join(root, "src/pay/b.ts"), "export const b = 1;\n");
+  writeFileSync(join(root, "AGENTS.md"), "# Rules\n" + "rule\n".repeat(300));
+  if (flows) {
+    writeFileSync(join(root, ".rem-graph/config.toml"), '[flows]\ndir = "docs/flows"\n');
+    writeFileSync(join(root, "docs/flows/pay.json"), "{}");
+  }
+  return root;
+}
+
+test("a blocked lookup names the one call its intent maps to", async (t) => {
+  const { check, checkGrepTool } = await import("../hooks/search-method-guard.mjs");
+  const plain = project(t);
+  const flows = project(t, { flows: true });
+  const firstCall = (reason) => /`(rem_graph_\w+)\((\{.*?\})\)`/.exec(reason ?? "")?.slice(1, 3);
+  const route = (command, root = plain) => {
+    const [tool, args] = firstCall(check(command, root, root)) ?? [];
+    return [tool, args && JSON.parse(args)];
+  };
+  for (const [command, tool, args] of [
+    // A known symbol skips search; a declaration or a plain word is a name to locate.
+    ["rg -n createPayment src", "rem_graph_callers", { symbol: "createPayment" }],
+    ["rg -n 'class PaymentService' src", "rem_graph_search", { query: "PaymentService" }],
+    ["grep -rn checkout src", "rem_graph_search", { query: "checkout" }],
+    ["git grep checkout", "rem_graph_search", { query: "checkout" }],
+    ["find src -name '*payment*.ts'", "rem_graph_search", { query: "payment" }],
+    // Several names, or a directory, is an area.
+    [
+      "rg 'createPayment|settlePayment' src",
+      "rem_graph_explore",
+      { query: "createPayment settlePayment" },
+    ],
+    ["ls src/pay", "rem_graph_explore", { query: "src/pay/" }],
+    ["rg --files src/pay | sort", "rem_graph_explore", { query: "src/pay/" }],
+    // Behavior without a name.
+    ["rg -i 'refund|settle' src", "rem_graph_semantic", { query: "refund settle" }],
+    // A slice is a slice, spanning every range asked for.
+    ["head -n 20 src/pay/a.ts", "rem_graph_node", { file: "src/pay/a.ts:1-20" }],
+    ["sed -n '18,36p;94,133p' src/pay/a.ts", "rem_graph_node", { file: "src/pay/a.ts:18-133" }],
+    ["cat src/pay/b.ts", "rem_graph_node", { file: "src/pay/b.ts" }],
+    [
+      "cat src/pay/{a,b}.ts",
+      "rem_graph_node",
+      { symbols: ["src/pay/a.ts#<symbol>", "src/pay/b.ts#<symbol>"] },
+    ],
+  ]) {
+    assert.deepEqual(route(command), [tool, args], command);
+  }
+  // A process goes to flow first, only where the project declares flows.
+  const process_ = check("rg -i 'refund|settle' src", flows, flows);
+  assert.match(
+    process_,
+    /rem_graph_flow\(\{"query":"refund settle","detail":"outline"\}\)`; no clear match: `rem_graph_semantic/,
+  );
+  assert.doesNotMatch(check("rg -i 'refund|settle' src", plain, plain), /rem_graph_flow/);
+  assert.equal(route("rg -n createPayment src", flows)[0], "rem_graph_callers");
+  // Without `[flows] dir`, declarations live in the index directory.
+  writeFileSync(join(flows, ".rem-graph/config.toml"), "");
+  assert.equal(route("rg -i 'refund|settle' src", flows)[0], "rem_graph_semantic");
+  mkdirSync(join(flows, ".rem-graph/flows"));
+  writeFileSync(join(flows, ".rem-graph/flows/pay.json"), "{}");
+  assert.equal(route("rg -i 'refund|settle' src", flows)[0], "rem_graph_flow");
+  assert.equal(
+    firstCall(checkGrepTool({ pattern: "createPayment", path: "src" }, plain, plain))[0],
+    "rem_graph_callers",
+  );
+});
+
+test("shell stays open where RemGraph has no answer or a bounded one is cheaper", async (t) => {
+  const { check } = await import("../hooks/search-method-guard.mjs");
+  const root = project(t);
+  for (const command of [
+    // The fallback every denial offers after a RemGraph miss.
+    "rg -F -l -- createPayment src",
+    "rg -F createPayment src | head -n 40",
+    // Files already located.
+    "rg -n 'a|b' src/pay/{a,b}.ts",
+    "grep -n const src/pay/a.ts",
+    "sed -n '1,200p' src/pay/a.ts | rg const",
+    // Metadata, and names RemGraph does not index.
+    "ls -la",
+    "ls -l src/pay/a.ts",
+    "ls -ld src",
+    "find . -name AGENTS.md",
+    "rg --files | rg '^answer.json$'",
+    "rg --files -g '*.json'",
+    // Required pre-reads.
+    "cat AGENTS.md",
+    // The index is stale right after an edit.
+    "sed -i '' 's/a/b/' src/pay/a.ts && rg -n createPayment src",
+    "cat > src/pay/c.ts <<'EOF'\nx\nEOF\ncat src/pay/c.ts",
+  ]) {
+    assert.equal(check(command, root, root), null, command);
+  }
+  for (const command of [
+    "rg -F createPayment src",
+    "rg -F createPayment src | head -n 400",
+    "rg -n createPayment src | head -n 40",
+    "rg createPayment src > hits.txt",
+    "echo x > answer.json; rg createPayment src",
+    "bash -lc 'rg createPayment src'",
+    "ls -R",
+    "rg --files | rg 'pay|^answer.json$'",
+  ]) {
+    assert.ok(check(command, root, root), command);
+  }
+  const bundled = /Nothing in this command ran/;
+  assert.match(check("rg foo src; echo x > answer.json", root, root), bundled);
+  assert.doesNotMatch(check("cd src && rg foo . | sort", root, root), bundled);
+});
+
+test("explore denials keep questions and send known names to node", async () => {
+  const { exploreReason } = await import("../hooks/search-method-guard.mjs");
+  assert.equal(exploreReason("luồng thanh toán được ghi nhận ở đâu", "/r"), null);
+  assert.equal(exploreReason("createPayment settlePayment", "/r"), null);
+  assert.match(exploreReason("aB cD eF gH iJ", "/r"), /rem_graph_node\(\{"symbols":\["aB","cD"/);
+  assert.match(exploreReason("src/a.ts", "/r"), /rem_graph_node\(\{"file":"src\/a\.ts"\}\)/);
+});

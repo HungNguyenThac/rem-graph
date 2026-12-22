@@ -21,10 +21,22 @@
 
 挂载于 Shell 命令（`Bash` / `run_command` / `Shell`）、`Grep`（`grep_search`）、`rem_graph_explore` 与 `rem_graph_semantic` 的 `PreToolUse` 阶段：
 
-- **已索引仓库的结构化检索与目录扫描**：拦截针对文件或目录的 `grep` / `egrep` / `fgrep`（仅放行不带文件参数的管道标准输入），并拦截指向已索引代码树的 `rg` / `Grep`，引导改用 `rem_graph_search`、`rem_graph_node`、`rem_graph_callers` 或 `rem_graph_semantic`（`maxSnippetLines: 0`）。针对 `rg` 与 `Grep` 工具，未索引扩展名（`.md`、`.mdx`、`.mdc`、`.markdown`、`.json`、`.jsonc`、`.yaml`、`.toml`）、字面短语（`rg` 传 `-F`）以及单个已定位文件内的搜索可豁免放行。该守卫同时拦截 `find`、`git grep`、全仓库范围的 `git diff` / `git diff -U`（`> 5`），以及已索引目录上的 `ls` / `git ls-files`。
-- **Shell 文件倾倒**：对仓库内源码文件执行 `cat`、`head`、`tail`、`less`、`more`、`nl`、`bat` 及非原地修改的 `sed`/`awk` 时，**无论文件大小一律拦截**（引导改用 `rem_graph_node` 或 `Read`）；对 Markdown 文件（含 `sed -n`）则执行与 `large-read-guard` 一致的大小与 Markdown 大纲约束。
-- **`rem_graph_explore` 守卫**：拦截单词符号查询（引导使用 `rem_graph_node`、`rem_graph_callers` 或 `rem_graph_impact`）以及超过 4 词的非问句符号列表（引导使用支持单次最多 10 个符号的 `rem_graph_node` `symbols: [...]`）。
-- **`rem_graph_semantic` 守卫**：将 `maxSnippetLines` 保持为 `0`（已为默认值，省略或显式传 `0` 均放行，非零值会被拦截；CLI：`--max-snippet-lines 0`），先定位文件位置再按需用 `rem_graph_node(symbols: [...])` 读取符号源码。
+该守卫执行 MCP 服务器 `initialize` 指令中的同一策略：查找与追踪已索引代码时先用 RemGraph，再用 Shell。每次拦截只给出**一个**应执行的调用，参数取自被拦截的命令：
+
+| 命令想找的内容               | 建议的调用                                                                                                      |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 多个普通词（业务流程或行为） | 项目声明了 flow 时用 `rem_graph_flow`（`detail: "outline"`）；无明确匹配或未声明 flow 时用 `rem_graph_semantic` |
+| 单个符号                     | `rem_graph_callers`，或用 `rem_graph_search` 定位                                                               |
+| 声明、单词或文件名           | `rem_graph_search`                                                                                              |
+| 2–4 个名称，或一个目录       | `rem_graph_explore`                                                                                             |
+| 源码文件或行区间             | 对同一文件与行区间使用 `rem_graph_node`；多个文件时用一次 `symbols` 批量调用                                    |
+
+- **在已索引代码上拦截**：针对目录或 glob 的 `rg`、递归 `grep`、`git grep` 与 `Grep` 工具；`find`、`rg --files`、`git ls-files` 以及目录上的 `ls`；`cat`、`head`、`tail`、`less`、`more`、`nl`、`bat`、`sed`、`awk` 输出源码文件（**无论大小**）。全仓库 `git diff` 与大于 5 的 `git diff -U` 同样拦截。
+- **留给 Shell**：字面文本（`rg -F` 搜索短语或大写编码，或仅输出文件名/计数、或经 `head`/`tail` 限制在 80 行以内的任意 `rg -F`），这也是 RemGraph 未命中时的后备方式；在已定位文件内搜索；RemGraph 不索引的扩展名；对具体文件的 `ls`、`ls -d` 与项目根目录；经 `rg`/`grep`/`wc` 过滤的源码；以及同一命令中位于源码修改之后的查询，因为此时索引已过期。
+- **组合命令**：长命令中某个查询被拦截时，提示会说明整条命令均未执行，便于重新发送其余部分。
+- **`rem_graph_explore`**：单个名称转到 `rem_graph_node` 或 `rem_graph_callers`；超过四个名称转到一次 `rem_graph_node` 批量调用。任何语言的问句均放行。
+- **`rem_graph_semantic`**：只返回位置，因此非零 `maxSnippetLines`（CLI：`--max-snippet-lines`）会被拦截；用一次 `rem_graph_node` 批量调用读取其返回的名称。
+- 通过 Shell 输出的 **Markdown** 遵循 `large-read-guard`。
 
 ### 2. `large-read-guard`
 
@@ -36,13 +48,17 @@
 | `MAX_READ_SLICE_LINES` | `200`    | 大文件单次读取切片的最大行数。                 |
 | `MAX_READ_CHARS`       | `25_000` | 字符数上限，防止超宽表格或压缩文件冲爆上下文。 |
 
-对于**任意**包含至少一个标题的非空 `.md`/`.mdx`/`.markdown` 文件，不带范围限制的 `Read` 无论行数多少都会触发 Markdown 大纲重定向：`read.mjs` 会在 1.5 秒超时内自动执行
+拦截代码读取时，已知符号指向一次 `rem_graph_node` 批量调用，否则指向该文件的符号地图（`symbolsOnly: true`），并给出 `Edit` 之前可用的有限 `Read`。
+
+`AGENTS.md`、`CLAUDE.md` 与 `GEMINI.md` 属于必须预读的文件：可完整读取，上限为 `MAX_READ_CHARS`。
+
+对于**其他任意**包含至少一个标题的非空 `.md`/`.mdx`/`.markdown` 文件，不带范围限制的 `Read` 无论行数多少都会触发 Markdown 大纲重定向：`read.mjs` 会在 1.5 秒超时内自动执行
 
 ```bash
 rem-graph node <relPath> --symbols-only --strict -p <root>
 ```
 
-并将标题大纲以及下一段安全可读的行区间直接附带在拦截提示中，让助手能一步跳到目标章节。不含标题的 Markdown 文件仅在预算范围内（`<= 250` 行且 `<= 25,000` 字符）直接放行，超出预算时仍需按有限切片读取。
+并将标题大纲、读取章节的 `rem_graph_node` 调用以及下一段安全可读的行区间附带在拦截提示中，让助手能一步跳到目标章节。不含标题的 Markdown 文件仅在预算范围内（`<= 250` 行且 `<= 25,000` 字符）直接放行，超出预算时仍需按有限切片读取。
 
 ### 3. `ponytail`
 

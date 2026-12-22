@@ -19,10 +19,12 @@ rem-graph node docs/architecture.md --symbols-only --strict -p .
 #    MAX_READ_CHARS       = 25_000`;
 
 const HOOKS_SEARCH_GUARD_SNIPPET = `# Blocked on indexed source trees -> steered to deterministic MCP tools:
-#   grep / rg on src/             -> rem_graph_search / rem_graph_node / rem_graph_callers
-#   explore("SingleSymbol")       -> rem_graph_node / rem_graph_callers / rem_graph_impact
-#   semantic without snippet cap  -> maxSnippetLines: 0 (--max-snippet-lines 0)
-#   cat / head / tail large files -> bounded slice or Markdown outline`;
+#   rg "createPayment" src/       -> rem_graph_callers / rem_graph_search
+#   rg "refund|settle" src/       -> rem_graph_flow, then rem_graph_semantic
+#   ls src/payments               -> rem_graph_explore
+#   cat / sed on source           -> rem_graph_node, same file and lines
+#   semantic with snippets        -> locations only, then rem_graph_node
+# Left to shell: rg -F "literal text", rg on a located file`;
 
 const HOOKS_PONYTAIL_SNIPPET = `# Self-contained coding-discipline hook (auto-dedupes global installs)
 # Default mode: full

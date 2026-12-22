@@ -21,10 +21,22 @@ All three hooks are installed automatically by `rem-graph install --yes --init` 
 
 Runs on `PreToolUse` for shell commands (`Bash` / `run_command` / `Shell`), `Grep` (`grep_search`), `rem_graph_explore`, and `rem_graph_semantic`:
 
-- **Structural search & tree scans on indexed repos**: Blocks `grep` / `egrep` / `fgrep` on files or directories (only piped stdin with no file operands passes), and intercepts `rg` / `Grep` targeting indexed code trees—steering the agent to `rem_graph_search`, `rem_graph_node`, `rem_graph_callers`, or `rem_graph_semantic` (`maxSnippetLines: 0`). For `rg` and the `Grep` tool, exemptions apply to unindexed extensions (`.md`, `.mdx`, `.mdc`, `.markdown`, `.json`, `.jsonc`, `.yaml`, `.toml`), literal phrases (`-F` for `rg`), and a single already-located file. Also blocks `find`, `git grep`, repo-wide `git diff` / `git diff -U` (`> 5`), and `ls` / `git ls-files` on indexed directories.
-- **Shell file dumps**: Blocks `cat`, `head`, `tail`, `less`, `more`, `nl`, `bat`, and non-in-place `sed`/`awk` on in-repo source files **regardless of file size** (steering agents to `rem_graph_node` or `Read`), while applying `large-read-guard`'s size and Markdown-outline bounds to Markdown files (including `sed -n`).
-- **`rem_graph_explore` guard**: Blocks single-word symbol lookups (steers to `rem_graph_node`, `rem_graph_callers`, or `rem_graph_impact`) and >4-word non-question symbol lists (steers to `rem_graph_node` with `symbols: [...]` for up to 10 symbols in one call).
-- **`rem_graph_semantic` guard**: Keeps `maxSnippetLines` at `0` (the default; omitting it or passing `0` is allowed, non-zero values are blocked; CLI: `--max-snippet-lines 0`) so semantic search locates files first and the agent reads only the needed symbols with `rem_graph_node(symbols: [...])`.
+The guard applies the strategy of the MCP server's `initialize` instructions: find and trace indexed code with RemGraph before shell. A denial names the **one** call to make, filled in from the blocked command:
+
+| The command was looking for                   | Suggested call                                                                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Several plain words (a process or a behavior) | `rem_graph_flow` (`detail: "outline"`) when the project declares flows; no clear match, or no flows: `rem_graph_semantic` |
+| One symbol                                    | `rem_graph_callers`, or `rem_graph_search` for its location                                                               |
+| A declaration, a word, or a file name         | `rem_graph_search`                                                                                                        |
+| 2–4 names, or a directory                     | `rem_graph_explore`                                                                                                       |
+| A source file or a line range                 | `rem_graph_node` with the same file and lines, or one `symbols` batch for several files                                   |
+
+- **Blocked on indexed code**: `rg`, recursive `grep`, `git grep`, and the `Grep` tool on a directory or glob; `find`, `rg --files`, `git ls-files`, and `ls` on a directory; `cat`, `head`, `tail`, `less`, `more`, `nl`, `bat`, `sed`, and `awk` printing a source file of **any size**. A repo-wide `git diff` and `git diff -U` above 5 are blocked too.
+- **Left to shell**: literal text (`rg -F` with a phrase or an upper-case code, or any `rg -F` that prints only file names or counts, or is piped to `head`/`tail` with at most 80 lines), which is also the fallback when RemGraph misses; searches in files already located; extensions RemGraph does not index; `ls` of named files, `ls -d`, and the project's top level; source filtered through `rg`/`grep`/`wc`; and lookups that follow a source edit in the same command, because the index is stale by then.
+- **Bundled commands**: when one lookup in a longer command is blocked, the message says that nothing ran, so the rest can be resent.
+- **`rem_graph_explore`**: a single name goes to `rem_graph_node` or `rem_graph_callers`, and more than four names go to one `rem_graph_node` batch. Questions in any language pass.
+- **`rem_graph_semantic`**: returns locations only, so a non-zero `maxSnippetLines` (CLI: `--max-snippet-lines`) is blocked; read the names it returns with one `rem_graph_node` batch.
+- **Markdown** printed through shell follows `large-read-guard`.
 
 ### 2. `large-read-guard`
 
@@ -36,13 +48,17 @@ Runs on `PreToolUse` for `Read` (`read_file` / `view_file` in Antigravity) on in
 | `MAX_READ_SLICE_LINES` | `200`    | Maximum lines per read slice on large files.                       |
 | `MAX_READ_CHARS`       | `25_000` | Character cap protecting against wide tables and minified bundles. |
 
-For **any** non-empty `.md`/`.mdx`/`.markdown` file with at least one heading, an unbounded `Read` triggers the Markdown outline redirect regardless of line count: `read.mjs` runs
+A denied code read points to one `rem_graph_node` batch for known symbols, to the file's symbol map (`symbolsOnly: true`) otherwise, and gives the bounded `Read` to use before an `Edit`.
+
+`AGENTS.md`, `CLAUDE.md`, and `GEMINI.md` are required pre-reads: they are read whole, up to `MAX_READ_CHARS`.
+
+For **any other** non-empty `.md`/`.mdx`/`.markdown` file with at least one heading, an unbounded `Read` triggers the Markdown outline redirect regardless of line count: `read.mjs` runs
 
 ```bash
 rem-graph node <relPath> --symbols-only --strict -p <root>
 ```
 
-within a 1.5-second deadline and embeds the heading outline plus the exact next fitting line range directly in the deny reason, so the agent can jump straight to the right section. Headingless Markdown files pass only when within budget (`<= 250` lines and `<= 25,000` chars) and still require bounded slices when oversized.
+within a 1.5-second deadline and embeds the heading outline, the `rem_graph_node` call that reads sections, and the next fitting line range in the deny reason, so the agent can go straight to the right section. Headingless Markdown files pass only when within budget (`<= 250` lines and `<= 25,000` chars) and still require bounded slices when oversized.
 
 ### 3. `ponytail`
 

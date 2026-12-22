@@ -1,5 +1,5 @@
 // Shared project root and index-membership checks for rem-graph hooks.
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const ALWAYS_UNINDEXED =
@@ -25,18 +25,31 @@ export function initializedRoot(cwd, root) {
     : null;
 }
 
+function projectConfig(root) {
+  try {
+    return readFileSync(join(root, ".rem-graph/config.toml"), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+// Whether the project declares business flows, the condition for `rem_graph_flow` to be listed.
+export function declaresFlows(root) {
+  const table = /^\[flows\][^\n]*\n([^[]*)/m.exec(projectConfig(root))?.[1] ?? "";
+  const dir = /^\s*dir\s*=\s*["']([^"']+)["']/m.exec(table)?.[1] ?? ".rem-graph/flows";
+  try {
+    return readdirSync(resolve(root, dir)).some((name) => name.endsWith(".json"));
+  } catch {
+    return false;
+  }
+}
+
 export function isIndexed(relPath, root) {
   const norm = String(relPath ?? "")
     .replaceAll("\\", "/")
     .replace(/^\.\//, "");
   if (norm && ALWAYS_UNINDEXED.test(norm)) return false;
-  let config;
-  try {
-    config = readFileSync(join(root, ".rem-graph/config.toml"), "utf8");
-  } catch {
-    return true;
-  }
-  const block = /^exclude\s*=\s*\[([\s\S]*?)^\]/m.exec(config)?.[1] ?? "";
+  const block = /^exclude\s*=\s*\[([\s\S]*?)^\]/m.exec(projectConfig(root))?.[1] ?? "";
   return ![...block.matchAll(/^\s*"([^"]+)"/gm)].some(([, pattern]) => {
     const clean = pattern.replace(/^\.\//, "");
     if (clean.endsWith("*")) return norm.startsWith(clean.slice(0, -1));

@@ -590,6 +590,10 @@ mod tests {
         let settings = settings_json_path(&fx.ctx, Location::Local);
         let mut value = fx.read(&settings);
         assert_eq!(value["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            value["hooks"]["PreToolUse"][1]["matcher"],
+            "Bash|Grep|mcp__rem-graph__rem_graph_explore|mcp__rem-graph__rem_graph_semantic"
+        );
         assert_eq!(value["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
         assert_eq!(
             value["hooks"]["UserPromptSubmit"].as_array().unwrap().len(),

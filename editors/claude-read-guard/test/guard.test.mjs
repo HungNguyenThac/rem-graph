@@ -56,6 +56,14 @@ test("Read hook enforces bounds only in initialized projects and linked worktree
   assert.equal(read("guide.md", { offset: 2, limit: 200 }), "");
   assert.equal(read("guide.md", { offset: 250 }), "");
   writeFileSync(join(cwd, "app.ts"), "export const x = 1;\n".repeat(251));
+  const app = read("app.ts");
+  assert.match(app, /rem_graph_node\(\{"symbols":\["app\.ts#<symbol>"\]\}\)`, one batch/);
+  assert.match(app, /rem_graph_node\(\{"file":"app\.ts","symbolsOnly":true\}\)/);
+  // Required pre-reads are read whole; only the character bound holds them back.
+  writeFileSync(join(cwd, "AGENTS.md"), "# Rules\n" + "rule\n".repeat(300));
+  assert.equal(read("AGENTS.md"), "");
+  writeFileSync(join(cwd, "CLAUDE.md"), "# Rules\n" + "rule ".repeat(5200));
+  assert.match(read("CLAUDE.md"), /25000/);
   assert.equal(read("app.ts", { offset: 1, limit: 200 }), "");
   // Fractional bounds in (0, 1) must normalize to null (unbounded/offset 1), never 0 or lines[-1] crash.
   assert.match(read("guide.md", { offset: 0.5, limit: 100 }), /exploratory browsing/);
@@ -160,7 +168,9 @@ exit 1
     // Normal Markdown with headings attaches the outline and redirects to `rem-graph node`.
     writeFileSync(join(cwd, "outlined.md"), "# Intro\n## Details\n" + "line\n".repeat(43));
     const outlined = read("outlined.md");
-    assert.match(outlined, /rem-graph node "outlined\.md" --symbols-only -p \./);
+    // The outline is attached, so the next call is the sections, not the outline again.
+    assert.match(outlined, /rem_graph_node\(\{"file":"outlined\.md","symbols":/);
+    assert.doesNotMatch(outlined, /--symbols-only|symbolsOnly/);
     assert.match(outlined, /Outline:\n\*\*outlined\.md\*\*/);
 
     // Large Markdown head probe (offset=1, limit>=80) denies with exploratory-browsing cause,

@@ -3,9 +3,10 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 
-// Code a rem-graph index can parse; the hooks must agree on what counts as source.
+// Code a rem-graph index can parse (`builtin_language_for_ext`, minus data formats); the hooks must
+// agree on what counts as source.
 export const CODE_EXTENSIONS =
-  "[cm]?[jt]sx?|py|vue|rb|go|java|kts?|rs|swift|php|cs|c|cc|cpp|h|hpp|lua|scala|dart";
+  "[cm]?[jt]sx?|xsjs|xsjslib|ets|pyw?|go|rs|java|c|h|cc|cpp|cxx|hpp|hxx|metal|cuh?|cs|php|module|install|theme|inc|rb|rake|swift|kts?|dart|vue|svelte|liquid|pas|dpr|dpk|lpr|scala|sc|luau?|gd|mm?|r|sol|nix|tf|tfvars|tofu|erl|hrl|cfc|cfm|cfs|twig";
 export const CODE_FILE = new RegExp(`\\.(?:${CODE_EXTENSIONS})$`, "i");
 
 const WRAPPERS = new Set(["sudo", "time", "nice", "command", "nohup", "xargs", "exec"]);

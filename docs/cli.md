@@ -285,14 +285,17 @@ to skip). The embedded authoring/recovery `SKILL.md` is **opt-in** (pass `--with
 `rem-graph skill install`) so everyday MCP sessions rely directly on the server's
 `initialize` instructions without extra skill-loading overhead:
 
-1. `search-method-guard` — redirects structural `rg`/`grep`/`find`/`ls`/`git diff`
-   and noisy `rem_graph_explore`/`rem_graph_semantic` calls (allowing default
-   locations-only `semantic` and `--max-chars` on `explore`) to RemGraph.
+1. `search-method-guard` — applies the strategy of the MCP `initialize` instructions: a
+   structural `rg`/`grep`/`find`/`ls`, a source dump, or a noisy
+   `rem_graph_explore`/`rem_graph_semantic` call on indexed code is denied with the one
+   RemGraph call to make instead. Literal text (`rg -F`), located files, unindexed files,
+   and lookups after an edit stay in shell; repo-wide `git diff` is bounded.
 2. `large-read-guard` — blocks direct unbounded reads on in-repo Markdown files
-   (`.md`/`.mdx`/`.markdown`) and exploratory head probes (`offset: 1, limit >= 80`
-   on Markdown > 250 lines), redirecting to `rem-graph node` (direct section
-   lookup or `--symbols-only -p .`; bounded slices `< 80` lines at line 1 or
-   mid-file slices stay allowed right before edits, as do `.prisma`/`.sql`),
+   (`.md`/`.mdx`/`.markdown`, except `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`) and
+   exploratory head probes (`offset: 1, limit >= 80` on Markdown > 250 lines),
+   redirecting to `rem_graph_node` (sections, or the outline; bounded slices `< 80`
+   lines at line 1 or mid-file slices stay allowed right before edits, as do
+   `.prisma`/`.sql`),
    bounds oversized code reads (>250/200 lines or >25,000 chars), and attaches
    markdown outlines. During `rem-graph install`, the installer also warns
    (without mutating user entries) if legacy parallel `large-read-guard` or

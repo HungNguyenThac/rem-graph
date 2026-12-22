@@ -262,6 +262,12 @@ fn expected_claude_like_entries(
     client: &str,
     include_subagent: bool,
 ) -> Vec<(&'static str, Vec<Value>)> {
+    // Codex rewrites `-` in a server name when it names that server's tools.
+    let server = if client == "codex" {
+        "rem_graph"
+    } else {
+        "rem-graph"
+    };
     let mut events = vec![
         (
             "PreToolUse",
@@ -275,7 +281,7 @@ fn expected_claude_like_entries(
                     }]
                 }),
                 json!({
-                    "matcher": "Bash|Grep|mcp__rem-graph__rem_graph_explore|mcp__rem-graph__rem_graph_semantic",
+                    "matcher": format!("Bash|Grep|mcp__{server}__rem_graph_explore|mcp__{server}__rem_graph_semantic"),
                     "hooks": [{
                         "type": "command",
                         "command": format!("node \"{cmd_prefix}/search-method-guard.mjs\""),

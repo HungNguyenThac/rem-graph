@@ -612,6 +612,11 @@ mod tests {
         let parsed: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
         assert_eq!(parsed["hooks"]["PreToolUse"].as_array().unwrap().len(), 3);
+        // Codex exposes the `rem-graph` server's tools as `mcp__rem_graph__*`.
+        assert_eq!(
+            parsed["hooks"]["PreToolUse"][2]["matcher"],
+            "Bash|Grep|mcp__rem_graph__rem_graph_explore|mcp__rem_graph__rem_graph_semantic"
+        );
         assert_eq!(parsed["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
         assert_eq!(
             parsed["hooks"]["UserPromptSubmit"]

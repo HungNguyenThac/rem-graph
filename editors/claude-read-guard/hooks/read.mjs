@@ -14,6 +14,11 @@ export const HEAD_PROBE_MARKDOWN_LIMIT = 80;
 // Lines alone do not bound the cost: tables and minified files carry thousands of characters each.
 export const MAX_READ_CHARS = 25_000;
 export const MARKDOWN_FILE = /\.(?:md|mdx|markdown)$/i;
+// Required pre-reads: read whole, in one call, up to MAX_READ_CHARS.
+const GUIDANCE_FILE = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/;
+
+/** One RemGraph MCP call, with arguments the agent can copy. */
+export const mcpCall = (tool, args) => `\`rem_graph_${tool}(${JSON.stringify(args)})\``;
 
 function splitLines(content) {
   const lines = content.split(/\r?\n/);
@@ -110,18 +115,21 @@ export function rangeReason(
 ) {
   const total = lines.length;
   const requestedLines = limit ?? Math.max(0, total - offset + 1);
+  const guidance = GUIDANCE_FILE.test(relPath);
+  const browsable = isMarkdown && !guidance;
   const unboundedMarkdown =
-    isMarkdown &&
+    browsable &&
     total > 0 &&
     limit === null &&
     (offset === 1 || requestedLines > MAX_READ_SLICE_LINES);
   const largeMarkdownHeadProbe =
-    isMarkdown &&
+    browsable &&
     total > LARGE_READ_LINES &&
     offset === 1 &&
     limit !== null &&
     limit >= HEAD_PROBE_MARKDOWN_LIMIT;
-  const tooManyLines = total > LARGE_READ_LINES && requestedLines > MAX_READ_SLICE_LINES;
+  const tooManyLines =
+    !guidance && total > LARGE_READ_LINES && requestedLines > MAX_READ_SLICE_LINES;
   let chars = 0;
   const end = limit === null ? total : Math.min(total, offset - 1 + limit);
   for (let i = offset - 1; i < end; i += 1) chars += lines[i].length + 1;
@@ -164,15 +172,16 @@ export function rangeReason(
           : "This Markdown file has no headings.";
       return `${head} ${note} Read in bounded slices: ${next}.`;
     }
-    const cliOutline = `\`rem-graph node ${JSON.stringify(relPath)} --symbols-only -p .\``;
-    const cliSection = `\`rem-graph node "<heading or section number>" -f ${JSON.stringify(relPath)} -p .\``;
-    const mcpSection = `\`rem_graph_node({ file: ${JSON.stringify(relPath)}, symbols: ["<heading or section number>"] })\``;
-    const guide = `Inspect headings with ${cliOutline}, then read only needed sections with ${cliSection} (MCP: ${mcpSection}). Use bounded ${next} ONLY right before an \`Edit\`.`;
-    const outline = probe?.kind === "outline" ? `\n\nOutline:\n${probe.text}` : "";
-    return `${head} ${guide}${outline}`;
+    const section = mcpCall("node", { file: relPath, symbols: ["<heading or its number>"] });
+    const retry = `Use bounded ${next} ONLY right before an \`Edit\`.`;
+    if (probe?.kind === "outline") {
+      return `${head} Read only the sections you need, in one call: ${section}. ${retry}\n\nOutline:\n${probe.text}`;
+    }
+    const map = mcpCall("node", { file: relPath, symbolsOnly: true });
+    return `${head} List its headings with ${map} (CLI: \`rem-graph node ${JSON.stringify(relPath)} --symbols-only -p .\`), then read only the sections you need: ${section}. ${retry}`;
   }
   const graph = isIndexed(relPath, root)
-    ? ` Use \`rem_graph_node({ file: "${relPath}" })\` (symbol map) or \`rem_graph_node({ symbols: [...], file: "${relPath}" })\`.`
+    ? ` Known symbols: ${mcpCall("node", { symbols: [`${relPath}#<symbol>`] })}, one batch. Otherwise map the file first: ${mcpCall("node", { file: relPath, symbolsOnly: true })}.`
     : " rem-graph does not index this path.";
   return `${head}${graph} Before an \`Edit\`: ${next}.`;
 }
@@ -285,9 +294,18 @@ function shownRange(name, args, lines) {
       ];
     });
     // ponytail: several ranges are measured as one block at the first start; sum each if that misjudges.
-    return [ranges[0][0], ranges.reduce((sum, [, length]) => sum + length, 0)];
+    const last = Math.max(...ranges.map(([start, length]) => start + length - 1));
+    return [ranges[0][0], ranges.reduce((sum, [, length]) => sum + length, 0), last];
   }
   return [1, null];
+}
+
+/** The `rem_graph_node` call that returns what a display command would print from `file`. */
+export function displayCall(name, args, { relPath, lines }) {
+  const [start, limit, last] = shownRange(name, args, lines) ?? [1, null];
+  const end = Math.min(lines.length, last ?? (limit === null ? Infinity : start + limit - 1));
+  const whole = start === 1 && end >= lines.length;
+  return mcpCall("node", { file: whole ? relPath : `${relPath}:${start}-${end}` });
 }
 
 // Bash twin of the Read rule, for markdown only: code is already refused by search-method-guard.
@@ -297,7 +315,7 @@ export function checkDisplay(name, args, inputFiles, cwd, root, deadline) {
     const file = loadGuarded(operand, cwd, root);
     if (!file) continue;
     const range = shownRange(name, args, file.lines);
-    const reason = range && rangeReason(file, ...range, deadline);
+    const reason = range && rangeReason(file, range[0], range[1], deadline);
     if (reason) return reason;
   }
   return null;

@@ -21,10 +21,22 @@ Cả ba hook được cài tự động bằng `rem-graph install --yes --init` 
 
 Chạy ở `PreToolUse` cho lệnh shell (`Bash` / `run_command` / `Shell`), `Grep` (`grep_search`), `rem_graph_explore` và `rem_graph_semantic`:
 
-- **Tìm kiếm cấu trúc và quét cây thư mục trên repo đã index**: Chặn `grep` / `egrep` / `fgrep` khi thao tác trên tệp hoặc thư mục (chỉ cho qua khi đọc stdin qua pipe mà không có đối số tệp), và chặn `rg` / `Grep` nhắm vào cây mã nguồn đã index — điều hướng sang `rem_graph_search`, `rem_graph_node`, `rem_graph_callers` hoặc `rem_graph_semantic` (`maxSnippetLines: 0`). Với `rg` và công cụ `Grep`, các ngoại lệ áp dụng cho đuôi file chưa index (`.md`, `.mdx`, `.mdc`, `.markdown`, `.json`, `.jsonc`, `.yaml`, `.toml`), cụm literal (`-F` với `rg`) và một tệp duy nhất đã định vị sẵn. Hook cũng chặn `find`, `git grep`, `git diff` toàn repo / `git diff -U` (`> 5`), và `ls` / `git ls-files` trên các thư mục đã index.
-- **Lệnh xem file trong shell**: Chặn `cat`, `head`, `tail`, `less`, `more`, `nl`, `bat` và `sed`/`awk` không sửa tại chỗ trên các tệp mã nguồn trong repo **bất kể kích thước tệp** (điều hướng agent sang `rem_graph_node` hoặc `Read`), đồng thời áp dụng ngưỡng dung lượng và outline Markdown của `large-read-guard` cho tệp Markdown (bao gồm `sed -n`).
-- **Kiểm soát `rem_graph_explore`**: Chặn truy vấn 1 từ đơn (chuyển sang `rem_graph_node`, `rem_graph_callers` hoặc `rem_graph_impact`) và chuỗi >4 từ liệt kê symbol không phải câu hỏi (chuyển sang `rem_graph_node` với `symbols: [...]` tối đa 10 symbol trong một lần gọi).
-- **Kiểm soát `rem_graph_semantic`**: Giữ `maxSnippetLines` ở `0` (mặc định; bỏ qua hoặc truyền `0` đều đi qua, giá trị khác `0` bị chặn; CLI: `--max-snippet-lines 0`) để semantic search định vị tệp trước rồi đọc có chọn lọc bằng `rem_graph_node(symbols: [...])`.
+Hook áp dụng đúng chiến lược trong phần `initialize` instructions của MCP server: tìm và lần theo mã đã index bằng RemGraph trước, shell sau. Mỗi thông báo từ chối nêu **một** lệnh gọi cần thực hiện, điền sẵn từ lệnh vừa bị chặn:
+
+| Lệnh đang tìm                                    | Lệnh gọi được gợi ý                                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Nhiều từ thường (một quy trình hoặc một hành vi) | `rem_graph_flow` (`detail: "outline"`) nếu dự án có khai báo flow; không khớp rõ hoặc không có flow: `rem_graph_semantic` |
+| Một symbol                                       | `rem_graph_callers`, hoặc `rem_graph_search` để lấy vị trí                                                                |
+| Một khai báo, một từ hoặc một tên tệp            | `rem_graph_search`                                                                                                        |
+| 2–4 tên, hoặc một thư mục                        | `rem_graph_explore`                                                                                                       |
+| Một tệp mã nguồn hoặc một khoảng dòng            | `rem_graph_node` với đúng tệp và khoảng dòng đó, hoặc một batch `symbols` khi có nhiều tệp                                |
+
+- **Bị chặn trên mã đã index**: `rg`, `grep` đệ quy, `git grep` và công cụ `Grep` trên thư mục hoặc glob; `find`, `rg --files`, `git ls-files` và `ls` trên thư mục; `cat`, `head`, `tail`, `less`, `more`, `nl`, `bat`, `sed` và `awk` in ra tệp mã nguồn **bất kể kích thước**. `git diff` toàn repo và `git diff -U` lớn hơn 5 cũng bị chặn.
+- **Để cho shell**: chuỗi literal (`rg -F` với một cụm từ hoặc mã viết hoa, hoặc mọi lệnh `rg -F` chỉ in tên tệp hay số đếm, hoặc được pipe sang `head`/`tail` tối đa 80 dòng), cũng là đường dự phòng khi RemGraph không tìm thấy; tìm trong tệp đã định vị; đuôi tệp RemGraph không index; `ls` trên tệp cụ thể, `ls -d` và thư mục gốc của dự án; mã nguồn được lọc qua `rg`/`grep`/`wc`; và lệnh tra cứu đứng sau một lệnh sửa mã nguồn trong cùng dòng lệnh, vì lúc đó index đã cũ.
+- **Lệnh ghép**: khi một phần tra cứu trong lệnh dài bị chặn, thông báo nói rõ chưa có gì được chạy để agent gửi lại phần còn lại.
+- **`rem_graph_explore`**: một tên đơn chuyển sang `rem_graph_node` hoặc `rem_graph_callers`; hơn bốn tên chuyển sang một batch `rem_graph_node`. Câu hỏi bằng ngôn ngữ nào cũng đi qua.
+- **`rem_graph_semantic`**: chỉ trả vị trí, nên `maxSnippetLines` khác `0` (CLI: `--max-snippet-lines`) bị chặn; đọc các tên nó trả về bằng một batch `rem_graph_node`.
+- **Markdown** in qua shell tuân theo `large-read-guard`.
 
 ### 2. `large-read-guard`
 
@@ -36,13 +48,17 @@ Chạy ở `PreToolUse` cho `Read` (`read_file` / `view_file` trên Antigravity)
 | `MAX_READ_SLICE_LINES` | `200`    | Số dòng tối đa cho mỗi lát cắt đọc trên tệp lớn.              |
 | `MAX_READ_CHARS`       | `25_000` | Giới hạn ký tự giúp chặn bảng quá rộng hoặc tệp nén minified. |
 
-Với **bất kỳ** tệp `.md`/`.mdx`/`.markdown` không rỗng nào có ít nhất một tiêu đề, lệnh `Read` không giới hạn dòng sẽ kích hoạt chuyển hướng sang outline Markdown bất kể số dòng: `read.mjs` chạy
+Khi chặn một lượt đọc code, thông báo chỉ tới một batch `rem_graph_node` nếu đã biết symbol, tới bản đồ symbol của tệp (`symbolsOnly: true`) nếu chưa biết, và đưa sẵn lệnh `Read` có giới hạn để dùng trước khi `Edit`.
+
+`AGENTS.md`, `CLAUDE.md` và `GEMINI.md` là phần bắt buộc đọc trước: được đọc trọn, tối đa `MAX_READ_CHARS`.
+
+Với **mọi tệp khác** có đuôi `.md`/`.mdx`/`.markdown`, không rỗng và có ít nhất một tiêu đề, lệnh `Read` không giới hạn dòng sẽ kích hoạt chuyển hướng sang outline Markdown bất kể số dòng: `read.mjs` chạy
 
 ```bash
 rem-graph node <relPath> --symbols-only --strict -p <root>
 ```
 
-trong giới hạn 1,5 giây và nhúng trực tiếp dàn ý tiêu đề cùng khoảng dòng vừa vặn kế tiếp vào thông báo từ chối, giúp agent nhảy thẳng tới đúng mục cần đọc. Các tệp Markdown không có tiêu đề chỉ đi qua khi nằm trong hạn mức (`<= 250` dòng và `<= 25.000` ký tự), và vẫn phải đọc theo lát cắt có giới hạn nếu vượt ngưỡng.
+trong giới hạn 1,5 giây và nhúng dàn ý tiêu đề, lệnh `rem_graph_node` để đọc từng mục và khoảng dòng vừa vặn kế tiếp vào thông báo từ chối, giúp agent nhảy thẳng tới đúng mục cần đọc. Các tệp Markdown không có tiêu đề chỉ đi qua khi nằm trong hạn mức (`<= 250` dòng và `<= 25.000` ký tự), và vẫn phải đọc theo lát cắt có giới hạn nếu vượt ngưỡng.
 
 ### 3. `ponytail`
 
