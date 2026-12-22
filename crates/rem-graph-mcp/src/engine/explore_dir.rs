@@ -175,9 +175,14 @@ fn format_subdirs_line(subdirs: &BTreeMap<&str, usize>) -> Option<String> {
     }
 }
 
-fn dir_omitted_full_note(omitted: usize, dir_prefix: &str) -> String {
+fn dir_omitted_full_note(omitted: usize, dir_prefix: &str, node_visible: bool) -> String {
+    let node = if node_visible {
+        " or read specific files with `rem_graph_node`"
+    } else {
+        ""
+    };
     format!(
-        "_{omitted} more file{} under `{dir_prefix}` not shown. Narrow with `rem_graph_explore(\"<subdir>\")` or read specific files with `rem_graph_node`._",
+        "_{omitted} more file{} under `{dir_prefix}` not shown. Narrow with `rem_graph_explore(\"<subdir>\")`{node}._",
         plural(omitted)
     )
 }
@@ -406,8 +411,18 @@ impl RemGraphEngine {
         lines.push("> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.".to_string());
         lines.push(String::new());
 
-        let worst_omitted_note = dir_omitted_full_note(eligible.len(), &dir_prefix);
-        let tail_reserve = worst_omitted_note.len() + TRIMMED_NOTE.len() + 4;
+        let node_visible = crate::schemas::node_is_listed();
+        let omitted_note = |count| dir_omitted_full_note(count, &dir_prefix, node_visible);
+        let inspect = |path: &str, reason: &str| {
+            let action = if node_visible {
+                format!("call `rem_graph_node(file: \"{path}\")` to inspect")
+            } else {
+                "read the file directly".to_string()
+            };
+            format!("#### {path} — _{reason}; {action}._\n")
+        };
+        let trimmed = trimmed_note(node_visible);
+        let tail_reserve = omitted_note(eligible.len()).len() + trimmed.len() + 4;
         let effective_budget = budget.max_output_chars.saturating_sub(tail_reserve);
 
         let mut total_chars: usize = lines.join("\n").len();
@@ -447,13 +462,7 @@ impl RemGraphEngine {
                     let rendered =
                         self.render_explore_file(&subgraph, file_path, &file_lines, &lang, &ctx);
                     if rendered.section.is_empty() {
-                        (
-                            format!(
-                                "#### {file_path} — _no indexed symbol ranges; call `rem_graph_node(file: \"{file_path}\")` to inspect._\n"
-                            ),
-                            false,
-                            false,
-                        )
+                        (inspect(file_path, "no indexed symbol ranges"), false, false)
                     } else {
                         let is_trimmed = rendered.clipped
                             || !rendered.elided.is_empty()
@@ -468,9 +477,7 @@ impl RemGraphEngine {
                     }
                 }
                 None if !possibly_drifted => (
-                    format!(
-                        "#### {file_path} — _source omitted (exceeds max_file_size); call `rem_graph_node(file: \"{file_path}\")` to inspect._\n"
-                    ),
+                    inspect(file_path, "source omitted (exceeds max_file_size)"),
                     false,
                     false,
                 ),
@@ -500,11 +507,11 @@ impl RemGraphEngine {
         }
 
         if !trimmed_paths.is_empty() {
-            lines.push(TRIMMED_NOTE.to_string());
+            lines.push(trimmed);
         }
         let total_omitted = excluded_files.len().saturating_add(capped_out);
         if total_omitted > 0 {
-            lines.push(dir_omitted_full_note(total_omitted, &dir_prefix));
+            lines.push(omitted_note(total_omitted));
         }
 
         let output = lines.join("\n");

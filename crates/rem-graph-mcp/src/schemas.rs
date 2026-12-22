@@ -60,7 +60,30 @@ fn tool_definitions_cached() -> &'static [Value] {
 /// Mirrors `ToolHandler.getTools()` → the static `tools` array
 /// (`tools.ts:378`, dispatched by the session at `session.ts:197-202`).
 pub fn tool_definitions() -> Value {
-    Value::Array(tool_definitions_cached().to_vec())
+    Value::Array(
+        tool_definitions_cached()
+            .iter()
+            .map(|tool| describe_tool(tool, true))
+            .collect(),
+    )
+}
+
+fn describe_tool(tool: &Value, node_visible: bool) -> Value {
+    let mut definition = tool.clone();
+    if node_visible
+        && matches!(
+            tool["name"].as_str(),
+            Some("rem_graph_search" | "rem_graph_semantic" | "rem_graph_explore")
+        )
+    {
+        let base = tool["description"]
+            .as_str()
+            .expect("embedded tool description");
+        definition["description"] = Value::from(format!(
+            "{base} Read bodies via batch rem_graph_node(symbols: [...])."
+        ));
+    }
+    definition
 }
 
 /// Short names of the tools served by DEFAULT (`DEFAULT_MCP_TOOLS`,
@@ -134,6 +157,11 @@ fn is_tool_listed(short: &str, allow: Option<&HashSet<String>>, include_flow: bo
         Some(set) => set.contains(short),
         None => DEFAULT_MCP_TOOLS.contains(&short) && (include_flow || short != "flow"),
     }
+}
+
+/// Node visibility depends only on the allowlist, never on project flows.
+pub(crate) fn node_is_listed() -> bool {
+    is_tool_listed("node", tool_allowlist().as_ref(), false)
 }
 
 fn has_declared_flows(paths: &rem_graph_core::IndexPaths) -> bool {
@@ -214,15 +242,7 @@ fn visible_tool_definitions_with_allow(
             .map(short_name)
             .unwrap_or("");
         if is_tool_listed(name, allow, options.include_flow) {
-            let mut definition = tool.clone();
-            if !node_visible
-                && let Some(text) = tool["description"].as_str()
-                && let Some(base) =
-                    text.strip_suffix(" Read bodies via batch rem_graph_node(symbols: [...]).")
-            {
-                definition["description"] = Value::from(base);
-            }
-            visible.push(definition);
+            visible.push(describe_tool(tool, node_visible));
         }
     }
     let defs = Value::Array(visible);

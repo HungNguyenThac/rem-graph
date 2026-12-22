@@ -409,19 +409,24 @@ impl RemGraphEngine {
         // for files actually inspected for hints or rendered before `max_chars`.
         let mut cfg_test_spans: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
 
-        let hint_symbols =
-            self.skeleton_hint_symbols(subgraph, &by_file, file_order, &mut cfg_test_spans, 4);
-        let hint_list = if hint_symbols.is_empty() {
-            "...".to_string()
+        let batch = if crate::schemas::node_is_listed() {
+            let hint_symbols =
+                self.skeleton_hint_symbols(subgraph, &by_file, file_order, &mut cfg_test_spans, 4);
+            let hint_list = if hint_symbols.is_empty() {
+                "...".to_string()
+            } else {
+                hint_symbols
+                    .iter()
+                    .map(|s| serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\"")))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!("`rem_graph_node(symbols: [{hint_list}])` for symbol bodies, or ")
         } else {
-            hint_symbols
-                .iter()
-                .map(|s| serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\"")))
-                .collect::<Vec<_>>()
-                .join(", ")
+            String::new()
         };
         let hint = format!(
-            "> Skeleton view (source omitted). Call `rem_graph_node(symbols: [{hint_list}])` for symbol bodies, or `rem_graph_explore(..., mode: \"full\")` (CLI `--full`) for full source."
+            "> Skeleton view (source omitted). Call {batch}`rem_graph_explore(..., mode: \"full\")` (CLI `--full`) for full source."
         );
         let hint_reserve = hint.len() + 2; // "\n\n" + hint
         let body_ceiling = max_chars.saturating_sub(hint_reserve);

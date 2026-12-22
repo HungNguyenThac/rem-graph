@@ -13,15 +13,77 @@ mod parity;
 use explore_env::{ExploreModeEnvGuard, lock_env};
 use parity::{GOLDEN_FIXTURES, assert_parity, load_golden, run_rmcp_stdio, setup_mini_project};
 
+struct ToolEnv {
+    previous: Option<std::ffi::OsString>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl ToolEnv {
+    const KEY: &str = "REM_GRAPH_MCP_TOOLS";
+
+    fn new() -> Self {
+        let lock = lock_env();
+        Self {
+            previous: std::env::var_os(Self::KEY),
+            _lock: lock,
+        }
+    }
+
+    fn set(&self, tools: &str) {
+        // SAFETY: all tests in this binary hold the same environment lock.
+        unsafe { std::env::set_var(Self::KEY, tools) };
+    }
+}
+
+impl Drop for ToolEnv {
+    fn drop(&mut self) {
+        // SAFETY: restore before releasing the lock, including on panic.
+        unsafe {
+            match &self.previous {
+                Some(value) => std::env::set_var(Self::KEY, value),
+                None => std::env::remove_var(Self::KEY),
+            }
+        }
+    }
+}
+
+#[test]
+fn locator_results_only_suggest_listed_tools() {
+    let env = ToolEnv::new();
+    let project = setup_mini_project();
+    for tools in [
+        "search,explore,node",
+        "search,explore",
+        "search,explore,node",
+    ] {
+        env.set(tools);
+        for (fixture, expected) in [
+            ("rem_graph_search", "Counter (class)"),
+            ("rem_graph_explore", "Skeleton view"),
+        ] {
+            let mut request = load_golden(fixture).0;
+            if fixture == "rem_graph_explore" {
+                request["params"]["arguments"]["mode"] = "skeleton".into();
+            }
+            let response = run_rmcp_stdio(project.path(), request);
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(expected), "{text}");
+            assert_eq!(
+                text.contains("rem_graph_node"),
+                tools.contains("node"),
+                "{tools}: {text}"
+            );
+        }
+    }
+}
+
+/// Checks the advertised routes. Only client traces can establish an agent's first choice.
 #[test]
 fn instructions_route_by_intent_and_follow_the_session() {
-    let _env = lock_env();
+    let env = ToolEnv::new();
     let project = setup_mini_project();
-    let key = "REM_GRAPH_MCP_TOOLS";
-    let previous = std::env::var_os(key);
     let session = |tools: &str| {
-        // SAFETY: all tests in this binary hold the same environment lock.
-        unsafe { std::env::set_var(key, tools) };
+        env.set(tools);
         let init = run_rmcp_stdio(project.path(), load_golden("initialize").0);
         let list = run_rmcp_stdio(project.path(), load_golden("tools_list").0);
         (
@@ -34,13 +96,6 @@ fn instructions_route_by_intent_and_follow_the_session() {
     let reduced = session("search");
     let locators = session("search,semantic,explore,callers,callees");
     let again = session(all);
-    // SAFETY: still holding the environment lock.
-    unsafe {
-        match previous {
-            Some(value) => std::env::set_var(key, value),
-            None => std::env::remove_var(key),
-        }
-    }
     assert_eq!(full, again);
     let guide = full.0.as_str().unwrap();
     for (example, intent, tool) in [
@@ -59,15 +114,18 @@ fn instructions_route_by_intent_and_follow_the_session() {
             "flow",
         ),
     ] {
+        let name = format!("rem_graph_{tool}");
+        let route = guide
+            .lines()
+            .find(|line| line.starts_with(&format!("- **{intent}")))
+            .unwrap();
+        assert!(route.contains(&format!("→ `{name}`")), "{example}: {route}");
         assert!(
-            guide
-                .lines()
-                .any(|line| line.contains(intent) && line.contains(&format!("`rem_graph_{tool}`"))),
-            "{example}"
+            full.1.as_array().unwrap().iter().any(|t| t["name"] == name),
+            "{example}: {name} not listed"
         );
     }
     let text = reduced.0.as_str().unwrap();
-    println!("{text}");
     assert!(text.contains("Locate by name") && text.contains("rem_graph_search"));
     assert!(text.contains("Use Read or `rg` for unsupported languages"));
     assert_eq!(reduced.1.as_array().unwrap().len(), 1);

@@ -1,7 +1,7 @@
 [
   {
     "name": "rem_graph_search",
-    "description": "Find symbols by name, Type::method, or terms.json phrase (locations only). Read bodies via batch rem_graph_node(symbols: [...]).",
+    "description": "Find symbols by name, Type::method, or terms.json phrase (locations only).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -222,7 +222,7 @@
   },
   {
     "name": "rem_graph_explore",
-    "description": "Call paths or area overview in one capped call. skeleton omits source; full includes verbatim source (do not re-open). Read bodies via batch rem_graph_node(symbols: [...]).",
+    "description": "Call paths or area overview in one capped call. skeleton omits source; full includes verbatim source (do not re-open).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -362,7 +362,7 @@
   },
   {
     "name": "rem_graph_semantic",
-    "description": "Locate code by meaning when names are unknown. Returns paths, ranges, and symbols (no graph). Read bodies via batch rem_graph_node(symbols: [...]).",
+    "description": "Locate code by meaning when names are unknown. Returns paths, ranges, and symbols (no graph).",
     "inputSchema": {
       "type": "object",
       "properties": {

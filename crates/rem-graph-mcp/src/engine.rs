@@ -1272,6 +1272,9 @@ impl RemGraphEngine {
                 rendered = format!("{note}\n\n{rendered}");
             }
         }
+        if !crate::schemas::node_is_listed() {
+            return Ok(ToolResult::text(truncate_output(&rendered)));
+        }
         let refs: Vec<&Node> = nodes.iter().collect();
         let hints = search::disambiguate_batch_hints(&self.store, &refs, 4);
         if hints.len() >= 2 {
@@ -5560,12 +5563,17 @@ impl RemGraphEngine {
         ];
         out.extend(notes);
         out.push(String::new());
-        let note = if include_source {
-            "> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore or rem_graph_node on a candidate; source for the sites above is included below."
+        let source = if include_source {
+            "; source for the sites above is included below"
         } else {
-            "> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore or rem_graph_node on a candidate."
+            ""
         };
-        out.push(note.to_string());
+        let node = if crate::schemas::node_is_listed() {
+            " or rem_graph_node"
+        } else {
+            ""
+        };
+        out.push(format!("> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore{node} on a candidate{source}."));
         out.push(String::new());
         Ok(Some(out.join("\n")))
     }
@@ -7603,7 +7611,16 @@ const COMPLETENESS_RULE: &str = "---";
 /// hides only from the budget its file has spare (#2057), the tail marker after
 /// a dropped or windowed cluster names nothing, and a dropped file appears only
 /// in the pointer list. Upstream's wording claims the markers name them all.
-const TRIMMED_NOTE: &str = "> Some file sections were trimmed for size. Gap markers name elided symbols as `name (file:line)` only where room allowed, and the file header prefers them — run another `rem_graph_explore` (or `rem_graph_node`) for their source.";
+fn trimmed_note(node_visible: bool) -> String {
+    let node = if node_visible {
+        " (or `rem_graph_node`)"
+    } else {
+        ""
+    };
+    format!(
+        "> Some file sections were trimmed for size. Gap markers name elided symbols as `name (file:line)` only where room allowed, and the file header prefers them — run another `rem_graph_explore`{node} for their source."
+    )
+}
 
 /// One symbol a file section set out to deliver: a cluster member, or a node
 /// of a section that renders no source (#2077). Completeness is judged against
@@ -7721,7 +7738,7 @@ fn complete_source_note(files: &str) -> String {
     )
 }
 
-/// Never "name what was elided", as upstream says: see [`TRIMMED_NOTE`].
+/// Never "name what was elided", as upstream says: see [`trimmed_note`].
 const TRIMMED_NOTE_WHAT: &str = "gap markers and headers name what room allowed";
 const TRIMMED_NOTE_TAIL: &str = "For those, or anything under \"Not shown above\", make ANOTHER rem_graph_explore with those exact names instead of reading the files — it returns their source with line numbers.";
 
@@ -7878,7 +7895,7 @@ fn epilogue_note_lines(
         lines.push(completeness_note.to_string());
         lines.push(String::new());
     } else if any_file_trimmed {
-        lines.push(TRIMMED_NOTE.to_string());
+        lines.push(trimmed_note(crate::schemas::node_is_listed()));
         lines.push(String::new());
     }
     if budget.include_budget_note
@@ -9456,7 +9473,7 @@ mod tests {
             vec![wanted("f", 1, 9, 10, "function")],
         )];
         let mut notes = completeness_notes(1, &trimmed, &["src/a.ts".to_string()]);
-        notes.push(TRIMMED_NOTE.to_string());
+        notes.push(trimmed_note(crate::schemas::node_is_listed()));
         for note in &notes {
             assert!(!note.contains("name what was elided"), "{note}");
             assert!(!note.contains("Elided symbols are named"), "{note}");

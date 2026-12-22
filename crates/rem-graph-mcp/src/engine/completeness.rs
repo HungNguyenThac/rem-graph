@@ -65,8 +65,13 @@ pub(super) fn flow_verified_footer(
         return None;
     }
     let total = flow.steps.len();
+    let hint = if crate::schemas::node_is_listed() {
+        " — call rem_graph_node only if you need implementation details inside a step"
+    } else {
+        ""
+    };
     let footer = format!(
-        "\n\n[flow verified: {total}/{total} steps resolved against current index (0 stale). File paths & symbol names above are exact — call rem_graph_node only if you need implementation details inside a step.]"
+        "\n\n[flow verified: {total}/{total} steps resolved against current index (0 stale). File paths & symbol names above are exact{hint}.]"
     );
     if rendered_len.saturating_add(footer.len()) > max_output_bytes {
         return None;
