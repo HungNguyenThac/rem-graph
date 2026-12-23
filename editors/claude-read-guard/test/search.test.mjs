@@ -184,6 +184,12 @@ test("a blocked lookup names the one call its intent maps to", async (t) => {
     // Leaving names out is still a listing of the rest.
     ["rg --files src | rg --invert-match legacy", "rem_graph_explore", { query: "src/" }],
     ["rg --files src/pay | sort", "rem_graph_explore", { query: "src/pay/" }],
+    // Double quotes keep the backslash of a regex escape.
+    [
+      String.raw`rg "createPayment\b|settlePayment" src`,
+      "rem_graph_explore",
+      { query: "createPayment settlePayment" },
+    ],
     // Behavior without a name.
     ["rg -i 'refund|settle' src", "rem_graph_semantic", { query: "refund settle" }],
     // A slice is a slice, spanning every range asked for.

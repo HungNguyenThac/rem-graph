@@ -9,6 +9,13 @@ export const CODE_EXTENSIONS =
   "[cm]?[jt]sx?|xsjs|xsjslib|ets|pyw?|go|rs|java|c|h|cc|cpp|cxx|hpp|hxx|metal|cuh?|cs|php|module|install|theme|inc|rb|rake|swift|kts?|dart|vue|svelte|liquid|pas|dpr|dpk|lpr|scala|sc|luau?|gd|mm?|r|sol|nix|tf|tfvars|tofu|erl|hrl|cfc|cfm|cfs|twig";
 export const CODE_FILE = new RegExp(`\\.(?:${CODE_EXTENSIONS})$`, "i");
 
+// Inside double quotes a backslash escapes only these; before anything else (`\b`, `\.`) it stays.
+const escapes = (command, i, quote) =>
+  quote === '"' &&
+  command[i] === "\\" &&
+  i + 1 < command.length &&
+  '$`"\\\n'.includes(command[i + 1]);
+
 const WRAPPERS = new Set(["sudo", "time", "nice", "command", "nohup", "xargs", "exec"]);
 const SHELL_PREFIX_KEYWORDS = new Set([
   "do",
@@ -132,7 +139,7 @@ function parseHeredocHeader(command, start) {
     const ch = command[i];
     if (quote) {
       if (ch === quote) quote = null;
-      else if (ch === "\\" && quote === '"' && i + 1 < command.length) delim += command[++i];
+      else if (escapes(command, i, quote)) delim += command[++i];
       else delim += ch;
       i += 1;
       continue;
@@ -258,8 +265,9 @@ export function segments(command) {
     const ch = command[i];
     if (quote) {
       if (ch === quote) quote = null;
-      else if (ch === "\\" && quote === '"' && i + 1 < command.length) token += command[++i];
-      else token += ch;
+      else if (escapes(command, i, quote)) {
+        if (command[++i] !== "\n") token += command[i];
+      } else token += ch;
       continue;
     }
 
