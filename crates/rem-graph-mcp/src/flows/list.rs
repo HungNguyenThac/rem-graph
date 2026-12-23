@@ -6,6 +6,7 @@ use rem_graph_core::terms::is_combining_mark;
 
 use super::{Status, summary_statuses};
 use crate::node::{MAX_OUTPUT_LENGTH, cut_to_byte_budget, truncate_output};
+use crate::schemas::ToolHints;
 
 /// Max sibling matching flows listed beneath an auto-inlined top-1 flow.
 pub(crate) const FLOW_INLINE_OTHER_CAP: usize = 5;
@@ -192,10 +193,23 @@ pub(crate) fn render_unknown_flow(id: &str, flows: &Flows) -> String {
     truncate_output(&lines.join("\n"))
 }
 
+/// The one lookup to make when no flow answers. A flow query is a short business phrase, which
+/// `explore` answers worse than a question that names code, so the call is described, not run.
+fn next_lookup(hints: ToolHints) -> &'static str {
+    if hints.explore {
+        "Call `rem_graph_explore` once with one question naming the controller, service or step you expect."
+    } else if hints.search {
+        "Call `rem_graph_search` with the controller, service or step name you expect."
+    } else {
+        "Search source with `rg`."
+    }
+}
+
 /// No declaration exists. A configured directory that is missing, or a
 /// misspelled `[flows]` key, is said: both look like a project without flows.
-pub(crate) fn render_no_flows(flows: &Flows, tool: &str) -> String {
-    let mut text = format!("No business flows are declared. Search source with {tool}.");
+pub(crate) fn render_no_flows(flows: &Flows, hints: ToolHints) -> String {
+    let next = next_lookup(hints);
+    let mut text = format!("No business flows are declared. {next}");
     for warning in flows.warnings.iter().take(FLOW_MAX_PROBLEM_LINES) {
         text.push_str("\n⚠ ");
         text.push_str(&normalize_ws_truncated_bounded(
@@ -218,13 +232,14 @@ pub(crate) fn render_unreadable_flows(flows: &Flows) -> String {
 
 /// Render the zero-match message for `rem_graph_flow(query: ...)`, preserving
 /// bounded `⚠` problem lines.
-pub(crate) fn render_no_flow_matches(query: &str, flows: &Flows) -> String {
+pub(crate) fn render_no_flow_matches(query: &str, flows: &Flows, hints: ToolHints) -> String {
     let problem_lines = build_problem_lines(flows);
     let q = display_query_or_id(query);
     let mut lines = Vec::with_capacity(1 + problem_lines.len());
     lines.push(format!(
-        "No business flows match \"{q}\" ({} declared). Call without `query` to list all.",
-        flows.flows.len()
+        "No business flows match \"{q}\" ({} declared). Do not list flows. {}",
+        flows.flows.len(),
+        next_lookup(hints)
     ));
     lines.extend(problem_lines);
     truncate_output(&lines.join("\n"))

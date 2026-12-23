@@ -940,14 +940,7 @@ impl RemGraphEngine {
             let text = if !flows.problems.is_empty() {
                 crate::flows::render_unreadable_flows(&flows)
             } else {
-                let tool = if self.hints.explore {
-                    "rem_graph_explore"
-                } else if self.hints.search {
-                    "rem_graph_search"
-                } else {
-                    "`rg`"
-                };
-                crate::flows::render_no_flows(&flows, tool)
+                crate::flows::render_no_flows(&flows, self.hints)
             };
             return Ok(if id.is_some() || active_query.is_some() {
                 ToolResult::not_found_text(text)
@@ -988,7 +981,7 @@ impl RemGraphEngine {
             let scored = flows.filter_scored(q, bare);
             if scored.is_empty() {
                 return Ok(ToolResult::not_found_text(
-                    crate::flows::render_no_flow_matches(q, &flows),
+                    crate::flows::render_no_flow_matches(q, &flows, self.hints),
                 ));
             }
             if rem_graph_core::flows::is_clear_top_flow(&scored) {
@@ -8698,7 +8691,8 @@ mod tests {
         let none = call(&engine, serde_json::json!({}));
         assert_eq!(
             none,
-            "No business flows are declared. Search source with rem_graph_explore."
+            "No business flows are declared. Call `rem_graph_explore` once with one question naming \
+             the controller, service or step you expect."
         );
 
         put_nodes(
@@ -8926,8 +8920,10 @@ mod tests {
             assert_eq!(miss.not_found, Some(true), "{q}");
             let miss_txt = text_of(&miss);
             assert!(
-                miss_txt.contains(&format!("No business flows match \"{q}\" (3 declared)"))
-                    && miss_txt.contains("⚠ broken.json:"),
+                miss_txt.contains(&format!(
+                    "No business flows match \"{q}\" (3 declared). Do not list flows. \
+                     Call `rem_graph_explore` once"
+                )) && miss_txt.contains("⚠ broken.json:"),
                 "{miss_txt}"
             );
         }
