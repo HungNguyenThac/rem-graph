@@ -134,7 +134,7 @@ Find and trace indexed code with these tools before shell. Shell: literal text, 
 ?search - **Locate a name** or term → `rem_graph_search`
 ?node - **Function body**, file slice or Markdown → `rem_graph_node`: one `symbols` batch of `file#symbol`, not parallel singles.
 ?callers - **Direct callers** → `rem_graph_callers`
-?explore - **Area or path across files** → `rem_graph_explore`: a directory path, 2–4 names alone, or one question. `skeleton` for structure, `full` upfront for logic.
+?explore - **Area or path across files** → `rem_graph_explore`: a directory path, 2–4 names alone, or one question. `full` upfront for logic.
 ?semantic - **Behavior, name unknown** → `rem_graph_semantic` once, then follow the names it returns.
 ?callees - **Direct callees** → `rem_graph_callees`
 ?impact - **Blast radius** → `rem_graph_impact` (prefer over walking callers)

@@ -222,7 +222,7 @@
   },
   {
     "name": "rem_graph_explore",
-    "description": "Skeleton maps a directory or paths; full upfront for logic.",
+    "description": "Question or 2-4 names: related symbols, files. Or a directory; full upfront for code.",
     "inputSchema": {
       "type": "object",
       "properties": {
