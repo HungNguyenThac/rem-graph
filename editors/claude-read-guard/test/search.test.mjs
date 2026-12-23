@@ -24,7 +24,7 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       input: JSON.stringify({ cwd, tool_name, tool_input }),
     });
     assert.equal(p.status, 0, p.stderr);
-    return p.stdout && JSON.parse(p.stdout).hookSpecificOutput.permissionDecision;
+    return p.stdout && JSON.parse(p.stdout).hookSpecificOutput.additionalContext && "advise";
   };
   const bash = (command) => check("Bash", { command });
   mkdirSync(join(cwd, ".rem-graph"));
@@ -63,7 +63,7 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       "rem-graph semantic 'auth flow' --max-snippet-lines 10",
       "rem-graph semantic 'auth flow' --max-snippet-lines=5",
     ]) {
-      assert.equal(bash(cmd), "deny", cmd);
+      assert.equal(bash(cmd), "advise", cmd);
     }
     for (const cmd of [
       'rg -F "exact phrase" src',
@@ -89,19 +89,19 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
     ]) {
       assert.equal(bash(cmd), "", cmd);
     }
-    assert.equal(check("Grep", { pattern: "Service", path: "src" }), "deny");
+    assert.equal(check("Grep", { pattern: "Service", path: "src" }), "advise");
     assert.equal(check("Grep", { pattern: "Service", glob: "*.md" }), "");
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "AuthService" }), "deny");
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "src/file.ts" }), "deny");
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "../etc" }), "deny");
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "apps/./api" }), "deny");
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "/" }), "deny");
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "/etc/passwd" }), "deny");
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "~/outside/dir" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "AuthService" }), "advise");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "src/file.ts" }), "advise");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "../etc" }), "advise");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "apps/./api" }), "advise");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "/" }), "advise");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "/etc/passwd" }), "advise");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "~/outside/dir" }), "advise");
     assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: join(cwd, "src") }), "");
     assert.equal(
       check("mcp__rem-graph__rem_graph_explore", { query: `${cwd}/src/../src` }),
-      "deny",
+      "advise",
     );
     if (process.platform !== "win32") {
       const aliasDir = mkdtempSync(join(tmpdir(), "rem-graph-search-alias-"));
@@ -110,13 +110,13 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       symlinkSync(realpathSync(cwd), aliasRoot);
       assert.equal(
         check("mcp__rem-graph__rem_graph_explore", { query: `${aliasRoot}/src/../src` }),
-        "deny",
+        "advise",
       );
     }
-    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "file:src/api" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "file:src/api" }), "advise");
     assert.equal(
       check("mcp__rem-graph__rem_graph_explore", { query: "apps/web/package.json" }),
-      "deny",
+      "advise",
     );
     assert.equal(
       check("mcp__rem-graph__rem_graph_explore", { query: "apps/api/src/modules/analytics" }),
@@ -129,11 +129,11 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
     );
     assert.equal(
       check("mcp__rem-graph__rem_graph_semantic", { query: "auth", maxSnippetLines: 10 }),
-      "deny",
+      "advise",
     );
     assert.equal(
       check("mcp__rem-graph__rem_graph_semantic", { query: "auth", maxSnippetLines: null }),
-      "deny",
+      "advise",
     );
     rmSync(join(cwd, ".rem-graph", marker));
   }

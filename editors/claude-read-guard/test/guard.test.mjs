@@ -31,8 +31,8 @@ test("Read hook enforces bounds only in initialized projects and linked worktree
     assert.equal(result.status, 0, result.stderr);
     if (!result.stdout) return "";
     const output = JSON.parse(result.stdout).hookSpecificOutput;
-    assert.equal(output.permissionDecision, "deny");
-    return output.permissionDecisionReason;
+    assert.notEqual(output.permissionDecision, "deny");
+    return output.additionalContext;
   }
   writeFileSync(join(cwd, "guide.md"), "# Guide\n" + "line\n".repeat(250));
   assert.equal(read("guide.md"), "");
@@ -144,8 +144,8 @@ exit 1
       assert.equal(result.status, 0, result.stderr);
       if (!result.stdout) return "";
       const output = JSON.parse(result.stdout).hookSpecificOutput;
-      assert.equal(output.permissionDecision, "deny");
-      return output.permissionDecisionReason;
+      assert.notEqual(output.permissionDecision, "deny");
+      return output.additionalContext;
     };
 
     // Small headingless and rem-graph-refused Markdown files are allowed directly (no ping-pong).

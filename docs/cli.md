@@ -287,17 +287,21 @@ to skip). The embedded authoring/recovery `SKILL.md` is **opt-in** (pass `--with
 
 1. `search-method-guard` — applies the strategy of the MCP `initialize` instructions: a
    structural `rg`/`grep`/`find`/`ls`, a source dump, or a noisy
-   `rem_graph_explore`/`rem_graph_semantic` call on indexed code is denied with the one
-   RemGraph call to make instead. Literal text (`rg -F`), located files, unindexed files,
+   `rem_graph_explore`/`rem_graph_semantic` call on indexed code gets the one
+   RemGraph call to make next time. On Claude Code and Codex the call still runs (a whole-file
+   `cat` of a large indexed file runs as `rem-graph node --symbols-only`); on Cursor and
+   Antigravity it is denied. On Claude Code an unquoted glob that zsh would reject
+   (`--include=*.ts`) is quoted, under the usual permission check. Literal text (`rg -F`), located files, unindexed files,
    directories without source, and lookups after an edit of indexed source stay in shell; repo-wide `git diff` is bounded.
-2. `large-read-guard` — blocks direct unbounded reads on in-repo Markdown files
+2. `large-read-guard` — flags direct unbounded reads on in-repo Markdown files
    (`.md`/`.mdx`/`.markdown`, except `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`) and
    exploratory head probes (`offset: 1, limit >= 80` on Markdown > 250 lines),
    redirecting to `rem_graph_node` (sections, or the outline; bounded slices `< 80`
    lines at line 1 or mid-file slices stay allowed right before edits, as do
    `.prisma`/`.sql`),
    bounds oversized code reads (>250/200 lines or >25,000 chars), and attaches
-   markdown outlines. During `rem-graph install`, the installer also warns
+   markdown outlines. On Claude Code and Codex an oversized read runs cut to a bounded slice with
+   that note; on Cursor and Antigravity it is denied. During `rem-graph install`, the installer also warns
    (without mutating user entries) if legacy parallel `large-read-guard` or
    `search-method-guard` hooks exist outside RemGraph's hook namespace.
 3. `ponytail` — self-contained lazy-senior-dev discipline hook (`lite`/`full`/`ultra`/`off`),

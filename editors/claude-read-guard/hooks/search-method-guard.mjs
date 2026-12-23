@@ -1,18 +1,29 @@
 #!/usr/bin/env node
 // PreToolUse(Bash, Grep, rem-graph explore/semantic): applies the strategy of the MCP server's
 // `initialize` instructions in initialized projects. Finding and tracing indexed code goes to
-// RemGraph first, and a denial names the ONE call to make. Shell stays open for literal text,
-// unsupported files, and stale or missing results.
+// RemGraph first, and the note names the ONE call to make. Claude Code and Codex run the call with
+// that note; the Cursor and Antigravity adapters deny it. Literal text, unsupported files, and
+// stale or missing results belong to shell.
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalPath, declaresFlows, holdsCode, initializedRoot, isIndexed } from "./project.mjs";
-import { checkDisplay, displayCall, loadGuarded, mcpCall, outlineDeadline } from "./read.mjs";
+import {
+  LARGE_READ_LINES,
+  checkDisplay,
+  displayCall,
+  loadGuarded,
+  mcpCall,
+  outlineDeadline,
+} from "./read.mjs";
 import {
   CODE_EXTENSIONS,
   CODE_FILE,
+  expandBraces,
   expandHome,
   program,
+  quoteGlobs,
   resolveCd,
   segments,
   stripRedirections,
@@ -234,14 +245,6 @@ function nameIsUnindexed(glob) {
 // Free text or an upper-case code (`MAP-REG-01`): never a symbol, field or file name.
 const LITERAL_TEXT = /\s|^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$/;
 
-// `a/{b,c}.ts` names two files.
-function expandBraces(path) {
-  const match = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s.exec(path);
-  if (!match) return [path];
-  const [, before, choices, after] = match;
-  return choices.split(",").flatMap((choice) => expandBraces(before + choice + after));
-}
-
 function parseSearch(name, args) {
   const rg = name === "rg";
   const shortValue = rg ? RG_SHORT_VALUE : GREP_SHORT_VALUE;
@@ -424,7 +427,7 @@ function route({ patterns = [], target, listing = false }, root) {
 }
 
 const blocked = (what, call) =>
-  `${what} indexed code: use RemGraph before shell. Make this ONE call and wait: ${call}. ${
+  `${what} indexed code: use RemGraph before shell, with this ONE call: ${call}. ${
     what === "Listing"
       ? "File names only: `rem-graph files -p . --filter <dir>`."
       : 'Literal text, or RemGraph missed it: `rg -F -l -- "<text>" <dir>`. A located file: `rg` on that file.'
@@ -625,7 +628,7 @@ export function exploreReason(query, root) {
   if (words.length === 1 && !isExploreDirToken(words[0], root)) {
     const [name] = words;
     const body = CODE_FILE.test(name) ? { file: name } : { symbols: [name] };
-    return `explore maps an area or a path; "${name}" alone is a known target. Make ONE call: ${mcpCall("node", body)} to read it, or ${mcpCall("callers", { symbol: name })} for who uses it.`;
+    return `explore maps an area or a path; "${name}" alone is a known target. Use ONE call: ${mcpCall("node", body)} to read it, or ${mcpCall("callers", { symbol: name })} for who uses it.`;
   }
   const names = words.filter((w) => SYMBOL_SHAPE.test(w) || CODE_FILE.test(w));
   if (words.length > 4 && names.length === words.length) {
@@ -710,7 +713,7 @@ function displayReason({ name, args, inputFiles, outputFiles }, next, dir, root,
   } else {
     call = mcpCall("node", { symbols: sources.slice(0, 10).map((f) => `${f.relPath}#<symbol>`) });
   }
-  return `${name} on indexed source: read it through RemGraph. Make this ONE call: ${call}. Files edited since the last sync: the Read tool, or \`rg\` on that file.`;
+  return `${name} on indexed source: read it through RemGraph, with this ONE call: ${call}. Files edited since the last sync: the Read tool, or \`rg\` on that file.`;
 }
 
 function segmentReason(tokens, next, { dir, root, edited, deadline }) {
@@ -744,6 +747,9 @@ function segmentReason(tokens, next, { dir, root, edited, deadline }) {
   return null;
 }
 
+// True only where the call is denied; an advised call runs whole.
+const NOTHING_RAN = " Nothing in this command ran: resend the rest without it.";
+
 export function check(command, cwd, root, deadline = outlineDeadline()) {
   const resolvedRoot = initializedRoot(cwd, root);
   if (!resolvedRoot) return null;
@@ -769,9 +775,89 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
     });
     if (!reason) continue;
     const bundled = all.some((t, i) => i !== index && !t.piped && program(t).name !== "cd");
-    return bundled ? `${reason} Nothing in this command ran: resend the rest without it.` : reason;
+    return bundled ? `${reason}${NOTHING_RAN}` : reason;
   }
   return null;
+}
+
+const PAGERS = new Set(["cat", "less", "more", "nl", "bat"]);
+const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+// Printing a whole large file floods the context; its symbol map answers the same question and
+// every body stays one call away. The only shell command rewritten: a search or a slice returns
+// something RemGraph would not reproduce, so it runs as written.
+export function mapDisplay(command, cwd, root) {
+  const resolvedRoot = initializedRoot(cwd, root);
+  const all = segments(command);
+  if (!resolvedRoot || all.length !== 1) return null;
+  const { name, args, inputFiles, outputFiles } = program(all[0]);
+  const operands = args.filter((a) => !a.startsWith("-"));
+  if (!PAGERS.has(name) || inputFiles.length || outputFiles.length || operands.length !== 1) {
+    return null;
+  }
+  const file = loadGuarded(operands[0], cwd ?? resolvedRoot, root);
+  if (!file || file.lines.length <= LARGE_READ_LINES || !isIndexed(file.relPath, resolvedRoot)) {
+    return null;
+  }
+  // Without the binary on PATH the rewrite would replace output with "command not found".
+  if (spawnSync("rem-graph", ["--version"], { stdio: "ignore", timeout: 1000 }).status !== 0) {
+    return null;
+  }
+  return {
+    file: file.relPath,
+    command: `rem-graph node ${quote(file.relPath)} --symbols-only -p ${quote(file.root)}`,
+  };
+}
+
+// Codex accepts a new input only with an "allow" decision, which would approve any command.
+const CODEX = import.meta.url.includes("/.codex/");
+
+// Claude Code and Codex: the call runs, with the RemGraph route beside its result.
+export function advise(toolName, toolInput, cwd, root) {
+  let reason = null;
+  if (toolName === "Grep") reason = checkGrepTool(toolInput, cwd, root);
+  else if (toolInput.command) reason = check(String(toolInput.command), cwd, root);
+  else reason = checkTool(toolName, toolInput, root);
+  const globs =
+    !CODEX && toolInput.command && initializedRoot(cwd, root)
+      ? quoteGlobs(String(toolInput.command))
+      : null;
+  if (!reason && !globs) return null;
+
+  let updatedInput;
+  // Set only for an input rewritten into a read through RemGraph.
+  let permissionDecision;
+  const notes = [];
+  let next = reason && `For the next lookup: ${reason.replace(NOTHING_RAN, "")}`;
+  if (toolName.endsWith("rem_graph_semantic")) {
+    const { maxSnippetLines: _, ...rest } = toolInput;
+    updatedInput = rest;
+    permissionDecision = "allow";
+    notes.push("This call runs without maxSnippetLines");
+  } else if (toolInput.command) {
+    const mapped = reason && mapDisplay(String(toolInput.command), cwd, root);
+    if (mapped) {
+      updatedInput = { ...toolInput, command: mapped.command };
+      permissionDecision = "allow";
+      notes.push(`The file is large, so this runs instead: \`${mapped.command}\``);
+      const bodies = mcpCall("node", { symbols: [`${mapped.file}#<symbol>`] });
+      next = `Read the bodies you need in one batch: ${bodies}.`;
+    } else if (globs) {
+      // No decision: the repaired command goes through the usual permission check.
+      updatedInput = { ...toolInput, command: globs.command };
+      const words = globs.words.map((w) => `'${w}'`).join(", ");
+      notes.push(`Quoted ${words} so zsh passes it on instead of expanding it`);
+    }
+  }
+  if (!notes.length) notes.push("This call runs unchanged");
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      ...(permissionDecision && { permissionDecision }),
+      ...(updatedInput && { updatedInput }),
+      additionalContext: `RemGraph note, not an error. ${notes.join(". ")}.${next ? ` ${next}` : ""}`,
+    },
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -781,29 +867,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch {
     process.exit(0);
   }
-  const toolName = String(input.tool_name ?? "");
-  const toolInput = input.tool_input ?? {};
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
-  const cwd = input.cwd || root;
-
-  let reason = null;
-  if (toolName === "Grep") {
-    reason = checkGrepTool(toolInput, cwd, root);
-  } else if (toolInput.command) {
-    reason = check(String(toolInput.command), cwd, root);
-  } else {
-    reason = checkTool(toolName, toolInput, root);
-  }
-
-  if (reason) {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: reason,
-        },
-      }),
-    );
-  }
+  const out = advise(
+    String(input.tool_name ?? ""),
+    input.tool_input ?? {},
+    input.cwd || root,
+    root,
+  );
+  if (out) process.stdout.write(JSON.stringify(out));
 }

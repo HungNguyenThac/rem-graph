@@ -327,17 +327,36 @@ export function checkDisplay(name, args, inputFiles, cwd, root, deadline) {
   return null;
 }
 
+// Claude Code and Codex: the Read runs, cut to a bounded slice, with the reason beside it.
 export function buildGuardOutput(input, fallbackRoot = process.cwd()) {
   if (!input || typeof input !== "object") return null;
   if (input.tool_name && input.tool_name !== "Read") return null;
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || fallbackRoot;
-  const reason = checkRead(input.tool_input ?? {}, input.cwd || root, root);
+  const toolInput = input.tool_input ?? {};
+  const file = loadGuarded(toolInput.file_path, input.cwd || root, root);
+  if (!file) return null;
+  const offset = parsePositiveInt(toolInput.offset) ?? 1;
+  const requested = parsePositiveInt(toolInput.limit);
+  const reason = rangeReason(file, offset, requested);
   if (!reason) return null;
+
+  const total = file.lines.length;
+  const start = Math.max(1, Math.min(offset, total));
+  // At least one line, so a line longer than the character bound still comes through.
+  const limit = Math.max(1, Math.min(requested ?? Infinity, fittingLimit(file.lines, start)));
+  const end = Math.min(total, start + limit - 1);
+  const cut = end < Math.min(total, start - 1 + (requested ?? total));
+  const shown = cut
+    ? `This Read returns only lines ${start}-${end} of ${total}`
+    : "This Read runs unchanged";
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: reason,
+      ...(cut && {
+        permissionDecision: "allow",
+        updatedInput: { ...toolInput, offset: start, limit },
+      }),
+      additionalContext: `RemGraph note, not an error. ${shown}. ${reason.replace(/^Read denied: /, "")}`,
     },
   };
 }

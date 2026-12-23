@@ -177,6 +177,8 @@ export function segments(command) {
   let quote = null;
   let started = false;
   let tokenQuoted = false;
+  let tokenStart = 0;
+  let bare = new Map();
   let pendingRedir = null;
   let piped = false;
 
@@ -208,6 +210,10 @@ export function segments(command) {
       } else if (pendingRedir === "herestring" || pendingRedir === "fd") {
         pendingRedir = null;
       } else {
+        // Where the word sits, when it is spelled in the command exactly as read.
+        if (!tokenQuoted && command.startsWith(token, tokenStart)) {
+          bare.set(tokens.length, tokenStart);
+        }
         tokens.push(token);
       }
     }
@@ -236,10 +242,12 @@ export function segments(command) {
       tokens.inputFiles = inputFiles;
       tokens.outputFiles = outputFiles;
       tokens.stdoutSink = sink(1);
+      tokens.bare = bare;
       piped = false;
       out.push(tokens);
     }
     tokens = [];
+    bare = new Map();
     inputFiles = [];
     outputFiles = [];
     sinks.clear();
@@ -418,6 +426,7 @@ export function segments(command) {
       continue;
     }
 
+    if (!token) tokenStart = i;
     token += ch;
     started = true;
   }
@@ -545,4 +554,53 @@ export function stripRedirections(rawArgs) {
   }
 
   return { args, inputFiles, outputFiles };
+}
+
+// `a/{b,c}.ts` names two files.
+export function expandBraces(path) {
+  const match = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s.exec(path);
+  if (!match) return [path];
+  const [, before, choices, after] = match;
+  return choices.split(",").flatMap((choice) => expandBraces(before + choice + after));
+}
+
+// Flags whose separate value is a pattern, by program.
+const PATTERN_FLAGS = {
+  find: /^-i?(?:name|path|wholename)$/,
+  grep: /^--(?:include|exclude|exclude-dir)$/,
+  rg: /^(?:-g|--i?glob)$/,
+};
+
+// zsh aborts a command when an unquoted glob matches no file, as `--include=*.ts` never does;
+// bash passes it through. Quoting such a pattern gives the command what was meant in either shell.
+// Returns the repaired command and the quoted words, or null when there is nothing to repair.
+export function quoteGlobs(command) {
+  const spans = [];
+  for (const tokens of segments(command)) {
+    const { name } = program(tokens);
+    for (const [index, start] of tokens.bare) {
+      const word = tokens[index];
+      const end = start + word.length;
+      // An expansion means something unquoted, and a word that runs on is not whole.
+      if (/[$`]/.test(word) || !/^(?:$|[\s;|&<>()])/.test(command.slice(end))) continue;
+      const skip = /^--[A-Za-z][\w-]*=/.exec(word)?.[0].length ?? 0;
+      if (!skip && !PATTERN_FLAGS[name]?.test(tokens[index - 1])) continue;
+      const patterns = expandBraces(word.slice(skip));
+      // Only a `--flag=` word can repeat for each brace choice; other braces stay as written.
+      if ((!skip && patterns.length > 1) || patterns.some((x) => /[{}]/.test(x))) continue;
+      if (!/[*?[]/.test(word.slice(skip))) continue;
+      const flag = word.slice(0, skip);
+      const quoted = patterns.map((x) => `${flag}'${x}'`).join(" ");
+      spans.push({ start, end, quoted, word: word.slice(skip) });
+    }
+  }
+  if (!spans.length) return null;
+  let repaired = command;
+  const words = [];
+  // Right to left, so the earlier offsets stay valid.
+  for (const { start, end, quoted, word } of spans.sort((x, y) => y.start - x.start)) {
+    words.unshift(word);
+    repaired = `${repaired.slice(0, start)}${quoted}${repaired.slice(end)}`;
+  }
+  return { command: repaired, words };
 }
