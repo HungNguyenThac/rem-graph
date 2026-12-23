@@ -725,7 +725,8 @@ enum Command {
         /// Symbol mode: omit the caller/callee trail block.
         #[arg(long = "no-trail")]
         no_trail: bool,
-        /// Inline output byte cap (`0` disables the 9,600-byte cap and restores
+        /// Inline output byte cap (`0` disables the default cap (9,600 bytes,
+        /// 24,000 for a batch of symbols) and restores
         /// 50,000 bytes without smart-folding; positive values clamp to
         /// `2000..=50000`).
         #[arg(long = "max-chars")]

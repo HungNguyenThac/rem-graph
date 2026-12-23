@@ -108,7 +108,7 @@
                 },
                 "minItems": 1,
                 "maxItems": 10,
-                "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (9.6K cap, 3+ fold >120L; omit file across files)."
+                "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (24K cap, else 3+ fold; omit file across files)."
               },
               "includeCode": {
                 "type": "boolean",
@@ -149,7 +149,7 @@
               "maxChars": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Byte cap (9600; 0=50000; 2000-50000)."
+                "description": "Byte cap (0=50000; 2000-50000)."
               },
               "projectPath": {
                 "type": "string",
