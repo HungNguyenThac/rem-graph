@@ -105,7 +105,7 @@ impl RemGraphEngine {
     /// 3. Deduplicates nodes across the batch by `node.id` in `O(1)`.
     /// 4. Fetches direct callers & callees in 1 batched `GraphTraverser` round
     ///    for only the surviving non-overloaded nodes (<= 30 nodes).
-    /// 5. Streams rendered sections within [`BATCH_MAX_CHARS`] (9,600 B) on
+    /// 5. Streams rendered sections within `budget.batch_max_bytes` on
     ///    target boundaries, stopping before reading disk for subsequent
     ///    budget-omitted targets, and recording `note_symbols` /
     ///    `load_node_term_labels` ONLY for emitted non-overloaded nodes.
@@ -353,25 +353,29 @@ impl RemGraphEngine {
             .collect();
         let active_names: Vec<&str> = active_items.iter().map(|(raw, _)| *raw).collect();
 
-        // 5. Stream sections within `budget.max_bytes` (default 9,600 B,
+        // 5. Stream sections within `budget.max_bytes` (default 24,000 B for 2+ symbols,
         // configurable via `maxChars` / `REM_GRAPH_NODE_MAX_CHARS` / `[node] max_output_chars`).
         // Only count genuinely resolved `Nodes` targets toward the 3-target
         // smart-fold threshold so `["long_fn", "typo1", "typo2"]` never folds
         // the sole real symbol.
-        let batch_cap = budget.max_bytes;
         let resolved_node_targets = active_items
             .iter()
             .filter(|(_, res)| matches!(res, TargetResolution::Nodes(_)))
             .count();
+        let batch_cap = if resolved_node_targets >= 2 {
+            budget.batch_max_bytes
+        } else {
+            budget.max_bytes
+        };
         let smart_fold = (include_code
             && budget.smart_fold_enabled
             && resolved_node_targets >= BATCH_SMART_FOLD_MIN_TARGETS)
             .then(|| SmartFoldSpec::for_batch_budget(batch_cap));
-        let opts = NodeRenderOpts {
+        let mut opts = NodeRenderOpts {
             include_code,
             show_trail,
             compact_trail_header: true,
-            smart_fold,
+            smart_fold: None,
             exclude_trail_ids: &batch_ids,
             prefetched_callers: prefetched_callers.as_ref(),
             prefetched_callees: prefetched_callees.as_ref(),
@@ -393,92 +397,136 @@ impl RemGraphEngine {
         let stream_budget = batch_cap.saturating_sub(flow_reserve);
 
         const SEP: &str = "\n\n---\n\n";
-        let mut acc = String::new();
-        let mut emitted_nodes: Vec<Node> = Vec::new();
-        let mut emitted_drifted: HashSet<String> = HashSet::new();
-        let mut omitted: &[&str] = &[];
-        let mut first_was_truncated = false;
+        let citations_before = self.source_citations.borrow().clone();
+        // Whole bodies first; fold only when they do not all fit.
+        let (mut acc, emitted_nodes, omitted, first_was_truncated) = loop {
+            let mut acc = String::new();
+            let mut emitted_nodes: Vec<Node> = Vec::new();
+            let mut emitted_drifted: HashSet<String> = HashSet::new();
+            let mut omitted: &[&str] = &[];
+            let mut first_was_truncated = false;
 
-        for (idx, (raw, res)) in active_items.iter().enumerate() {
-            let remaining_after = &active_names[idx + 1..];
-            let next_footer_len = if remaining_after.is_empty() {
-                0
-            } else {
-                batch_footer_len(remaining_after)
-            };
+            for (idx, (raw, res)) in active_items.iter().enumerate() {
+                let remaining_after = &active_names[idx + 1..];
+                let next_footer_len = if remaining_after.is_empty() {
+                    0
+                } else {
+                    batch_footer_len(remaining_after)
+                };
 
-            // Swap `source_citations` out in O(1) so rejecting an overflowing
-            // target restores the prior set without cloning the whole HashSet
-            // on every iteration.
-            let mut saved_citations = std::mem::take(&mut *self.source_citations.borrow_mut());
+                // Swap `source_citations` out in O(1) so rejecting an overflowing
+                // target restores the prior set without cloning the whole HashSet
+                // on every iteration.
+                let mut saved_citations = std::mem::take(&mut *self.source_citations.borrow_mut());
 
-            let (section_text, target_nodes): (String, Option<&[Node]>) = match res {
-                TargetResolution::Nodes(nodes) => {
-                    let rendered = self.render_node_matches(
-                        raw,
-                        nodes,
-                        &opts,
-                        &batch_labels,
-                        &mut emitted_drifted,
-                    )?;
-                    (rendered, Some(nodes.as_slice()))
-                }
-                TargetResolution::Overloaded(matches) => (
-                    format_overload_locator(raw, matches, OVERLOAD_LIST_CAP),
-                    None,
-                ),
-                TargetResolution::Missing(miss) => (format!("> {miss}"), None),
-                TargetResolution::Duplicate => {
-                    *self.source_citations.borrow_mut() = saved_citations;
-                    continue;
-                }
-            };
-
-            if acc.is_empty() {
-                let first_budget = stream_budget.saturating_sub(next_footer_len);
-                if section_text.len() > first_budget {
-                    // Never slice a drifted file while leaving a false "full CURRENT source
-                    // (Read-parity)" header intact: detect actual drifted emission via
-                    // `emitted_drifted` (guaranteed empty before target #1) rather than
-                    // substring-matching source text.
-                    if let Some(nodes) = target_nodes
-                        && !emitted_drifted.is_empty()
-                    {
-                        let mut drifted_paths: Vec<String> = emitted_drifted.drain().collect();
-                        drifted_paths.sort_unstable();
-                        *self.source_citations.borrow_mut() = saved_citations;
-                        let (combined, first_drifted) = self.render_drifted_overflow_safe(
+                let (section_text, target_nodes): (String, Option<&[Node]>) = match res {
+                    TargetResolution::Nodes(nodes) => {
+                        let rendered = self.render_node_matches(
                             raw,
                             nodes,
                             &opts,
                             &batch_labels,
-                            &drifted_paths,
-                            batch_cap,
-                            "inline batch cap",
+                            &mut emitted_drifted,
                         )?;
-                        emitted_nodes.extend(nodes.iter().cloned());
-                        if combined.len() <= first_budget {
-                            // Downgraded note fits comfortably: keep streaming remaining targets.
-                            acc.push_str(&combined);
-                        } else {
-                            let prefix = format!(
-                                "\n\n... (⚠ `{first_drifted}` changed on disk; output truncated — call `file: \"{first_drifted}\"` with `offset`/`limit`; remaining symbols not shown: "
-                            );
-                            let combined_footer = if remaining_after.is_empty() {
-                                format!(
-                                    "\n\n... (⚠ `{first_drifted}` changed on disk; output truncated — call rem_graph_node with `file: \"{first_drifted}\"` and `offset`/`limit`, or Read it directly)"
-                                )
+                        (rendered, Some(nodes.as_slice()))
+                    }
+                    TargetResolution::Overloaded(matches) => (
+                        format_overload_locator(raw, matches, OVERLOAD_LIST_CAP, self.hints.search),
+                        None,
+                    ),
+                    TargetResolution::Missing(miss) => (format!("> {miss}"), None),
+                    TargetResolution::Duplicate => {
+                        *self.source_citations.borrow_mut() = saved_citations;
+                        continue;
+                    }
+                };
+
+                if acc.is_empty() {
+                    let first_budget = stream_budget.saturating_sub(next_footer_len);
+                    if section_text.len() > first_budget {
+                        // Never slice a drifted file while leaving a false "full CURRENT source
+                        // (Read-parity)" header intact: detect actual drifted emission via
+                        // `emitted_drifted` (guaranteed empty before target #1) rather than
+                        // substring-matching source text.
+                        if let Some(nodes) = target_nodes
+                            && !emitted_drifted.is_empty()
+                        {
+                            let mut drifted_paths: Vec<String> = emitted_drifted.drain().collect();
+                            drifted_paths.sort_unstable();
+                            *self.source_citations.borrow_mut() = saved_citations;
+                            let (combined, first_drifted) = self.render_drifted_overflow_safe(
+                                raw,
+                                nodes,
+                                &opts,
+                                &batch_labels,
+                                &drifted_paths,
+                                batch_cap,
+                                "inline batch cap",
+                            )?;
+                            emitted_nodes.extend(nodes.iter().cloned());
+                            if combined.len() <= first_budget {
+                                // Downgraded note fits comfortably: keep streaming remaining targets.
+                                acc.push_str(&combined);
                             } else {
-                                format_omitted_suffix(
-                                    &prefix,
+                                let prefix = format!(
+                                    "\n\n... (⚠ `{first_drifted}` changed on disk; output truncated — call `file: \"{first_drifted}\"` with `offset`/`limit`; remaining symbols not shown: "
+                                );
+                                let combined_footer = if remaining_after.is_empty() {
+                                    format!(
+                                        "\n\n... (⚠ `{first_drifted}` changed on disk; output truncated — call rem_graph_node with `file: \"{first_drifted}\"` and `offset`/`limit`, or Read it directly)"
+                                    )
+                                } else {
+                                    format_omitted_suffix(
+                                        &prefix,
+                                        remaining_after,
+                                        BATCH_FOOTER_MAX_BYTES + 160 - 1,
+                                    ) + ")"
+                                };
+                                let cut = cut_fenced_with_suffix(
+                                    &combined,
+                                    stream_budget,
+                                    &combined_footer,
+                                );
+                                acc.push_str(&cut);
+                                first_was_truncated = true;
+                                if !remaining_after.is_empty() {
+                                    break;
+                                }
+                            }
+                        } else {
+                            let added = std::mem::take(&mut *self.source_citations.borrow_mut());
+                            saved_citations.extend(added);
+                            *self.source_citations.borrow_mut() = saved_citations;
+                            // When target #1 itself fits inside `stream_budget` with room for a
+                            // bounded remaining-symbols footer (only the un-squeezed `next_footer_len`
+                            // overflowed), keep target #1 verbatim instead of falsely claiming it
+                            // was truncated; otherwise cut with mandatory combined footer.
+                            let footer_room = stream_budget.saturating_sub(section_text.len());
+                            if !remaining_after.is_empty()
+                                && section_text.len() <= stream_budget
+                                && footer_room >= BATCH_FOOTER_PREFIX.len() + 20
+                            {
+                                let tight_footer = format_omitted_suffix(
+                                    BATCH_FOOTER_PREFIX,
                                     remaining_after,
-                                    BATCH_FOOTER_MAX_BYTES + 160 - 1,
-                                ) + ")"
-                            };
-                            let cut =
-                                cut_fenced_with_suffix(&combined, stream_budget, &combined_footer);
-                            acc.push_str(&cut);
+                                    footer_room - 1,
+                                ) + ")";
+                                acc.push_str(&section_text);
+                                acc.push_str(&tight_footer);
+                            } else {
+                                let combined_footer =
+                                    format_first_truncated_footer(raw, remaining_after);
+                                let cut = cut_fenced_with_suffix(
+                                    &section_text,
+                                    stream_budget,
+                                    &combined_footer,
+                                );
+                                acc.push_str(&cut);
+                            }
                             first_was_truncated = true;
+                            if let Some(nodes) = target_nodes {
+                                emitted_nodes.extend(nodes.iter().cloned());
+                            }
                             if !remaining_after.is_empty() {
                                 break;
                             }
@@ -487,68 +535,44 @@ impl RemGraphEngine {
                         let added = std::mem::take(&mut *self.source_citations.borrow_mut());
                         saved_citations.extend(added);
                         *self.source_citations.borrow_mut() = saved_citations;
-                        // When target #1 itself fits inside `stream_budget` with room for a
-                        // bounded remaining-symbols footer (only the un-squeezed `next_footer_len`
-                        // overflowed), keep target #1 verbatim instead of falsely claiming it
-                        // was truncated; otherwise cut with mandatory combined footer.
-                        let footer_room = stream_budget.saturating_sub(section_text.len());
-                        if !remaining_after.is_empty()
-                            && section_text.len() <= stream_budget
-                            && footer_room >= BATCH_FOOTER_PREFIX.len() + 20
-                        {
-                            let tight_footer = format_omitted_suffix(
-                                BATCH_FOOTER_PREFIX,
-                                remaining_after,
-                                footer_room - 1,
-                            ) + ")";
-                            acc.push_str(&section_text);
-                            acc.push_str(&tight_footer);
-                        } else {
-                            let combined_footer =
-                                format_first_truncated_footer(raw, remaining_after);
-                            let cut = cut_fenced_with_suffix(
-                                &section_text,
-                                stream_budget,
-                                &combined_footer,
-                            );
-                            acc.push_str(&cut);
-                        }
-                        first_was_truncated = true;
+                        acc.push_str(&section_text);
                         if let Some(nodes) = target_nodes {
                             emitted_nodes.extend(nodes.iter().cloned());
                         }
-                        if !remaining_after.is_empty() {
-                            break;
-                        }
                     }
                 } else {
+                    let candidate_len =
+                        acc.len() + SEP.len() + section_text.len() + next_footer_len;
+                    if candidate_len > stream_budget {
+                        // Restore prior source citations in O(1) and stop immediately
+                        // without reading disk for subsequent targets.
+                        *self.source_citations.borrow_mut() = saved_citations;
+                        omitted = &active_names[idx..];
+                        break;
+                    }
                     let added = std::mem::take(&mut *self.source_citations.borrow_mut());
                     saved_citations.extend(added);
                     *self.source_citations.borrow_mut() = saved_citations;
+                    acc.push_str(SEP);
                     acc.push_str(&section_text);
                     if let Some(nodes) = target_nodes {
                         emitted_nodes.extend(nodes.iter().cloned());
                     }
                 }
-            } else {
-                let candidate_len = acc.len() + SEP.len() + section_text.len() + next_footer_len;
-                if candidate_len > stream_budget {
-                    // Restore prior source citations in O(1) and stop immediately
-                    // without reading disk for subsequent targets.
-                    *self.source_citations.borrow_mut() = saved_citations;
-                    omitted = &active_names[idx..];
-                    break;
-                }
-                let added = std::mem::take(&mut *self.source_citations.borrow_mut());
-                saved_citations.extend(added);
-                *self.source_citations.borrow_mut() = saved_citations;
-                acc.push_str(SEP);
-                acc.push_str(&section_text);
-                if let Some(nodes) = target_nodes {
-                    emitted_nodes.extend(nodes.iter().cloned());
-                }
             }
-        }
+
+            if (first_was_truncated || !omitted.is_empty())
+                && opts.smart_fold.is_none()
+                && smart_fold.is_some()
+            {
+                self.source_citations
+                    .borrow_mut()
+                    .clone_from(&citations_before);
+                opts.smart_fold = smart_fold;
+                continue;
+            }
+            break (acc, emitted_nodes, omitted, first_was_truncated);
+        };
 
         if !omitted.is_empty() && !first_was_truncated {
             acc.push_str(&format_batch_footer(omitted));
@@ -576,6 +600,7 @@ impl RemGraphEngine {
 mod tests {
     use super::*;
     use crate::node::BATCH_MAX_CHARS;
+    use rem_graph_core::config::DEFAULT_NODE_BATCH_MAX_CHARS;
 
     #[test]
     fn parse_inline_file_pin_handles_paths_private_fields_and_class_hash() {
@@ -755,6 +780,7 @@ mod tests {
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         };
 
         // 1. first_file_target ignores `file#Symbol`.
@@ -771,6 +797,15 @@ mod tests {
         assert!(single_text.contains("15 definitions named \"new\""));
         assert!(single_text.contains("+3 more"));
         assert!(engine.source_probes.borrow().is_empty());
+        for listed in [true, false] {
+            engine.hints.search = listed;
+            for args in [json!({ "symbol": "new" }), json!({ "symbols": ["new"] })] {
+                let result = engine.execute("rem_graph_node", &args);
+                let text = &result.content[0].text;
+                assert!(text.contains("pin with `file#Symbol`"), "{text}");
+                assert_eq!(text.contains("rem_graph_search"), listed, "{text}");
+            }
+        }
 
         // 3. Single inline `file#Symbol` pin resolves exactly one definition.
         let pinned = engine.execute("rem_graph_node", &json!({ "symbol": "src/n_3.rs#new" }));
@@ -801,7 +836,7 @@ mod tests {
         // 5. Streaming cut invariant `output.len() <= BATCH_MAX_CHARS`, target 3 omitted & never read.
         let stream = engine.execute(
             "rem_graph_node",
-            &json!({ "symbols": ["big_one", "big_two", "big_three"], "trail": false }),
+            &json!({ "symbols": ["big_one", "big_two", "big_three"], "trail": false, "maxChars": 9600 }),
         );
         let stream_text = &stream.content[0].text;
         assert!(
@@ -825,7 +860,7 @@ mod tests {
         //    footer), points to single-symbol `symbol`, and stays strictly <= BATCH_MAX_CHARS.
         let huge_batch = engine.execute(
             "rem_graph_node",
-            &json!({ "symbols": ["huge_one", "default_fn"], "trail": false }),
+            &json!({ "symbols": ["huge_one", "default_fn"], "trail": false, "maxChars": 9600 }),
         );
         let huge_text = &huge_batch.content[0].text;
         assert!(
@@ -873,7 +908,7 @@ mod tests {
         .unwrap();
         let with_flow = engine.execute(
             "rem_graph_node",
-            &json!({ "symbols": ["big_one", "big_two", "big_three"], "trail": false }),
+            &json!({ "symbols": ["big_one", "big_two", "big_three"], "trail": false, "maxChars": 9600 }),
         );
         let with_flow_text = &with_flow.content[0].text;
         assert!(
@@ -896,7 +931,7 @@ mod tests {
         .unwrap();
         let drifted = engine.execute(
             "rem_graph_node",
-            &json!({ "symbols": ["huge_one", "default_fn"], "trail": false }),
+            &json!({ "symbols": ["huge_one", "default_fn"], "trail": false, "maxChars": 9600 }),
         );
         let drifted_text = &drifted.content[0].text;
         assert!(
@@ -966,7 +1001,7 @@ mod tests {
             .unwrap();
         let win_batch = engine.execute(
             "rem_graph_node",
-            &json!({ "symbols": ["window_fn", "default_fn"], "trail": false }),
+            &json!({ "symbols": ["window_fn", "default_fn"], "trail": false, "maxChars": 9600 }),
         );
         let win_text = &win_batch.content[0].text;
         assert!(
@@ -1047,7 +1082,7 @@ mod tests {
         }
         let folded_batch = engine.execute(
             "rem_graph_node",
-            &json!({ "symbols": ["long_a", "long_b", "long_c"], "trail": false }),
+            &json!({ "symbols": ["long_a", "long_b", "long_c"], "trail": false, "maxChars": 9600 }),
         );
         let folded_text = &folded_batch.content[0].text;
         assert!(
@@ -1071,6 +1106,33 @@ mod tests {
             !folded_text.contains("remaining symbols not shown"),
             "no target should be omitted when smart-folding fits all 3:\n{folded_text}"
         );
+
+        // By default the same batch comes back whole, and folds only when the
+        // bodies do not all fit the batch ceiling.
+        let whole = engine.execute(
+            "rem_graph_node",
+            &json!({ "symbols": ["long_a", "long_b", "long_c"], "trail": false }),
+        );
+        let whole_text = &whole.content[0].text;
+        assert!(whole_text.len() <= DEFAULT_NODE_BATCH_MAX_CHARS);
+        assert_eq!(
+            whole_text.matches("let step_100 = 100_usize;").count(),
+            3,
+            "every requested body must be whole:\n{whole_text}"
+        );
+        assert!(!whole_text.contains("omitted") && !whole_text.contains("not shown"));
+        let over = engine.execute(
+            "rem_graph_node",
+            &json!({ "symbols": ["long_a", "long_b", "long_c", "huge_one"], "trail": false }),
+        );
+        let over_text = &over.content[0].text;
+        assert!(over_text.len() <= DEFAULT_NODE_BATCH_MAX_CHARS);
+        assert_eq!(
+            over_text.matches("lines omitted: L46–L160").count(),
+            3,
+            "{over_text}"
+        );
+        assert!(!over_text.contains("not shown"), "{over_text}");
 
         // `maxChars: 0` opt-out restores full uncompressed bodies up to 50 KB.
         let unlimited_batch = engine.execute(

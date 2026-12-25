@@ -2,14 +2,9 @@
 //!
 //! Originally ported from upstream `SERVER_INSTRUCTIONS`
 //! (`upstream mcp/server-instructions.ts:18-78`) and now maintained as a
-//! compressed RemGraph-native 2-turn workflow guide. The MCP client surfaces
-//! this in the agent's system prompt.
+//! RemGraph-native intent guide. Clients choose where to surface it.
 //!
-//! Key behaviors: it follows the tools the session lists
-//! ([`render_server_instructions`]), documents `rem_graph_explore` in both
-//! `skeleton` and `full` modes, routes to the narrowest Turn-1 locator before
-//! batching `rem_graph_node(symbols: [...])` in Turn 2, and routes Markdown
-//! reads to `rem_graph_node`.
+//! Each recommendation follows the tools the session lists.
 //!
 //! One section is NOT upstream text: "Supported languages" (#671) is GENERATED
 //! from this build's own [`Language`] registry, so it
@@ -23,7 +18,7 @@ use std::sync::OnceLock;
 
 use crate::schemas::{TOOL_NAMES, short_name, visible_tool_short_names};
 
-/// Tools the body is built around: their mentions are untagged.
+/// Omitting any of these tools triggers a restricted-session notice.
 const CORE_TOOLS: [&str; 5] = ["explore", "node", "search", "callers", "semantic"];
 
 /// The instructions returned in `initialize.result.instructions` for this
@@ -37,8 +32,7 @@ pub fn server_instructions_for_env() -> String {
 ///
 /// A body line `?tool text` is kept only when `tool` is listed, `!tool text`
 /// only when it is not; `{status}` names the pending-sync check the session can
-/// run. The core tools are not tagged: an allowlist that drops one gets a notice
-/// naming what is listed instead.
+/// run.
 pub fn render_server_instructions(visible: &HashSet<String>) -> String {
     let supported = render_supported_languages();
     let status = if visible.contains("status") {
@@ -113,8 +107,7 @@ fn render_supported_languages() -> &'static str {
             format!(
                 "\n## Supported languages\n\n\
                  RemGraph extracts these {} languages ({}). A file outside this set is \
-                 not indexed, so no rem-graph tool can see it — reach for Read there. \
-                 Markdown is the exception: `rem_graph_node` reads it from disk.\n",
+                 not indexed.\n",
                 names.len(),
                 names.join(", ")
             )
@@ -125,37 +118,32 @@ fn render_supported_languages() -> &'static str {
 /// The body of the server instructions, before tool filtering.
 const SERVER_INSTRUCTIONS_BODY: &str = r#"# RemGraph — code intelligence over an indexed knowledge graph
 
-SQLite AST graph (sub-ms; ~1s watcher lag). Use rem-graph BEFORE Read/Grep.
+Find and trace indexed code with these tools before shell. Shell: literal text, unsupported files, stale or missing results.
 
-## 2-turn workflow
+## How to work
 
-1. **Turn 1 — Locate cheaply (parallelize independent calls):**
-   - Call independent tools in parallel (`rem_graph_search` + `rem_graph_callers`). Skip `{status}` on Turn 1.
-   - Name, `Type::method`, or `terms.json` phrase → `rem_graph_search`.
-   - Unknown name / meaning → `rem_graph_semantic` (default `maxSnippetLines: 0`; read all 5 hits).
-   - Area/path → `rem_graph_explore` (`skeleton` ≤ 6K; `mode: "full"` for source).
-2. **Turn 2 — Batch read:** ONE `rem_graph_node(symbols: ["fileA#SymA", "fileB#SymB"])` (2–10 targets; omit `file` across files; 9.6K cap, 3+ auto-fold >120L; `trail: false` for more). No parallel single calls.
+- Do required pre-reads. Then make the ONE call for the missing fact and wait; it often removes the next. Parallelize only calls needed either way.
+- Known symbol: skip search. Locations answer "where"; read bodies for behavior or edits.
+- Adding behavior: find what exists and extend it.
+?callers - Changing a signature or shared code: check `rem_graph_callers` first.
+- Stop when answered. Don't recheck fresh results in shell; verify only gaps or dynamic dispatch. A miss doesn't prove absence.
 
 ## Tool selection by intent
 
-- **Symbol(s) / ID** → `rem_graph_node` (`symbol` or `symbols: [...]`; types list members).
-- **File / slice** → `rem_graph_node(file: ...)` (`path`, basename, or `path:start-end`; `symbolsOnly: true` for map).
-- **Markdown (`.md`/`.mdx`/`.markdown`)** → `rem_graph_node(file: ...)` (root-relative path): pass `symbols: ["Phase 39"]` / `["10", "11"]` when known, else `symbolsOnly: true`. Use `rg` for literal text.
-- **Direct callers** → `rem_graph_callers` (calls/refs only; `includeImports: true` for imports)
+?flow - **Business process or multi-step feature** → `rem_graph_flow` first (`query`, `detail: "outline"`). No clear match: use names you have. `[flow verified:]` is declared order, not runtime calls.
+?search - **Locate a name** or term → `rem_graph_search`
+?node - **Function body**, file slice or Markdown → `rem_graph_node`: one `symbols` batch of `file#symbol`, not parallel singles.
+?callers - **Direct callers** → `rem_graph_callers`
+?explore - **Area or path across files** → `rem_graph_explore`: a directory path, 2–4 names alone, or one question. `full` upfront for logic.
+?semantic - **Behavior, name unknown** → `rem_graph_semantic` once, then follow the names it returns.
 ?callees - **Direct callees** → `rem_graph_callees`
 ?impact - **Blast radius** → `rem_graph_impact` (prefer over walking callers)
-!impact - **Refactor / regression** → `rem_graph_search` → `rem_graph_callers`
-?flow - **Declared flows** → `rem_graph_flow` (`query` to filter — clear top match inlines steps in 1 turn; parallelize with `rem_graph_search`; or `id`)
 ?files - **Project layout** → `rem_graph_files`
-?status - **Index health** → `rem_graph_status` (errors/stale only, not Turn 1)
+?status - **Index health** → `rem_graph_status` (errors/stale only)
 
-## Guardrails & staleness
+## Staleness
 
-?flow - **Authoritative & stop:** `[flow verified:]`, `[index: ... complete]`, & AST/term hits are authoritative — skip `rg`/`Read`/`includeImports` unless checking dynamic dispatch or unsynced edits. Stop once enough is known.
-!flow - **Authoritative & stop:** `[index: ... complete]` & AST/term hits are authoritative — skip `rg`/`Read`/`includeImports` unless checking dynamic dispatch or unsynced edits. Stop once enough is known.
-- Trust concrete `file#symbol` hits — call `rem_graph_node` only for body code; never re-read fresh `node`/`explore` source.
-- On "⚠️ Some files referenced below were edited…" Read only pending files (`{status}` also lists pending files); "⚠️ RemGraph auto-sync is RECOVERING" clears after catch-up. Uninitialized → offer `rem-graph init .`.
-- `rem_graph_explore`: pass a dir path, 2–4 names, OR one plain sentence (no mixed prose). Miss ≠ absence.
+- Edited files warning: Read only pending files (`{status}` lists them). RECOVERING means sync is catching up. Uninitialized: offer `rem-graph init .`.
 "#;
 
 #[cfg(test)]
@@ -255,6 +243,7 @@ mod tests {
         for core in CORE_TOOLS {
             let mut visible = all_tools();
             visible.remove(core);
+            assert!(!render_server_instructions(&visible).contains(&format!("rem_graph_{core}")));
             assert!(
                 render_server_instructions(&visible).starts_with(notice),
                 "{core}"
@@ -277,18 +266,6 @@ mod tests {
         let text = render_server_instructions(&all_tools());
         let bytes = text.len();
         assert!(bytes <= 3_000, "instructions grew to {bytes} bytes");
-        assert!(
-            text.contains("(root-relative path)"),
-            "Markdown instructions must retain root-relative path warning"
-        );
-        assert!(
-            text.contains("Use `rg` for literal text."),
-            "Markdown instructions must retain rg guidance for literal body text"
-        );
-        assert!(
-            text.contains("`query` to filter"),
-            "flow instructions must advertise query filter"
-        );
     }
 
     #[test]
@@ -302,7 +279,7 @@ mod tests {
         for hidden in ["rem_graph_status", "rem_graph_flow", "rem_graph_callees"] {
             assert!(!text.contains(hidden), "{hidden} is not listed");
         }
-        assert!(text.contains("`rem-graph status .` also lists pending files"));
+        assert!(text.contains("`rem-graph status .` lists them"));
         assert!(text.contains("rem_graph_impact") && text.contains("rem_graph_files"));
 
         let all = render_server_instructions(&all_tools());

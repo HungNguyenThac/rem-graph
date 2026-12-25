@@ -32,6 +32,8 @@ Cả hai script cũng tải mô hình `minishlab/potion-code-16M-v2` (khoảng 3
 
 Bước tải được bỏ qua nếu thư mục đó, hoặc bộ nhớ đệm Hugging Face (nơi các công cụ như Semble lưu sẵn), đã có bản đã xác minh. Nếu tải lỗi hoặc sai checksum, quá trình cài vẫn không bị dừng: script sẽ cảnh báo và `rem-graph` vẫn hoạt động không cần mô hình. Chạy lại script để thử lại. Mô hình cài bổ sung về sau sẽ được dùng từ lần `sync` kế tiếp.
 
+**Gói thêm tùy chọn.** Chạy lại script với `REM_GRAPH_BLINK=1` để tải thêm `minishlab/blink-code-16M` (khoảng 64 MB), cũng được xác minh như trên, vào thư mục `blink-code-16M` cạnh mô hình mặc định. Khi đó RemGraph dùng mô hình này; xóa thư mục đó để quay lại. Vector của hai mô hình không so được với nhau, nên sau khi đổi hãy chạy `rem-graph index` ở từng dự án đã lập index. Trước lúc đó, tìm kiếm ở dự án ấy chạy bằng BM25 và `rem-graph status` sẽ báo rõ. `REM_GRAPH_MODEL_PATH` được ưu tiên hơn cả hai mô hình.
+
 `rem-graph explore` và `rem-graph semantic` dùng mô hình để bổ sung độ tương đồng vector khi định vị code từ câu hỏi bằng ngôn ngữ tự nhiên. Khi không có mô hình (miễn là index có sẵn các semantic chunk), cả hai lệnh vẫn chạy BM25 kết hợp xếp hạng của Semble trên các chunk đã lập chỉ mục; chỉ khi đặt `REM_GRAPH_SEMANTIC=0` (hoặc truy vấn index chưa có chunk) hệ thống mới lùi về chế độ thuần đồ thị.
 
 ## Cài một phiên bản cụ thể

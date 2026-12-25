@@ -416,6 +416,12 @@ file tables alone, reading no chunk. `idx_chunks_file_vec` on
 | `value`      | TEXT not null    | serialized value   |
 | `updated_at` | INTEGER not null | epoch milliseconds |
 
+`embedding_model` names the model that made the index's chunk embeddings
+(`potion-code-16M-v2` or `blink-code-16M`), written by the first pass that
+embeds into an index holding none; with no row, potion made them. A pass or a
+query under another model leaves `vec` alone and uses BM25
+([embedding models](cli.md#embedding-models)).
+
 Module-surface rows record what other files' resolution reads from a
 JavaScript-family module: its re-exports and export aliases, the CommonJS
 default, whether it has an `export default` statement, the names its export

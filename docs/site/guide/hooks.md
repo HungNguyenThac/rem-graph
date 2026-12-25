@@ -1,6 +1,6 @@
 # Agent 守护钩子（Hooks）
 
-让编码助手始终基于确定性代码图谱工作——拦截高噪声的结构化 `grep`/`rg` 扫描、限制大文件整读并自动附带 Markdown 大纲，同时在每次会话中执行最小改动编码纪律。
+让编码助手始终基于确定性代码图谱工作——将高噪声的结构化 `grep`/`rg` 扫描引导到图谱、限制大文件整读并自动附带 Markdown 大纲，同时在每次会话中执行最小改动编码纪律。
 
 <FlowDiagram kind="agent-hooks" locale="zh" aria-label="RemGraph 项目级守护钩子如何在 Claude Code、Codex、Cursor 与 Antigravity 中拦截并引导工具调用。" caption="项目级 search-method-guard、large-read-guard 与 ponytail 钩子将助手引导至 RemGraph MCP、受控切片读取与最小改动 diff。" />
 
@@ -21,10 +21,28 @@
 
 挂载于 Shell 命令（`Bash` / `run_command` / `Shell`）、`Grep`（`grep_search`）、`rem_graph_explore` 与 `rem_graph_semantic` 的 `PreToolUse` 阶段：
 
-- **已索引仓库的结构化检索与目录扫描**：拦截针对文件或目录的 `grep` / `egrep` / `fgrep`（仅放行不带文件参数的管道标准输入），并拦截指向已索引代码树的 `rg` / `Grep`，引导改用 `rem_graph_search`、`rem_graph_node`、`rem_graph_callers` 或 `rem_graph_semantic`（`maxSnippetLines: 0`）。针对 `rg` 与 `Grep` 工具，未索引扩展名（`.md`、`.mdx`、`.mdc`、`.markdown`、`.json`、`.jsonc`、`.yaml`、`.toml`）、字面短语（`rg` 传 `-F`）以及单个已定位文件内的搜索可豁免放行。该守卫同时拦截 `find`、`git grep`、全仓库范围的 `git diff` / `git diff -U`（`> 5`），以及已索引目录上的 `ls` / `git ls-files`。
-- **Shell 文件倾倒**：对仓库内源码文件执行 `cat`、`head`、`tail`、`less`、`more`、`nl`、`bat` 及非原地修改的 `sed`/`awk` 时，**无论文件大小一律拦截**（引导改用 `rem_graph_node` 或 `Read`）；对 Markdown 文件（含 `sed -n`）则执行与 `large-read-guard` 一致的大小与 Markdown 大纲约束。
-- **`rem_graph_explore` 守卫**：拦截单词符号查询（引导使用 `rem_graph_node`、`rem_graph_callers` 或 `rem_graph_impact`）以及超过 4 词的非问句符号列表（引导使用支持单次最多 10 个符号的 `rem_graph_node` `symbols: [...]`）。
-- **`rem_graph_semantic` 守卫**：将 `maxSnippetLines` 保持为 `0`（已为默认值，省略或显式传 `0` 均放行，非零值会被拦截；CLI：`--max-snippet-lines 0`），先定位文件位置再按需用 `rem_graph_node(symbols: [...])` 读取符号源码。
+该守卫执行 MCP 服务器 `initialize` 指令中的同一策略：查找与追踪已索引代码时先用 RemGraph，再用 Shell。提示只给出**一个**应执行的调用，参数取自该命令：
+
+| 命令想找的内容                 | 建议的调用                                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| 多个普通词（业务流程或行为）   | 项目声明了 flow 时用 `rem_graph_flow`（`detail: "outline"`）；无明确匹配或未声明 flow 时用 `rem_graph_semantic` |
+| 单个符号（可带其他词）         | `rem_graph_callers`，或用 `rem_graph_search` 定位                                                               |
+| 声明、单词或文件名             | `rem_graph_search`                                                                                              |
+| 2–4 个名称或备选项，或一个目录 | `rem_graph_explore`                                                                                             |
+| 源码文件或行区间               | 对同一文件与行区间使用 `rem_graph_node`；多个文件时用一次 `symbols` 批量调用                                    |
+
+- **在已索引代码上标记**：针对目录或 glob 的 `rg`、递归 `grep`、`git grep` 与 `Grep` 工具；`find`、`rg --files`、`git ls-files` 以及目录上的 `ls`；`cat`、`head`、`tail`、`less`、`more`、`nl`、`bat`、`sed`、`awk` 输出源码文件或匹配源码的 glob（**无论大小**）。全仓库 `git diff` 与大于 5 的 `git diff -U` 同样标记。
+- **留给 Shell**：字面文本（`rg -F` 搜索短语或大写编码，或仅输出文件名/计数、或经 `head`/`tail` 限制在 80 行以内的任意 `rg -F`），这也是 RemGraph 未命中时的后备方式；在已定位文件内搜索；RemGraph 不索引的扩展名、不含源码的目录，以及用 `find` 查找点文件或无扩展名的完整名称（`Makefile`）；对具体文件的 `ls`、`ls -d` 与项目根目录；经 `rg`/`grep`/`wc` 过滤的源码；以及同一命令中位于已索引源码修改之后的查询，因为此时索引已过期。判断目录是否含源码时最多读取 2,000 个条目，更大的目录树视为含源码。
+- **组合命令**：在执行拒绝的客户端上，长命令中某个查询被标记时，提示会说明整条命令均未执行，便于重新发送其余部分。
+- **`rem_graph_explore`**：单个名称转到 `rem_graph_node` 或 `rem_graph_callers`；超过四个名称转到一次 `rem_graph_node` 批量调用。任何语言的问句均放行。
+- **`rem_graph_semantic`**：只返回位置，因此非零 `maxSnippetLines`（CLI：`--max-snippet-lines`）会被标记；用一次 `rem_graph_node` 批量调用读取其返回的名称。
+- 通过 Shell 输出的 **Markdown** 遵循 `large-read-guard`。
+
+#### 被标记的调用会怎样
+
+- **Claude Code 与 Codex**：不拒绝任何调用。调用照常执行，提示随结果一起返回。只改写两种输入：整条命令为 `cat`、`less`、`more`、`nl` 或 `bat` 且输出一个超过 250 行的已索引文件时，改为执行 `rem-graph node <file> --symbols-only`（仅当 `rem-graph` 在 `PATH` 中）；`rem_graph_semantic` 的 `maxSnippetLines` 会被去掉。钩子不限制搜索输出的大小。
+- **未加引号的 glob（仅 Claude Code）**：glob 匹配不到任何文件时 zsh 会中止整条命令，例如 `grep --include=*.ts`。钩子会给 `--flag=glob` 以及 `find -name`、`rg -g`、`grep --include` 后面的模式加引号，然后照常执行。钩子不给出权限决定，改后的命令按常规流程检查权限。
+- **Cursor / Grok Build 与 Antigravity**：调用被拒绝并附同样的提示，因为其钩子协议没有记载可在放行调用时附带提示的方式。
 
 ### 2. `large-read-guard`
 
@@ -36,13 +54,17 @@
 | `MAX_READ_SLICE_LINES` | `200`    | 大文件单次读取切片的最大行数。                 |
 | `MAX_READ_CHARS`       | `25_000` | 字符数上限，防止超宽表格或压缩文件冲爆上下文。 |
 
-对于**任意**包含至少一个标题的非空 `.md`/`.mdx`/`.markdown` 文件，不带范围限制的 `Read` 无论行数多少都会触发 Markdown 大纲重定向：`read.mjs` 会在 1.5 秒超时内自动执行
+在 Claude Code 与 Codex 上，被标记的 `Read` 照常执行，但切到两项上限以内（保留 `offset`），并附提示；本就在上限内的请求原样执行。在 Cursor 与 Antigravity 上则被拒绝。对代码文件，提示中已知符号指向一次 `rem_graph_node` 批量调用，否则指向该文件的符号地图（`symbolsOnly: true`），并给出 `Edit` 之前可用的有限 `Read`。
+
+`AGENTS.md`、`CLAUDE.md` 与 `GEMINI.md` 属于必须预读的文件：可完整读取，上限为 `MAX_READ_CHARS`。
+
+对于**其他任意**包含至少一个标题的非空 `.md`/`.mdx`/`.markdown` 文件，不带范围限制的 `Read` 无论行数多少都会被标记并附上 Markdown 大纲：`read.mjs` 会在 1.5 秒超时内自动执行
 
 ```bash
 rem-graph node <relPath> --symbols-only --strict -p <root>
 ```
 
-并将标题大纲以及下一段安全可读的行区间直接附带在拦截提示中，让助手能一步跳到目标章节。不含标题的 Markdown 文件仅在预算范围内（`<= 250` 行且 `<= 25,000` 字符）直接放行，超出预算时仍需按有限切片读取。
+并将标题大纲、读取章节的 `rem_graph_node` 调用以及下一段安全可读的行区间附带在提示中，让助手能一步跳到目标章节。不含标题的 Markdown 文件仅在预算范围内（`<= 250` 行且 `<= 25,000` 字符）不被标记，超出预算时仍需按有限切片读取。
 
 ### 3. `ponytail`
 

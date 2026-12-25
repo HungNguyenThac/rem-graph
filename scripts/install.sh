@@ -11,6 +11,8 @@
 #   REM_GRAPH_MODEL_PATH   model directory
 #                         (default: ${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/potion-code-16M-v2)
 #   REM_GRAPH_NO_MODEL=1   skip the model
+#   REM_GRAPH_BLINK=1      also fetch the optional Blink add-on model, which is then
+#                         used instead of potion until its directory is deleted
 set -eu
 
 REPO="HungNguyenThac/rem-graph"
@@ -112,17 +114,16 @@ model_ok() {
 # Download and verify every file before placing any, so a failed or tampered
 # download never reaches the directory rem-graph loads from.
 install_model() {
-	model_dir="${REM_GRAPH_MODEL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/potion-code-16M-v2}"
-	hf_snapshot="${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}/models--minishlab--potion-code-16M-v2/snapshots/${MODEL_REV}"
 	if model_ok "$model_dir"; then
 		info "Model: already installed in ${model_dir}"
 		return 0
 	fi
-	if model_ok "$hf_snapshot"; then
+	if [ -n "$hf_snapshot" ] && model_ok "$hf_snapshot"; then
 		info "Model: using the Hugging Face cache copy in ${hf_snapshot}"
 		return 0
 	fi
-	info "Downloading model ${MODEL_REPO} (~32 MB) to ${model_dir}"
+	info "Downloading model ${MODEL_REPO} (~${MODEL_MB} MB) to ${model_dir}"
+	rm -rf "$tmp/model"
 	mkdir -p "$tmp/model" || return 1
 	for entry in $MODEL_FILES; do
 		f=${entry%%:*}
@@ -139,10 +140,36 @@ install_model() {
 	info "Model: sha256 OK, installed in ${model_dir}"
 }
 
+models="${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models"
+model_dir="${REM_GRAPH_MODEL_PATH:-$models/potion-code-16M-v2}"
+hf_snapshot="${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}/models--minishlab--potion-code-16M-v2/snapshots/${MODEL_REV}"
+MODEL_MB=32
 if [ "${REM_GRAPH_NO_MODEL:-}" = 1 ]; then
 	info "Model: skipped (REM_GRAPH_NO_MODEL=1)"
 elif ! install_model; then
 	warn "rem-graph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry."
+fi
+
+# The optional add-on. rem-graph uses it whenever its directory holds it, so it
+# is only ever fetched on request; REM_GRAPH_MODEL_PATH overrides both.
+if [ "${REM_GRAPH_NO_MODEL:-}" != 1 ] && [ -z "${REM_GRAPH_MODEL_PATH:-}" ]; then
+	if [ "${REM_GRAPH_BLINK:-}" = 1 ]; then
+		MODEL_REPO="minishlab/blink-code-16M"
+		MODEL_REV="7cdb353564dc53be1fb7e039f4bb9ad793cec015"
+		MODEL_FILES="config.json:38526cfc629dd36c9eec41977ff6dcbf54f6f6da65bae8921c0acdaa4f7af6de
+tokenizer.json:e045b2a8f3fefb32d2a3e3a0b50ef7c9bfa019387513d80cbb17bc4368d964d1
+model.safetensors:0ed06d11fb406a1292d0d06841742dc67292879edc25154217e29e546c901248"
+		MODEL_MB=64
+		model_dir="$models/blink-code-16M"
+		hf_snapshot=""
+		if install_model; then
+			info "Blink is now the model in use; run 'rem-graph index' in projects already indexed."
+		else
+			warn "the Blink add-on is not installed; rem-graph keeps using potion. Re-run the installer to retry."
+		fi
+	elif [ ! -e "$models/blink-code-16M/model.safetensors" ]; then
+		info "Optional add-on: the Blink embedding model (~64 MB). Re-run with REM_GRAPH_BLINK=1 to install it."
+	fi
 fi
 
 case ":$PATH:" in

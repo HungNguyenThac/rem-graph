@@ -6,6 +6,7 @@ use rem_graph_core::terms::is_combining_mark;
 
 use super::{Status, summary_statuses};
 use crate::node::{MAX_OUTPUT_LENGTH, cut_to_byte_budget, truncate_output};
+use crate::schemas::ToolHints;
 
 /// Max sibling matching flows listed beneath an auto-inlined top-1 flow.
 pub(crate) const FLOW_INLINE_OTHER_CAP: usize = 5;
@@ -192,25 +193,53 @@ pub(crate) fn render_unknown_flow(id: &str, flows: &Flows) -> String {
     truncate_output(&lines.join("\n"))
 }
 
-/// Render the empty-project message for `rem_graph_flow` (list or query mode),
-/// preserving bounded `⚠` problem lines.
-pub(crate) fn render_no_declared_flows(flows: &Flows) -> String {
+/// The one lookup to make when no flow answers. A flow query is a short business phrase, which
+/// `explore` answers worse than a question that names code, so the call is described, not run.
+fn next_lookup(hints: ToolHints) -> &'static str {
+    if hints.explore {
+        "Call `rem_graph_explore` once with one question naming the controller, service or step you expect."
+    } else if hints.search {
+        "Call `rem_graph_search` with the controller, service or step name you expect."
+    } else {
+        "Search source with `rg`."
+    }
+}
+
+/// No declaration exists. A configured directory that is missing, or a
+/// misspelled `[flows]` key, is said: both look like a project without flows.
+pub(crate) fn render_no_flows(flows: &Flows, hints: ToolHints) -> String {
+    let next = next_lookup(hints);
+    let mut text = format!("No business flows are declared. {next}");
+    for warning in flows.warnings.iter().take(FLOW_MAX_PROBLEM_LINES) {
+        text.push_str("\n⚠ ");
+        text.push_str(&normalize_ws_truncated_bounded(
+            warning,
+            FLOW_PROBLEM_LINE_MAX_CHARS,
+            FLOW_PROBLEM_LINE_MAX_BYTES,
+        ));
+    }
+    text
+}
+
+/// No declaration loaded successfully. Keep the bounded diagnostics.
+pub(crate) fn render_unreadable_flows(flows: &Flows) -> String {
     let problem_lines = build_problem_lines(flows);
     let mut lines = Vec::with_capacity(1 + problem_lines.len());
-    lines.push("No business flows are declared in this project.".to_string());
+    lines.push("No business flow declarations could be loaded.".to_string());
     lines.extend(problem_lines);
     truncate_output(&lines.join("\n"))
 }
 
 /// Render the zero-match message for `rem_graph_flow(query: ...)`, preserving
 /// bounded `⚠` problem lines.
-pub(crate) fn render_no_flow_matches(query: &str, flows: &Flows) -> String {
+pub(crate) fn render_no_flow_matches(query: &str, flows: &Flows, hints: ToolHints) -> String {
     let problem_lines = build_problem_lines(flows);
     let q = display_query_or_id(query);
     let mut lines = Vec::with_capacity(1 + problem_lines.len());
     lines.push(format!(
-        "No business flows match \"{q}\" ({} declared). Call without `query` to list all.",
-        flows.flows.len()
+        "No business flows match \"{q}\" ({} declared). Do not list flows. {}",
+        flows.flows.len(),
+        next_lookup(hints)
     ));
     lines.extend(problem_lines);
     truncate_output(&lines.join("\n"))
@@ -223,15 +252,15 @@ pub(crate) fn render_flow_list(
     flows: &Flows,
     selected: &[&Flow],
     all_statuses: &[Vec<Status>],
-    active_query: Option<&str>,
+    active_query: Option<(&str, usize)>,
 ) -> String {
     let problem_lines = build_problem_lines(flows);
-    let display_query = active_query.map(display_query_or_id);
-    let show_desc = active_query.is_some() && selected.len() <= FLOW_QUERY_DESC_MAX_HITS;
-    let header = match display_query.as_deref() {
-        Some(q) => format!(
-            "## Business flows matching \"{q}\" ({}/{})",
-            selected.len(),
+    let hits = active_query.map_or(selected.len(), |(_, count)| count);
+    let show_desc = active_query.is_some() && hits <= FLOW_QUERY_DESC_MAX_HITS;
+    let header = match active_query {
+        Some((query, _)) => format!(
+            "## Business flows matching \"{}\" ({hits}/{})",
+            display_query_or_id(query),
             flows.flows.len()
         ),
         None => "## Business flows".to_string(),
@@ -242,10 +271,10 @@ pub(crate) fn render_flow_list(
         "Pass `id` for steps or `query` to filter."
     };
     let elision_prefix = "… (+";
-    let elision_suffix = if active_query.is_some() {
-        " more matching flows; narrow `query`)"
-    } else {
-        " more flows; pass `query` to filter)"
+    let elision_suffix = |hidden| match active_query {
+        Some(_) if hidden == 1 => " more; narrow `query`)",
+        Some(_) => " more matching flows; narrow `query`)",
+        None => " more flows; pass `query` to filter)",
     };
     // Reserve exact bytes for header, footer, and bounded `⚠` problem lines
     // so oversized flow lists elide middle bullets instead of dropping warnings.
@@ -256,7 +285,9 @@ pub(crate) fn render_flow_list(
             .map(|line| 1 + line.len())
             .sum::<usize>();
     let max_body_bytes = MAX_OUTPUT_LENGTH.saturating_sub(header.len() + tail_bytes);
-    let mut lines = Vec::with_capacity(selected.len() + 2 + problem_lines.len());
+    let mut lines = Vec::with_capacity(
+        selected.len() + 2 + usize::from(hits > selected.len()) + problem_lines.len(),
+    );
     lines.push(header);
     let mut used_body_bytes = 0usize;
     let mut shown = 0usize;
@@ -273,10 +304,10 @@ pub(crate) fn render_flow_list(
         } else {
             format!("- `{}` {title} ({state})", flow.id)
         };
-        let remaining_after = selected.len() - idx - 1;
+        let remaining_after = hits - idx - 1;
         let elision_reserve = if remaining_after > 0 {
             let digits = remaining_after.ilog10() as usize + 1;
-            1 + elision_prefix.len() + digits + elision_suffix.len()
+            1 + elision_prefix.len() + digits + elision_suffix(remaining_after).len()
         } else {
             0
         };
@@ -288,10 +319,11 @@ pub(crate) fn render_flow_list(
         lines.push(bullet);
         shown += 1;
     }
-    if shown < selected.len() {
+    if shown < hits {
+        let hidden = hits - shown;
         lines.push(format!(
-            "{elision_prefix}{}{elision_suffix}",
-            selected.len() - shown
+            "{elision_prefix}{hidden}{}",
+            elision_suffix(hidden)
         ));
     }
     lines.push(footer.to_string());
@@ -359,6 +391,39 @@ pub(crate) fn render_flow_inline_with_tail(top_rendered: &str, tail: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flow_list_reserves_exact_bytes_for_one_hidden_match() {
+        let mut flows = Flows::default();
+        for id in ["a", "b", "c", "d"] {
+            let json = serde_json::json!({"id":id,"title":"Desk","description":"Booking",
+                "steps":[{"role":"logic","symbol":"add"}]});
+            flows
+                .flows
+                .push(rem_graph_core::flows::parse(&json.to_string(), id).unwrap());
+        }
+        let render = |flows: &Flows| {
+            let selected = [0, 1, 2].map(|i| &flows.flows[i]);
+            render_flow_list(
+                flows,
+                &selected,
+                &[vec![], vec![], vec![]],
+                Some(("desk", 4)),
+            )
+        };
+        // Pad the untruncated ID to exercise the exact UTF-8 output boundary.
+        let padding = MAX_OUTPUT_LENGTH - render(&flows).len();
+        flows.flows[2].id.push_str(&"x".repeat(padding));
+        let exact = render(&flows);
+        assert_eq!(exact.len(), MAX_OUTPUT_LENGTH);
+        assert_eq!(exact.matches("\n- `").count(), 3);
+        assert!(exact.ends_with("… (+1 more; narrow `query`)\nPass `id` for steps."));
+
+        flows.flows[2].id.push('x');
+        let over = render(&flows);
+        assert_eq!(over.matches("\n- `").count(), 2);
+        assert!(over.ends_with("… (+2 more matching flows; narrow `query`)\nPass `id` for steps."));
+    }
 
     #[test]
     fn normalize_ws_truncated_keeps_combining_marks_and_bounds_adversarial_inputs() {

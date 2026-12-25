@@ -10473,12 +10473,8 @@ pub(crate) mod tests {
         assert!(crate::is_lock_contention(&err), "{msg}");
 
         // 2. Cooperative cancellation interrupts a long wait_timeout promptly.
+        // Cancel once the wait begins: a fixed delay can fire before a loaded machine gets there.
         let cancel = SyncCancellation::new();
-        let cancel_bg = cancel.clone();
-        let releaser = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(60));
-            cancel_bg.cancel();
-        });
         let started = Instant::now();
         let cancel_err = sync_project_once_with_options(
             dir.path(),
@@ -10487,11 +10483,10 @@ pub(crate) mod tests {
                 cancel: Some(&cancel),
                 ..Default::default()
             },
-            || {},
+            || cancel.cancel(),
             |_, _| {},
         )
         .expect_err("cancelled wait must exit promptly");
-        releaser.join().unwrap();
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "cancellation must not wait for 30s timeout"

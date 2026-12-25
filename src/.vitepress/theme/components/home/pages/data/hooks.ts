@@ -18,11 +18,14 @@ rem-graph node docs/architecture.md --symbols-only --strict -p .
 #    MAX_READ_SLICE_LINES = 200
 #    MAX_READ_CHARS       = 25_000`;
 
-const HOOKS_SEARCH_GUARD_SNIPPET = `# Blocked on indexed source trees -> steered to deterministic MCP tools:
-#   grep / rg on src/             -> rem_graph_search / rem_graph_node / rem_graph_callers
-#   explore("SingleSymbol")       -> rem_graph_node / rem_graph_callers / rem_graph_impact
-#   semantic without snippet cap  -> maxSnippetLines: 0 (--max-snippet-lines 0)
-#   cat / head / tail large files -> bounded slice or Markdown outline`;
+const HOOKS_SEARCH_GUARD_SNIPPET = `# Indexed source: Claude Code and Codex run the call with a note,
+# Cursor and Antigravity deny it. The note names one call:
+#   rg "createPayment" src/       -> rem_graph_callers / rem_graph_search
+#   rg "refund|settle" src/       -> rem_graph_flow, then rem_graph_semantic
+#   ls src/payments               -> rem_graph_explore
+#   cat / sed on source           -> rem_graph_node, same file and lines
+#   semantic with snippets        -> locations only, then rem_graph_node
+# Left to shell: rg -F "literal text", rg on a located file`;
 
 const HOOKS_PONYTAIL_SNIPPET = `# Self-contained coding-discipline hook (auto-dedupes global installs)
 # Default mode: full
@@ -74,11 +77,11 @@ export const HOOKS_DATA: LocalizedProductPage = {
         eyebrow: "SEARCH-METHOD-GUARD",
         title: "Steer structural grep and noisy queries onto RemGraph tools.",
         description:
-          "Installed on PreToolUse for Bash, Grep, rem_graph_explore, and rem_graph_semantic. Whenever an agent tries to run rg/grep across an indexed source tree, dump a large file via cat/head/tail, or misuse explore/semantic, the guard returns an actionable redirect instead of burning context tokens.",
+          "Installed on PreToolUse for Bash, Grep, rem_graph_explore, and rem_graph_semantic. Whenever an agent tries to run rg/grep across an indexed source tree, dump a large file via cat/head/tail, or misuse explore/semantic, the guard names the one RemGraph call to make. Claude Code and Codex still run the call, with that note beside the result; Cursor and Antigravity deny it.",
         bullets: [
-          "Redirects structural rg/grep on indexed code to rem_graph_search, rem_graph_node, or rem_graph_callers (unindexed .md/.json/.yaml/.toml and single-file literal searches still pass).",
-          "Blocks single-symbol explore lookups (use rem_graph_node/callers/impact) and >4-word symbol dumps.",
-          "Enforces maxSnippetLines: 0 (--max-snippet-lines 0) on semantic search so agents locate first and read selectively.",
+          "Points structural rg/grep on indexed code to rem_graph_search, rem_graph_node, or rem_graph_callers (unindexed .md/.json/.yaml/.toml and single-file literal searches still pass).",
+          "Flags single-symbol explore lookups (use rem_graph_node/callers) and lists of more than four names (use one rem_graph_node batch).",
+          "Drops maxSnippetLines from semantic search (denied on Cursor and Antigravity) so agents locate first and read selectively.",
         ],
         cta: {
           label: "Inspect search-method-guard in Docs",
@@ -202,7 +205,7 @@ export const HOOKS_DATA: LocalizedProductPage = {
         },
         {
           tag: "GRAPH-FIRST",
-          title: "Turn advice into enforcement",
+          title: "Advice at the moment of action",
           desc: "Prompts alone fade mid-session. PreToolUse guards catch structural rg/grep and remind agents of the exact RemGraph tool at the moment of action.",
         },
         {
@@ -281,11 +284,11 @@ export const HOOKS_DATA: LocalizedProductPage = {
         eyebrow: "SEARCH-METHOD-GUARD",
         title: "Điều hướng grep cấu trúc và truy vấn nhiễu sang công cụ RemGraph.",
         description:
-          "Chạy ở `PreToolUse` cho `Bash`, `Grep`, `rem_graph_explore` và `rem_graph_semantic`. Khi agent định chạy `rg`/`grep` trên cây mã nguồn đã index, đổ file lớn bằng `cat`/`head`/`tail`, hoặc dùng sai `explore`/`semantic`, hook trả về chỉ dẫn cụ thể thay vì đốt token ngữ cảnh.",
+          "Chạy ở `PreToolUse` cho `Bash`, `Grep`, `rem_graph_explore` và `rem_graph_semantic`. Khi agent định chạy `rg`/`grep` trên cây mã nguồn đã index, đổ file lớn bằng `cat`/`head`/`tail`, hoặc dùng sai `explore`/`semantic`, hook nêu đúng một lệnh RemGraph cần gọi. Claude Code và Codex vẫn chạy lệnh, kèm lời nhắc cạnh kết quả; Cursor và Antigravity từ chối lệnh.",
         bullets: [
           "Điều hướng `rg`/`grep` cấu trúc trên mã nguồn đã index sang `rem_graph_search`, `rem_graph_node` hoặc `rem_graph_callers` (vẫn cho phép tìm trên `.md`/`.json`/`.yaml`/`.toml` chưa index hoặc chuỗi literal trong 1 file cụ thể).",
-          "Chặn gọi `explore` với 1 symbol đơn lẻ (chuyển sang `rem_graph_node`/`callers`/`impact`) và truy vấn >4 từ liệt kê danh sách symbol.",
-          "Bắt buộc `maxSnippetLines: 0` (`--max-snippet-lines 0`) với `semantic` để agent định vị trước rồi mới đọc có chọn lọc.",
+          "Nhắc khi gọi `explore` với 1 symbol đơn lẻ (dùng `rem_graph_node`/`callers`) hoặc liệt kê quá 4 tên (dùng một batch `rem_graph_node`).",
+          "Bỏ `maxSnippetLines` khỏi `semantic` (Cursor và Antigravity thì từ chối) để agent định vị trước rồi mới đọc có chọn lọc.",
         ],
         cta: {
           label: "Xem chi tiết search-method-guard",
@@ -308,7 +311,7 @@ export const HOOKS_DATA: LocalizedProductPage = {
         eyebrow: "LARGE-READ-GUARD",
         title: "Giới hạn lượt đọc file lớn và tự trả về mục lục Markdown.",
         description:
-          "Đọc trọn vẹn file code hoặc tài liệu Markdown dài dễ làm tràn cửa sổ ngữ cảnh của agent. `large-read-guard` chặn `Read` (`read_file`/`view_file` trên Antigravity) khi vượt quá 250 dòng hoặc 25.000 ký tự và hướng dẫn đọc theo lát cắt hợp lý — hoặc nhảy thẳng tới tiêu đề Markdown cần thiết.",
+          "Đọc trọn vẹn file code hoặc tài liệu Markdown dài dễ làm tràn cửa sổ ngữ cảnh của agent. `large-read-guard` can thiệp `Read` (`read_file`/`view_file` trên Antigravity) khi vượt quá 250 dòng hoặc 25.000 ký tự và hướng dẫn đọc theo lát cắt hợp lý — hoặc nhảy thẳng tới tiêu đề Markdown cần thiết.",
         bullets: [
           "Ngưỡng cứng: `LARGE_READ_LINES = 250`, `MAX_READ_SLICE_LINES = 200`, `MAX_READ_CHARS = 25_000` (chống tràn từ bảng rộng hoặc file nén minified).",
           "Với file Markdown (`.md`) vượt ngưỡng, tự gọi `rem-graph node <path> --symbols-only --strict` (giới hạn 1.5s) và nhúng luôn outline tiêu đề vào phản hồi.",
@@ -488,11 +491,11 @@ export const HOOKS_DATA: LocalizedProductPage = {
         eyebrow: "SEARCH-METHOD-GUARD",
         title: "将结构化 grep 与高噪声查询精准引导到 RemGraph 工具。",
         description:
-          "挂载于 `Bash`、`Grep`、`rem_graph_explore` 与 `rem_graph_semantic` 的 `PreToolUse` 阶段。当助手试图在已索引源码树上跑 `rg`/`grep`、用 `cat`/`head`/`tail` 倾倒大文件，或误用 `explore`/`semantic` 时，钩子会直接返回可执行的替代建议，避免白白消耗上下文。",
+          "挂载于 `Bash`、`Grep`、`rem_graph_explore` 与 `rem_graph_semantic` 的 `PreToolUse` 阶段。当助手试图在已索引源码树上跑 `rg`/`grep`、用 `cat`/`head`/`tail` 倾倒大文件，或误用 `explore`/`semantic` 时，钩子会给出唯一应当调用的 RemGraph 命令。Claude Code 与 Codex 照常执行并在结果旁附上提示；Cursor 与 Antigravity 则拒绝该调用。",
         bullets: [
-          "将已索引代码树上的结构化 `rg`/`grep` 重定向至 `rem_graph_search`、`rem_graph_node` 或 `rem_graph_callers`（未索引的 `.md`/`.json`/`.yaml`/`.toml` 及单文件字面搜索照常放行）。",
-          "拦截仅含单个符号名的 `explore` 查询（引导使用 `rem_graph_node`/`callers`/`impact`）及超过 4 词的符号堆砌查询。",
-          "强制 `semantic` 携带 `maxSnippetLines: 0`（`--max-snippet-lines 0`），先定位再按需读取。",
+          "将已索引代码树上的结构化 `rg`/`grep` 引导至 `rem_graph_search`、`rem_graph_node` 或 `rem_graph_callers`（未索引的 `.md`/`.json`/`.yaml`/`.toml` 及单文件字面搜索照常放行）。",
+          "标记仅含单个符号名的 `explore` 查询（改用 `rem_graph_node`/`callers`）及列出超过 4 个名称的查询（改用一次 `rem_graph_node` 批量调用）。",
+          "去除 `semantic` 的 `maxSnippetLines`（Cursor 与 Antigravity 则拒绝），先定位再按需读取。",
         ],
         cta: {
           label: "查看 search-method-guard 详解",

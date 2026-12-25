@@ -136,6 +136,11 @@ pub const NODE_MAX_CHARS_ENV: &str = "REM_GRAPH_NODE_MAX_CHARS";
 /// strictly beneath typical ~10 KB agent-harness inline truncation ceilings.
 pub const DEFAULT_NODE_INLINE_MAX_CHARS: usize = 9_600;
 
+/// Default byte ceiling for a `rem_graph_node` batch of two or more symbols.
+/// The caller asked for each body, so cutting one costs a whole extra request;
+/// this matches the ceiling of `rem_graph_explore` in `full` mode.
+pub const DEFAULT_NODE_BATCH_MAX_CHARS: usize = 24_000;
+
 /// Minimum configurable `rem_graph_node` output ceiling (bytes).
 pub const MIN_NODE_MAX_OUTPUT_CHARS: usize = 2_000;
 
@@ -161,15 +166,18 @@ pub enum NodeMaxCharsOverride {
 /// Resolved output ceilings for all `rem_graph_node` rendering modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeOutputBudget {
-    /// Overall response ceiling for symbol batches, single symbols, file views,
-    /// and Markdown reads (UTF-8 bytes).
+    /// Overall response ceiling for single symbols, file views, and Markdown
+    /// reads (UTF-8 bytes).
     pub max_bytes: usize,
+    /// Response ceiling for a batch of two or more symbols (UTF-8 bytes).
+    pub batch_max_bytes: usize,
     /// Line-numbered slice and symbol-map row ceiling inside a file view (UTF-8 bytes).
     pub slice_max_bytes: usize,
     /// Whether file-mode slices must enforce a byte cap even when
     /// `[node] max_slice_lines = 0`.
     pub byte_bounded: bool,
-    /// Whether 3+ symbol batches smart-fold large (>120-line / >4.8 KB) bodies.
+    /// Whether 3+ symbol batches smart-fold large (>120-line / >4.8 KB) bodies
+    /// when they do not all fit whole.
     pub smart_fold_enabled: bool,
 }
 
@@ -269,14 +277,15 @@ impl NodeConfig {
         match env_override.or(cfg_override) {
             Some(NodeMaxCharsOverride::Unlimited) => NodeOutputBudget {
                 max_bytes: MAX_NODE_MAX_OUTPUT_CHARS,
+                batch_max_bytes: MAX_NODE_MAX_OUTPUT_CHARS,
                 slice_max_bytes: LEGACY_NODE_SLICE_MAX_BYTES,
                 byte_bounded: false,
                 smart_fold_enabled: false,
             },
             other => {
-                let cap = match other {
-                    Some(NodeMaxCharsOverride::Bytes(cap)) => cap,
-                    _ => DEFAULT_NODE_INLINE_MAX_CHARS,
+                let (cap, batch_cap) = match other {
+                    Some(NodeMaxCharsOverride::Bytes(cap)) => (cap, cap),
+                    _ => (DEFAULT_NODE_INLINE_MAX_CHARS, DEFAULT_NODE_BATCH_MAX_CHARS),
                 };
                 let body_cap = cap
                     .saturating_sub(1_000)
@@ -284,6 +293,7 @@ impl NodeConfig {
                     .min(LEGACY_NODE_SLICE_MAX_BYTES);
                 NodeOutputBudget {
                     max_bytes: cap,
+                    batch_max_bytes: batch_cap,
                     slice_max_bytes: body_cap,
                     byte_bounded: true,
                     smart_fold_enabled: cap < MAX_NODE_MAX_OUTPUT_CHARS,

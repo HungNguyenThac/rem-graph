@@ -76,11 +76,65 @@ pub fn semantic_model() -> Option<Arc<Model>> {
     }
 }
 
+/// The model that made the index's embeddings, `None` while it holds none. An
+/// index that records no model was embedded by potion.
+pub fn embedded_by(store: &Store) -> rusqlite::Result<Option<String>> {
+    if !store.has_embeddings()? {
+        return Ok(None);
+    }
+    let recorded = store.embedding_model()?;
+    Ok(Some(
+        recorded.unwrap_or_else(|| rem_graph_embed::POTION.to_string()),
+    ))
+}
+
+/// The loaded model, when its vectors can be compared with the index's: one
+/// index holds one model's embeddings. `None` also when the installed model is
+/// another one; BM25 searches until `rem-graph index` rebuilds with it.
+pub fn index_model(store: &Store) -> Option<Arc<Model>> {
+    let model = semantic_model()?;
+    match embedded_by(store) {
+        Ok(Some(by)) if by != model.id() => {
+            tracing::warn!(
+                index = %by,
+                installed = model.id(),
+                "semantic search on BM25 alone: run `rem-graph index` to embed with the installed model"
+            );
+            None
+        }
+        Ok(_) => Some(model),
+        Err(error) => {
+            tracing::warn!(%error, "semantic search on BM25 alone: cannot tell the index's model");
+            None
+        }
+    }
+}
+
+/// [`index_model`] for a pass about to write embeddings: an index holding none
+/// takes the installed model and records it first.
+fn model_for_pass(store: &Store) -> Option<Arc<Model>> {
+    let model = index_model(store)?;
+    let record = || -> rusqlite::Result<()> {
+        if embedded_by(store)?.is_none() && store.embedding_model()?.as_deref() != Some(model.id())
+        {
+            store.set_embedding_model(model.id())?;
+        }
+        Ok(())
+    };
+    match record() {
+        Ok(()) => Some(model),
+        Err(error) => {
+            tracing::warn!(%error, "semantic pass: cannot record the model, not embedding");
+            None
+        }
+    }
+}
+
 /// Embeds a chunk's text into a vector `.0` wide.
 pub type Embed<'a> = (usize, &'a (dyn Fn(&str) -> Vec<f32> + Sync));
 
-/// Run the pass, embedding with the installed model if there is one. Nothing
-/// with `REM_GRAPH_SEMANTIC=0`.
+/// Run the pass, embedding with the installed model if there is one and the
+/// index is its own or holds no embedding. Nothing with `REM_GRAPH_SEMANTIC=0`.
 ///
 /// `wal_valve_bytes` is for a bulk index, whose connection does not
 /// checkpoint on its own: the pass then folds the log back whenever it passes
@@ -95,7 +149,7 @@ pub fn run_chunk_pass(
     if !semantic_enabled() {
         return ChunkPassOutcome::default();
     }
-    match semantic_model() {
+    match model_for_pass(store) {
         // `max_length=None`, as Semble embeds chunks: only the tokenizer's own
         // truncation applies. A query's `Some(512)` would first cut the text to
         // 512 x median-token-length chars, dropping tokens from chunks that are

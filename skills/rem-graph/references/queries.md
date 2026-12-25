@@ -22,10 +22,10 @@ flows are `flows list` and `flows show <id>`).
     For cross-file sibling batching (e.g., `PageA.tsx#PageA`, `PageB.tsx#PageB`,
     `api.ts#ContractType`), omit the top-level `file` argument (which intersects
     with every entry) and pass `trail: false` when batching 3+ large bodies so
-    more targets fit within the 9,600-character inline-safe cap. When batching
-    3+ targets, fresh bodies over 120 lines (or 4.8 KB) auto-fold to signature +
-    numbered head + omission range + tail so multiple large symbols fit in one
-    turn; single `symbol` calls also stay within the 9,600-byte inline ceiling
+    more targets fit within the 24,000-character batch cap. Bodies come whole
+    when they all fit; otherwise, in a batch of 3+ targets, fresh bodies over
+    120 lines (or 4.8 KB) fold to signature + numbered head + omission range +
+    tail. A single `symbol` call stays within a 9,600-byte inline ceiling
     (closing code fences with exact `file`/`offset`/`limit` continuation; set
     `maxChars: 0`, `REM_GRAPH_NODE_MAX_CHARS=0`, or `[node] max_output_chars = 0`
     for up to 50,000 bytes). Edges between the batch symbols are left out of the

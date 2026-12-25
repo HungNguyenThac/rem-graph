@@ -8,12 +8,23 @@ use serde_json::Value;
 
 #[test]
 fn matches_python_model2vec() {
-    let Some(dir) = common::real_model_dir() else {
-        return;
-    };
-    let model = Model::load(&dir).unwrap();
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/model2vec_parity.json")).unwrap();
+    if let Some(dir) = common::real_model_dir() {
+        check(&dir, include_str!("fixtures/model2vec_parity.json"));
+    }
+}
+
+#[test]
+fn blink_add_on_matches_python_model2vec() {
+    let dir = std::env::var_os("REM_GRAPH_TEST_BLINK_DIR").map(std::path::PathBuf::from);
+    match dir.filter(|d| d.join("model.safetensors").exists()) {
+        Some(dir) => check(&dir, include_str!("fixtures/model2vec_parity_blink.json")),
+        None => eprintln!("skip: blink-code-16M not found (set REM_GRAPH_TEST_BLINK_DIR)"),
+    }
+}
+
+fn check(dir: &std::path::Path, fixture: &str) {
+    let model = Model::load(dir).unwrap();
+    let fixture: Value = serde_json::from_str(fixture).unwrap();
     let ids = |v: &Value| -> Vec<u32> {
         v.as_array()
             .unwrap()

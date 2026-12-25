@@ -60,7 +60,30 @@ fn tool_definitions_cached() -> &'static [Value] {
 /// Mirrors `ToolHandler.getTools()` → the static `tools` array
 /// (`tools.ts:378`, dispatched by the session at `session.ts:197-202`).
 pub fn tool_definitions() -> Value {
-    Value::Array(tool_definitions_cached().to_vec())
+    Value::Array(
+        tool_definitions_cached()
+            .iter()
+            .map(|tool| describe_tool(tool, true))
+            .collect(),
+    )
+}
+
+fn describe_tool(tool: &Value, node_visible: bool) -> Value {
+    let mut definition = tool.clone();
+    if node_visible
+        && matches!(
+            tool["name"].as_str(),
+            Some("rem_graph_search" | "rem_graph_semantic" | "rem_graph_explore")
+        )
+    {
+        let base = tool["description"]
+            .as_str()
+            .expect("embedded tool description");
+        definition["description"] = Value::from(format!(
+            "{base} Missing bodies? rem_graph_node via symbols."
+        ));
+    }
+    definition
 }
 
 /// Short names of the tools served by DEFAULT (`DEFAULT_MCP_TOOLS`,
@@ -136,6 +159,28 @@ fn is_tool_listed(short: &str, allow: Option<&HashSet<String>>, include_flow: bo
     }
 }
 
+/// Presentation only. Forward the session's hints, not the daemon's environment.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ToolHints {
+    pub(crate) node: bool,
+    pub(crate) search: bool,
+    pub(crate) explore: bool,
+}
+
+impl ToolHints {
+    pub const META: &'static str = "rem-graph/toolHints";
+
+    pub fn from_env() -> Self {
+        let allow = tool_allowlist();
+        let listed = |name| is_tool_listed(name, allow.as_ref(), false);
+        Self {
+            node: listed("node"),
+            search: listed("search"),
+            explore: listed("explore"),
+        }
+    }
+}
+
 fn has_declared_flows(paths: &rem_graph_core::IndexPaths) -> bool {
     rem_graph_core::config::Config::load_for_paths(None, paths)
         .ok()
@@ -205,6 +250,7 @@ fn visible_tool_definitions_with_allow(
     options: ToolSurfaceOptions,
 ) -> Value {
     let cached = tool_definitions_cached();
+    let node_visible = is_tool_listed("node", allow, options.include_flow);
     let mut visible = Vec::with_capacity(cached.len());
     for tool in cached {
         let name = tool
@@ -213,7 +259,7 @@ fn visible_tool_definitions_with_allow(
             .map(short_name)
             .unwrap_or("");
         if is_tool_listed(name, allow, options.include_flow) {
-            visible.push(tool.clone());
+            visible.push(describe_tool(tool, node_visible));
         }
     }
     let defs = Value::Array(visible);
@@ -417,7 +463,7 @@ pub(crate) mod tests {
 
     /// The default 5-tool surface (0-flow repo) must stay within the compressed
     /// schema budget (<= 4,600 bytes compact JSON) and keep all three Turn-1
-    /// tools pointing at batched `rem_graph_node(symbols: [...])`.
+    /// tools pointing at the `symbols` batch parameter of `rem_graph_node`.
     ///
     /// Uses the pure internal helper (`allow = None`) so external
     /// `REM_GRAPH_MCP_TOOLS` env settings cannot flake this contract gate.
@@ -442,7 +488,7 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("{name} must be in default surface"));
             let desc = tool["description"].as_str().unwrap();
             assert!(
-                desc.contains("rem_graph_node(symbols: [...])"),
+                desc.contains("Missing bodies? rem_graph_node via symbols"),
                 "{name} description must guide callers to batch rem_graph_node(symbols: [...]): {desc}"
             );
         }

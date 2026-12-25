@@ -12,11 +12,10 @@ pub use filter::{
 };
 
 use crate::config::FlowsConfig;
-use crate::terms::{SaveError, contained, read_regular, revision, words, write_atomic};
+use crate::terms::{SaveError, contained_metadata, read_regular, revision, words, write_atomic};
 use crate::types::NodeKind;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -226,6 +225,26 @@ pub struct Asked<'a> {
     pub words: usize,
 }
 
+impl Asked<'_> {
+    /// `matches` must be the complete `asked_about` result for the same folding mode.
+    /// Any phrase contained in this hit also occurs in the original question.
+    pub fn uniquely_names_flow(&self, matches: &[Asked<'_>], ignore_diacritics: bool) -> bool {
+        let tokens = words(self.phrase, ignore_diacritics);
+        !matches.iter().any(|other| {
+            other.words >= MULTI_WORD_PHRASE_MIN_WORDS
+                && !std::ptr::eq(other.flow, self.flow)
+                && other
+                    .flow
+                    .pretokenized(ignore_diacritics)
+                    .iter()
+                    .any(|phrase| {
+                        phrase.len() >= MULTI_WORD_PHRASE_MIN_WORDS
+                            && tokens.windows(phrase.len()).any(|window| window == phrase)
+                    })
+        })
+    }
+}
+
 /// A declaration left out because it cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
@@ -309,8 +328,55 @@ impl Flows {
         dir: Option<&Path>,
     ) -> Result<Self> {
         let config = config(section)?;
-        let named = dir.is_some() || config.dir.is_some();
-        let path = directory(section, project_root, index_dir, dir)?;
+        let named = dir.or(config.dir.as_deref());
+        Self::read_directory(
+            &config,
+            project_root,
+            index_dir,
+            named,
+            named.is_some(),
+            None,
+        )
+    }
+
+    /// Discover declarations without requiring a configured directory to exist.
+    /// Invalid paths and failures reading an existing directory remain errors.
+    pub fn load_optional(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+    ) -> Result<Self> {
+        Self::load_for_lookup(section, project_root, index_dir, None)
+    }
+
+    /// With an exact ID, return only that declaration on success. On a miss,
+    /// return the full catalog and diagnostics, as for an unfiltered request.
+    pub fn load_for_lookup(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+        id: Option<&str>,
+    ) -> Result<Self> {
+        let config = config(section)?;
+        Self::read_directory(
+            &config,
+            project_root,
+            index_dir,
+            config.dir.as_deref(),
+            false,
+            id,
+        )
+    }
+
+    fn read_directory(
+        config: &FlowsConfig,
+        root: &Path,
+        index: &Path,
+        named: Option<&Path>,
+        required: bool,
+        id: Option<&str>,
+    ) -> Result<Self> {
+        let (path, metadata) = resolve_directory(root, index, named)?;
         let mut out = Self {
             warnings: config
                 .unknown
@@ -319,43 +385,63 @@ impl Flows {
                 .collect(),
             ..Self::default()
         };
-        match path.symlink_metadata() {
+        match metadata {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => bail!("{} is not a directory", path.display()),
-            // Only the default directory may be absent: a named one is meant
-            // to exist.
-            Err(e) if e.kind() == ErrorKind::NotFound && !named => {
+            Err(e) if e.kind() == ErrorKind::NotFound && !required => {
+                // The default directory may be absent. A configured one is
+                // more likely misspelled, so say which.
+                if let Some(dir) = named {
+                    out.warnings
+                        .push(format!("[flows] dir {} does not exist", dir.display()));
+                }
                 out.dir = path;
                 return Ok(out);
             }
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         }
-        let mut names = Vec::new();
-        for entry in
-            std::fs::read_dir(&path).with_context(|| format!("reading {}", path.display()))?
-        {
-            let name = entry?.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".json") {
-                names.push(name);
-            }
-        }
-        names.sort();
-        for name in names {
-            match read_flow(&path.join(&name)) {
-                Ok((flow, rev)) => {
-                    out.revisions.insert(flow.id.clone(), rev);
-                    out.flows.push(flow);
-                }
-                Err(error) => out.problems.push(Problem {
-                    file: name,
-                    message: format!("{error:#}"),
-                }),
-            }
-        }
         out.dir = path;
+        let mut names = Vec::new();
+        let mut target = None;
+        for entry in
+            std::fs::read_dir(&out.dir).with_context(|| format!("reading {}", out.dir.display()))?
+        {
+            let name = entry?.file_name();
+            if let Some(stem) = name.to_string_lossy().strip_suffix(".json") {
+                if Some(stem) == id && name.to_str().is_some() {
+                    target = Some(name);
+                } else {
+                    names.push(name);
+                }
+            }
+        }
+        // Use only actual entries, never join user input to a filesystem path.
+        if let Some(name) = target {
+            out.read_entry(name);
+            if !out.flows.is_empty() {
+                return Ok(out);
+            }
+        }
+        for name in names {
+            out.read_entry(name);
+        }
+        out.problems.sort_unstable_by(|a, b| a.file.cmp(&b.file));
         out.flows.sort_by(|a, b| a.id.cmp(&b.id));
         out.warn();
         Ok(out)
+    }
+
+    fn read_entry(&mut self, name: std::ffi::OsString) {
+        match read_flow(&self.dir.join(&name)) {
+            Ok((flow, rev)) => {
+                self.revisions.insert(flow.id.clone(), rev);
+                self.flows.push(flow);
+            }
+            Err(error) => self.problems.push(Problem {
+                file: name.to_string_lossy().into_owned(),
+                message: format!("{error:#}"),
+            }),
+        }
     }
 
     /// Short-circuit existence check: whether the project declares at least
@@ -371,14 +457,24 @@ impl Flows {
         project_root: &Path,
         index_dir: &Path,
     ) -> bool {
-        let Ok(path) = directory(section, project_root, index_dir, None) else {
+        let Ok(config) = config(section) else {
             return false;
         };
-        has_declared_in_dir(&path, HAS_DECLARED_MAX_DIR_ENTRIES, HAS_DECLARED_MAX_PROBES).0
+        let Ok((path, Ok(meta))) =
+            resolve_directory(project_root, index_dir, config.dir.as_deref())
+        else {
+            return false;
+        };
+        meta.is_dir()
+            && has_declared_in_dir(&path, HAS_DECLARED_MAX_DIR_ENTRIES, HAS_DECLARED_MAX_PROBES).0
     }
 
     pub fn get(&self, id: &str) -> Option<&Flow> {
-        self.flows.iter().find(|flow| flow.id == id)
+        let i = self.flows.partition_point(|flow| flow.id.as_str() < id);
+        self.flows.get(i).filter(|flow| flow.id == id).or_else(|| {
+            // Hand-built catalogs may not follow the loader's sort order.
+            self.flows.iter().find(|flow| flow.id == id)
+        })
     }
 
     /// The flows whose phrases `question` contains as whole, adjacent words,
@@ -422,7 +518,6 @@ impl Flows {
     }
 
     fn warn(&mut self) {
-        let ids: BTreeSet<&str> = self.flows.iter().map(|f| f.id.as_str()).collect();
         for flow in &self.flows {
             for step in &flow.steps {
                 if !ROLES.contains(&step.role.as_str()) {
@@ -435,7 +530,7 @@ impl Flows {
                 }
             }
             for related in &flow.related {
-                if !ids.contains(related.as_str()) {
+                if !self.revisions.contains_key(related) {
                     self.warnings
                         .push(format!("{}: related flow {related:?} not found", flow.id));
                 }
@@ -458,19 +553,32 @@ pub fn directory(
     index_dir: &Path,
     dir: Option<&Path>,
 ) -> Result<PathBuf> {
-    match dir.or(config(section)?.dir.as_deref()) {
-        Some(dir) => contained(project_root, dir, "the flows directory"),
-        None => Ok(index_dir.join(DIR_NAME)),
+    let (path, _) = resolve_directory(
+        project_root,
+        index_dir,
+        dir.or(config(section)?.dir.as_deref()),
+    )?;
+    Ok(path)
+}
+
+fn resolve_directory(
+    project_root: &Path,
+    index_dir: &Path,
+    dir: Option<&Path>,
+) -> Result<(PathBuf, std::io::Result<std::fs::Metadata>)> {
+    match dir {
+        Some(dir) => contained_metadata(project_root, dir, "the flows directory"),
+        None => {
+            let path = index_dir.join(DIR_NAME);
+            let metadata = path.symlink_metadata();
+            Ok((path, metadata))
+        }
     }
 }
 
 /// Bounded directory probe shared by [`Flows::has_declared`] and unit tests.
 /// Returns `(found_valid_flow, json_files_probed)`.
 fn has_declared_in_dir(path: &Path, max_entries: usize, max_probes: usize) -> (bool, usize) {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_dir() => {}
-        _ => return (false, 0),
-    }
     let Ok(entries) = std::fs::read_dir(path) else {
         return (false, 0);
     };
@@ -636,6 +744,29 @@ mod tests {
     }
 
     #[test]
+    fn flow_phrase_uniqueness_checks_shorter_aliases_of_other_matches() {
+        let mut a = parse(ENROLL, "enroll").unwrap();
+        a.set_phrases(vec!["đăng ký học".into(), "ký học".into()]);
+        let mut b = a.clone();
+        b.id = "other".into();
+        b.set_phrases(vec![
+            "dang ky".into(),
+            "học".into(),
+            "pay tuition fees now".into(),
+        ]);
+        let flows = Flows {
+            flows: vec![a, b],
+            ..Flows::default()
+        };
+        for bare in [false, true] {
+            let hits = flows.asked_about("đăng ký học and pay tuition fees now", bare);
+            assert_eq!(hits[0].phrase, "pay tuition fees now");
+            assert!(hits[0].uniquely_names_flow(&hits, bare));
+            assert_eq!(hits[1].uniquely_names_flow(&hits, bare), !bare);
+        }
+    }
+
+    #[test]
     fn every_flow_a_question_names_is_found() {
         let flow = |id: &str, phrases: &[&str]| {
             let mut flow = parse(ENROLL, "enroll").unwrap();
@@ -678,6 +809,48 @@ mod tests {
     }
 
     #[test]
+    fn flow_lookup_reloads_exact_ids_and_preserves_miss_diagnostics() {
+        let root = std::env::temp_dir().join(format!("cg-lookup-{}", std::process::id()));
+        let dir = root.join(DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lookup = |id| Flows::load_for_lookup(None, &root, &root, Some(id)).unwrap();
+        std::fs::write(dir.join("enroll.json"), ENROLL).unwrap();
+        std::fs::write(
+            dir.join("enroll-a.json"),
+            ENROLL.replace("enroll", "enroll-a"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("zzz.json"), "{").unwrap();
+        std::fs::write(dir.join("aaa.json"), ENROLL).unwrap();
+        let one = lookup("enroll");
+        assert_eq!(one.flows.len(), 1);
+        assert!(one.problems.is_empty());
+        assert_eq!(one.get("enroll").unwrap().title, "Enroll");
+        for id in ["aaa", "zzz", "ENROLL", "../enroll"] {
+            let mut all = lookup(id);
+            assert_eq!(all.flows.len(), 2);
+            assert_eq!(all.flows[0].id, "enroll");
+            assert_eq!(all.flows[1].id, "enroll-a");
+            assert!(all.get(id).is_none());
+            assert_eq!(
+                all.problems
+                    .iter()
+                    .map(|p| p.file.as_str())
+                    .collect::<Vec<_>>(),
+                ["aaa.json", "zzz.json"]
+            );
+            all.flows.reverse();
+            assert!(all.get("enroll").is_some());
+        }
+        std::fs::write(dir.join("enroll.json"), "{").unwrap();
+        let changed = lookup("enroll");
+        assert!(changed.get("enroll").is_none());
+        assert!(changed.get("enroll-a").is_some());
+        assert_eq!(changed.problems.len(), 3);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_bad_file_leaves_the_others_loaded() {
         let root = std::env::temp_dir().join(format!("cg-flows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -689,7 +862,20 @@ mod tests {
         assert!(load(Some("docs/flows")).is_err(), "a named one must exist");
         assert!(load(Some("../flows")).is_err());
 
+        let section: toml::Value =
+            toml::Value::Table(toml::from_str("dir = 'docs/flows'").unwrap());
         let dir = root.join("docs/flows");
+        assert!(Flows::load(Some(&section), &root, &index, None).is_err());
+        let optional = || Flows::load_optional(Some(&section), &root, &index);
+        let missing = optional().unwrap();
+        assert!(missing.flows.is_empty());
+        assert_eq!(missing.warnings, ["[flows] dir docs/flows does not exist"]);
+        let default = Flows::load_optional(None, &root, &index).unwrap();
+        assert!(default.warnings.is_empty(), "{:?}", default.warnings);
+        assert!(!dir.exists());
+        std::fs::write(root.join("docs"), "not a directory").unwrap();
+        assert!(optional().is_err());
+        std::fs::remove_file(root.join("docs")).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("enroll.json"), ENROLL).unwrap();
         std::fs::write(dir.join("broken.json"), "{").unwrap();
@@ -701,8 +887,6 @@ mod tests {
         // The unknown role and the missing related flow.
         assert_eq!(flows.warnings.len(), 2, "{:?}", flows.warnings);
 
-        let section: toml::Value =
-            toml::Value::Table(toml::from_str("dir = 'docs/flows'").unwrap());
         let flows = Flows::load(Some(&section), &root, &index, None).unwrap();
         assert!(flows.get("enroll").is_some());
         let _ = std::fs::remove_dir_all(&root);

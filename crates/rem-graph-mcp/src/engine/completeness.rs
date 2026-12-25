@@ -51,6 +51,7 @@ pub(super) fn is_index_healthy_for_completeness(
 ///   remain allowed because `resolve_flow` verified their existence on disk).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn flow_verified_footer(
+    node_visible: bool,
     store: &Store,
     project_root: &Path,
     max_file_size: u64,
@@ -65,8 +66,13 @@ pub(super) fn flow_verified_footer(
         return None;
     }
     let total = flow.steps.len();
+    let hint = if node_visible {
+        " — call rem_graph_node only if you need implementation details inside a step"
+    } else {
+        ""
+    };
     let footer = format!(
-        "\n\n[flow verified: {total}/{total} steps resolved against current index (0 stale). File paths & symbol names above are exact — call rem_graph_node only if you need implementation details inside a step.]"
+        "\n\n[flow verified: {total}/{total} steps resolved against current index (0 stale). File paths & symbol names above are exact{hint}.]"
     );
     if rendered_len.saturating_add(footer.len()) > max_output_bytes {
         return None;

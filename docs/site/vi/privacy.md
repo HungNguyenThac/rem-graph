@@ -29,7 +29,7 @@ Khi bạn chủ động gọi `rem-graph node` / `rem_graph_node` để đọc m
 | `%USERPROFILE%\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`, hoặc tệp đặt trong `REM_GRAPH_PS_PROFILE`                                                             | Một dòng nạp script PowerShell completion                                                                                                                                                                                             | `rem-graph completions powershell --install`                                                                |
 | Thư mục trạng thái người dùng: `$XDG_STATE_HOME/rem-graph/`, mặc định `~/.local/state/rem-graph/`; `%LOCALAPPDATA%\rem-graph\` trên Windows                                         | Một tệp nhỏ cho mỗi MCP server đang chạy để `rem-graph mcp list` và `rem-graph http list` tìm thấy, cùng tệp log cho mỗi HTTP server chạy với `--detach`                                                                              | `serve --mcp` và `serve --http`. Tệp đăng ký được dọn khi server thoát; tệp log giữ lại cho tới khi bạn xóa |
 | Thư mục tạm của hệ thống                                                                                                                                                            | Socket của tiến trình nền, chỉ dùng khi hệ thống tệp không hỗ trợ socket trong `.rem-graph/daemons/`                                                                                                                                  | tiến trình nền                                                                                              |
-| `${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/`, `%LOCALAPPDATA%\rem-graph\models\` trên Windows, hoặc `REM_GRAPH_MODEL_PATH`                                              | Mô hình `potion-code-16M-v2` cho tìm kiếm ngữ nghĩa                                                                                                                                                                                   | script cài đặt, trừ khi đặt `REM_GRAPH_NO_MODEL=1`                                                          |
+| `${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/`, `%LOCALAPPDATA%\rem-graph\models\` trên Windows, hoặc `REM_GRAPH_MODEL_PATH`                                              | Mô hình `potion-code-16M-v2` cho tìm kiếm ngữ nghĩa, và `blink-code-16M` nếu bạn yêu cầu                                                                                                                                              | script cài đặt, trừ khi đặt `REM_GRAPH_NO_MODEL=1`                                                          |
 
 Trên ổ đĩa Windows truy cập từ WSL, thư mục trong dự án là `.rem-graph-wsl/` thay vì `.rem-graph/`, và `REM_GRAPH_DIR` cho phép chọn tên khác.
 
@@ -37,11 +37,11 @@ Làm theo mục [Gỡ cài đặt](guide/install.md#gỡ-cài-đặt) để xóa
 
 ## Những gì kết nối mạng
 
-| Hành động                                       | Kết nối tới                                                                                              |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Lập index, `sync`, mọi truy vấn và mọi tool MCP | không kết nối mạng                                                                                       |
-| Script cài đặt                                  | GitHub, để tải bản phát hành                                                                             |
-| Script cài đặt                                  | Hugging Face, để tải mô hình (bỏ qua nếu đặt `REM_GRAPH_NO_MODEL=1` hoặc đã có bản đã xác minh trên máy) |
+| Hành động                                       | Kết nối tới                                                                                                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lập index, `sync`, mọi truy vấn và mọi tool MCP | không kết nối mạng                                                                                                                                      |
+| Script cài đặt                                  | GitHub, để tải bản phát hành                                                                                                                            |
+| Script cài đặt                                  | Hugging Face, để tải mô hình, và gói thêm Blink khi đặt `REM_GRAPH_BLINK=1` (bỏ qua nếu đặt `REM_GRAPH_NO_MODEL=1` hoặc đã có bản đã xác minh trên máy) |
 
 ## Những gì lắng nghe kết nối
 

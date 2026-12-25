@@ -33,6 +33,7 @@ use rem_graph_graph::segments::extract_segment_search_words;
 use rem_graph_store::Store;
 use serde_json::Value;
 
+mod caller_rows;
 mod completeness;
 mod explore_dir;
 mod explore_skeleton;
@@ -67,11 +68,12 @@ use crate::query_paths::{
 /// list a single hop); the MCP tools call them with no depth override.
 const CALL_DEPTH: usize = 1;
 
-/// A query's embedding, or none without a model (it loads on the first query
-/// that needs it; a broken one counts as none): the search then runs on BM25
-/// and Semble's ranking alone.
-fn query_embedding(query: &str) -> Vec<f32> {
-    rem_graph_watch::chunks::semantic_model().map_or_else(Vec::new, |model| {
+/// A query's embedding, or none without the index's model (it loads on the
+/// first query that needs it; a broken one, or another model than the one that
+/// embedded the index, counts as none): the search then runs on BM25 and
+/// Semble's ranking alone.
+fn query_embedding(store: &Store, query: &str) -> Vec<f32> {
+    rem_graph_watch::chunks::index_model(store).map_or_else(Vec::new, |model| {
         model
             .encode(query, Some(rem_graph_embed::QUERY_MAX_TOKENS))
             .to_vec()
@@ -176,6 +178,7 @@ const SIG_EDGE_KINDS: [EdgeKind; 3] = [EdgeKind::References, EdgeKind::TypeOf, E
 /// Holds one request-scoped project store. Its retained shared lease remains
 /// live until the request has produced its final result.
 pub struct RemGraphEngine {
+    hints: crate::schemas::ToolHints,
     store: Store,
     project_root: PathBuf,
     /// Canonicalized `project_root` computed once on open so per-request
@@ -234,6 +237,13 @@ impl RemGraphEngine {
     /// directory). An unsafe or aliased
     /// configured root errors here rather than opening a reconstructed path.
     pub fn open(project_root: &Path) -> anyhow::Result<Self> {
+        Self::open_with_hints(project_root, crate::schemas::ToolHints::from_env())
+    }
+
+    pub(crate) fn open_with_hints(
+        project_root: &Path,
+        hints: crate::schemas::ToolHints,
+    ) -> anyhow::Result<Self> {
         let paths = rem_graph_core::IndexPaths::resolve(
             project_root,
             std::env::var(rem_graph_core::brand::ENV_DIR)
@@ -264,6 +274,7 @@ impl RemGraphEngine {
             headed_flows: RefCell::new(Vec::new()),
             index_dir: paths.current_root().to_path_buf(),
             semantic_root: true,
+            hints,
         })
     }
 
@@ -395,7 +406,7 @@ impl RemGraphEngine {
                 &self.store,
                 &search,
                 &names,
-                &query_embedding,
+                &|q| query_embedding(&self.store, q),
                 &|path, start, end| self.project_source(path).verified_span(start, end),
             )
         } else {
@@ -466,7 +477,7 @@ impl RemGraphEngine {
             return None;
         }
         let source = crate::semantic::chunk_source(&self.store)?;
-        let query_vec = query_embedding(query);
+        let query_vec = query_embedding(&self.store, query);
         let ranked =
             rem_graph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
                 self.project_source(&c.meta.file_path)
@@ -514,9 +525,14 @@ impl RemGraphEngine {
         let searched = terms.apply(query.trim());
         let Some(ranked) = self.top_chunks(&searched, top_k) else {
             let mut message = "Semantic search is unavailable: it is off (REM_GRAPH_SEMANTIC=0), \
-                               or this index has no chunks yet (run `rem-graph sync`). Use \
-                               rem_graph_explore or rem_graph_search instead."
+                               or this index has no chunks yet (run `rem-graph sync`)."
                 .to_string();
+            message.push_str(match (self.hints.explore, self.hints.search) {
+                (true, true) => " Use rem_graph_explore or rem_graph_search instead.",
+                (true, false) => " Use rem_graph_explore instead.",
+                (false, true) => " Use rem_graph_search instead.",
+                (false, false) => " Use `rg` instead.",
+            });
             // The question alone may still name a flow.
             if let Some(flows) = &flows {
                 self.flow_mentions(flows, &[], Some(query.trim()), |mentions| {
@@ -914,12 +930,25 @@ impl RemGraphEngine {
             return Ok(ToolResult::error("Pass either `id` or `query`, not both"));
         }
 
-        let flows = Flows::load(
+        let flows = Flows::load_for_lookup(
             self.config.flows.as_ref(),
             &self.project_root,
             &self.index_dir,
-            None,
+            id,
         )?;
+        let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
+        if flows.flows.is_empty() {
+            let text = if !flows.problems.is_empty() {
+                crate::flows::render_unreadable_flows(&flows)
+            } else {
+                crate::flows::render_no_flows(&flows, self.hints)
+            };
+            return Ok(if id.is_some() || active_query.is_some() {
+                ToolResult::not_found_text(text)
+            } else {
+                ToolResult::text(text)
+            });
+        }
 
         if let Some(id) = id {
             let Some(flow) = flows.get(id) else {
@@ -932,6 +961,7 @@ impl RemGraphEngine {
             let mut rendered = crate::flows::render(flow, &resolutions, view, &[]);
             let watch_health = self.request_watch_health.borrow();
             if let Some(footer) = completeness::flow_verified_footer(
+                self.hints.node,
                 &self.store,
                 &self.project_root,
                 self.config.indexing.max_file_size,
@@ -947,22 +977,12 @@ impl RemGraphEngine {
             return Ok(ToolResult::text(truncate_output(&rendered)));
         }
 
-        let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
-        if flows.flows.is_empty() {
-            let text = crate::flows::render_no_declared_flows(&flows);
-            return Ok(if active_query.is_some() {
-                ToolResult::not_found_text(text)
-            } else {
-                ToolResult::text(text)
-            });
-        }
-
         if let Some(q) = active_query {
             let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
             let scored = flows.filter_scored(q, bare);
             if scored.is_empty() {
                 return Ok(ToolResult::not_found_text(
-                    crate::flows::render_no_flow_matches(q, &flows),
+                    crate::flows::render_no_flow_matches(q, &flows, self.hints),
                 ));
             }
             if rem_graph_core::flows::is_clear_top_flow(&scored) {
@@ -1005,6 +1025,7 @@ impl RemGraphEngine {
                 let body_budget = crate::flows::flow_inline_body_budget(&tail);
                 let watch_health = self.request_watch_health.borrow();
                 if let Some(footer) = completeness::flow_verified_footer(
+                    self.hints.node,
                     &self.store,
                     &self.project_root,
                     self.config.indexing.max_file_size,
@@ -1021,18 +1042,22 @@ impl RemGraphEngine {
                     crate::flows::render_flow_inline_with_tail(&rendered, &tail),
                 ));
             }
-            let selected: Vec<&rem_graph_core::flows::Flow> =
-                scored.iter().map(|hit| hit.flow).collect();
+            let mut slots = [scored[0].flow; crate::flows::SHOWN_FLOWS];
+            let shown = scored.len().min(slots.len());
+            let selected = &mut slots[..shown];
+            for (slot, hit) in selected.iter_mut().zip(&scored) {
+                *slot = hit.flow;
+            }
             let all_statuses = crate::flows::resolve_flows_status_batch(
                 &self.store,
                 &self.project_root,
-                &selected,
+                selected,
             )?;
             return Ok(ToolResult::text(crate::flows::render_flow_list(
                 &flows,
-                &selected,
+                selected,
                 &all_statuses,
-                Some(q),
+                Some((q, scored.len())),
             )));
         }
 
@@ -1069,13 +1094,27 @@ impl RemGraphEngine {
         if symbols.is_empty() && question.is_none() {
             return None;
         }
-        let loaded = self.answer_flows.borrow_mut().take();
-        let flows = loaded.unwrap_or_else(|| self.load_flows())?;
-        let symbols: Vec<&Node> = symbols.iter().collect();
         let headed = std::mem::take(&mut *self.headed_flows.borrow_mut());
+        let remaining = crate::flows::SHOWN_FLOWS.saturating_sub(headed.len());
+        if remaining == 0 {
+            return None;
+        }
+        let loaded = self.answer_flows.borrow_mut().take();
+        let mut flows = loaded.unwrap_or_else(|| self.load_flows())?;
+        // This is the last use of the request's declarations. Exclude opened
+        // flows before matching symbols or reading their definitions again.
+        if !headed.is_empty() {
+            flows.flows.retain(|flow| !headed.contains(&flow.id));
+        }
+        if flows.flows.is_empty() {
+            return None;
+        }
+        let symbols: Vec<&Node> = symbols.iter().collect();
         let mut section = None;
         self.flow_mentions(&flows, &symbols, question.as_deref(), |mut mentions| {
-            mentions.retain(|mention| !headed.contains(&mention.flow.id));
+            if !headed.is_empty() {
+                mentions.truncate(remaining);
+            }
             section = crate::flows::section(&mentions);
         });
         section
@@ -1102,24 +1141,50 @@ impl RemGraphEngine {
     /// [`crate::flows::head_block`]). Extra, like a label: a failure is warned
     /// about and never costs the answer.
     fn flow_block(&self, question: &str, room: usize) -> Option<String> {
+        use crate::flows::Opening;
         let flows = self.load_flows();
         let block = flows.as_ref().and_then(|flows| {
             let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
-            let asked = flows.asked_about(question, bare);
-            let mut named = Vec::new();
-            for asked in crate::flows::headed(&asked) {
-                match crate::flows::resolve_flow(&self.store, &self.project_root, asked.flow) {
-                    Ok(resolutions) => named.push((*asked, resolutions)),
-                    Err(error) => tracing::warn!("flow {} not shown: {error:#}", asked.flow.id),
-                }
-            }
-            self.headed_flows
-                .borrow_mut()
-                .extend(named.iter().map(|(asked, _)| asked.flow.id.clone()));
-            crate::flows::head_block(&named, room, &|file| {
+            let opening = crate::flows::explore_opening(flows, question, bare)?;
+            let stale = |file: &str| {
                 let source = self.project_source(file);
                 source.content.is_none() || source.is_possibly_drifted()
-            })
+            };
+            let mut shown = self.headed_flows.borrow_mut();
+            match opening {
+                Opening::Named { hits, complete } => {
+                    let selected: Vec<_> = hits.iter().map(|hit| hit.flow).collect();
+                    let resolved = crate::flows::resolve_flows_batch(
+                        &self.store,
+                        &self.project_root,
+                        &selected,
+                    )
+                    .inspect_err(|error| tracing::warn!("flows not shown: {error:#}"))
+                    .ok()?;
+                    let entries: Vec<_> = hits.into_iter().zip(resolved).collect();
+                    let block = crate::flows::head_block(&entries, room, &stale)?;
+                    shown.extend(selected.iter().map(|flow| flow.id.clone()));
+                    // All phrase hits are already visible. Only symbols can add a closing flow.
+                    if complete {
+                        self.answer_question.borrow_mut().take();
+                    }
+                    Some(block)
+                }
+                Opening::Candidates(scored) => {
+                    crate::flows::ranked_candidates(&scored, room, &mut shown)
+                }
+                Opening::Outline(flow) => {
+                    let resolutions =
+                        crate::flows::resolve_flow(&self.store, &self.project_root, flow)
+                            .inspect_err(|error| {
+                                tracing::warn!("flow {} not shown: {error:#}", flow.id)
+                            })
+                            .ok()?;
+                    let block = crate::flows::ranked_outline(flow, &resolutions, room, &stale)?;
+                    shown.push(flow.id.clone());
+                    Some(block)
+                }
+            }
         });
         self.answer_flows.replace(Some(flows));
         block
@@ -1272,6 +1337,9 @@ impl RemGraphEngine {
                 rendered = format!("{note}\n\n{rendered}");
             }
         }
+        if !self.hints.node {
+            return Ok(ToolResult::text(truncate_output(&rendered)));
+        }
         let refs: Vec<&Node> = nodes.iter().collect();
         let hints = search::disambiguate_batch_hints(&self.store, &refs, 4);
         if hints.len() >= 2 {
@@ -1300,6 +1368,18 @@ impl RemGraphEngine {
         self.handle_call_direction(args, CallDir::Callees)
     }
 
+    fn missing_symbol(&self, symbol: &str) -> ToolResult {
+        let mut message = format!("Symbol \"{symbol}\" not found in the codebase.");
+        if self.hints.search {
+            message.push_str(&format!(
+                " Use rem_graph_search with query \"{symbol}\" to find fuzzy matches."
+            ));
+        } else {
+            message.push_str(" Check the spelling or use `rg`.");
+        }
+        ToolResult::error(message)
+    }
+
     fn handle_call_direction(&self, args: &Value, dir: CallDir) -> anyhow::Result<ToolResult> {
         let symbol = match require_string(args, "symbol") {
             Ok(s) => s,
@@ -1321,9 +1401,7 @@ impl RemGraphEngine {
 
         let all_matches = self.find_all_symbols(&symbol)?;
         if all_matches.nodes.is_empty() {
-            return Ok(ToolResult::error(format!(
-                "Symbol \"{symbol}\" not found in the codebase. Use rem_graph_search with query \"{symbol}\" to find fuzzy matches."
-            )));
+            return Ok(self.missing_symbol(&symbol));
         }
         let grouped = group_definitions(&all_matches.nodes, file_filter);
         let filter_note = if grouped.filtered_out {
@@ -1337,6 +1415,7 @@ impl RemGraphEngine {
         let traverser = GraphTraverser::new(&self.store);
         struct PartitionedRelated {
             actual: Vec<Node>,
+            actual_edges: Vec<rem_graph_core::types::Edge>,
             import_only: Vec<Node>,
             import_only_files: usize,
             import_only_file_paths: Vec<String>,
@@ -1360,6 +1439,7 @@ impl RemGraphEngine {
                     self.mark_answer_files(&related);
                     return Ok(PartitionedRelated {
                         actual: related,
+                        actual_edges: Vec::new(),
                         import_only: Vec::new(),
                         import_only_files: 0,
                         import_only_file_paths: Vec::new(),
@@ -1392,6 +1472,7 @@ impl RemGraphEngine {
                 };
                 Ok(PartitionedRelated {
                     actual: part.actual,
+                    actual_edges: part.actual_edges,
                     import_only: part.import_only,
                     import_only_files,
                     import_only_file_paths,
@@ -1402,7 +1483,7 @@ impl RemGraphEngine {
                 String::new()
             } else {
                 format!(
-                    "\n\n> {count} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact` for import dependents).",
+                    "\n\n> {count} import-only file{} omitted (pass `includeImports: true`).",
                     plural(count)
                 )
             }
@@ -1527,15 +1608,33 @@ impl RemGraphEngine {
             } else {
                 String::new()
             };
-            let mut formatted = format!(
-                "{}{}{}{}{}{}",
-                format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown]),
+            let tail = format!(
+                "{}{}{}{}{}",
                 cut.as_deref().unwrap_or_default(),
                 imp_tail,
                 note,
                 filter_note,
                 godot.annotation(false)
             );
+            let mut formatted = match dir {
+                CallDir::Callers => {
+                    let mut list = format!("## {title} of {symbol}\n\n");
+                    if !caller_rows::append(
+                        &mut list,
+                        &part.actual[..shown],
+                        &part.actual_edges,
+                        true,
+                        !tail.is_empty(),
+                    ) {
+                        return Ok(ToolResult::text(list));
+                    }
+                    list
+                }
+                CallDir::Callees => {
+                    format_node_list(&format!("{title} of {symbol}"), &part.actual[..shown])
+                }
+            };
+            formatted.push_str(&tail);
             let truncated_by_limit =
                 part.actual.len() > limit || (include_imports && part.import_only.len() > limit);
             if let Some(footer) = completeness::callers_completeness_footer(
@@ -1551,13 +1650,13 @@ impl RemGraphEngine {
             ) {
                 formatted.push_str(&footer);
             }
-            return Ok(ToolResult::text(truncate_output(&formatted)));
+            return Ok(ToolResult::text(caller_rows::finish(formatted, dir)));
         }
 
-        let mut lines = vec![format!(
+        let mut formatted = format!(
             "**{title} of {symbol} — {} distinct definitions (narrow with `file`)**",
             grouped.groups.len()
-        )];
+        );
         let mut any_actual = false;
         let mut any_truncated = false;
         let track_footer = matches!(dir, CallDir::Callers)
@@ -1566,16 +1665,15 @@ impl RemGraphEngine {
             && completeness::is_index_healthy_for_completeness(&self.store, watch_health.as_ref());
         let mut unique_actual_ids: HashSet<String> = HashSet::new();
         let mut unique_import_only_files: HashSet<String> = HashSet::new();
-        for group in &grouped.groups {
+        for (index, group) in grouped.groups.iter().enumerate() {
             let head = &group[0];
             let location = if head.start_line == 0 {
                 String::new()
             } else {
                 format!(":{}", head.start_line)
             };
-            lines.push(String::new());
-            lines.push(format!(
-                "### {} ({}) — {}{}",
+            formatted.push_str(&format!(
+                "\n\n### {} ({}) — {}{}\n",
                 head.qualified_name,
                 head.kind.as_str(),
                 head.file_path,
@@ -1593,10 +1691,10 @@ impl RemGraphEngine {
                 unique_import_only_files.extend(part.import_only_file_paths);
             }
             if part.actual.is_empty() && (!include_imports || part.import_only.is_empty()) {
-                lines.push(format!("- (no {label})"));
+                formatted.push_str(&format!("- (no {label})"));
                 if !include_imports && part.import_only_files > 0 {
-                    lines.push(format!(
-                        "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                    formatted.push_str(&format!(
+                        "\n> {} import-only file{} omitted (pass `includeImports: true`).",
                         part.import_only_files,
                         plural(part.import_only_files)
                     ));
@@ -1604,16 +1702,43 @@ impl RemGraphEngine {
                 continue;
             }
             if part.actual.is_empty() {
-                lines.push(format!("- (no direct {label})"));
+                formatted.push_str(&format!("- (no direct {label})"));
+            } else if matches!(dir, CallDir::Callers) {
+                let legend = !any_actual;
+                any_actual = true;
+                let shown = part.actual.len().min(limit);
+                let has_tail = index + 1 < grouped.groups.len()
+                    || shown < part.actual.len()
+                    || part.import_only_files > 0
+                    || !filter_note.is_empty()
+                    || !godot.annotation(false).is_empty();
+                if !caller_rows::append(
+                    &mut formatted,
+                    &part.actual[..shown],
+                    &part.actual_edges,
+                    legend,
+                    has_tail,
+                ) {
+                    return Ok(ToolResult::text(formatted));
+                }
+                if shown < part.actual.len() {
+                    formatted.push_str(&format!(
+                        "\n> Showing {shown} of {} callers; pass `limit` (up to 100) to widen.",
+                        part.actual.len()
+                    ));
+                }
             } else {
                 any_actual = true;
-                for node in part.actual.iter().take(limit) {
+                for (i, node) in part.actual.iter().take(limit).enumerate() {
+                    if i > 0 {
+                        formatted.push('\n');
+                    }
                     let location = if node.start_line == 0 {
                         String::new()
                     } else {
                         format!(":{}", node.start_line)
                     };
-                    lines.push(format!(
+                    formatted.push_str(&format!(
                         "- {} ({}) - {}{}",
                         node.name,
                         node.kind.as_str(),
@@ -1622,31 +1747,27 @@ impl RemGraphEngine {
                     ));
                 }
                 if part.actual.len() > limit {
-                    lines.push(format!(
-                        "- … +{} more (pass `limit` to widen)",
+                    formatted.push_str(&format!(
+                        "\n- … +{} more (pass `limit` to widen)",
                         part.actual.len() - limit
                     ));
                 }
             }
             if include_imports && !part.import_only.is_empty() {
-                lines.push(format_import_only_section(
-                    "#### Import-only",
+                formatted.push_str(&format_import_only_section(
+                    "\n#### Import-only",
                     &part.import_only,
                 ));
             } else if !include_imports && part.import_only_files > 0 {
-                lines.push(format!(
-                    "> {} import-only file{} omitted (pass `includeImports: true` or use `rem_graph_impact`).",
+                formatted.push_str(&format!(
+                    "\n> {} import-only file{} omitted (pass `includeImports: true`).",
                     part.import_only_files,
                     plural(part.import_only_files)
                 ));
             }
         }
-        let mut formatted = format!(
-            "{}{}{}",
-            lines.join("\n"),
-            filter_note,
-            godot.annotation(!any_actual)
-        );
+        formatted.push_str(&filter_note);
+        formatted.push_str(&godot.annotation(!any_actual));
         if track_footer
             && !any_truncated
             && let Some(footer) = completeness::callers_completeness_footer(
@@ -1663,7 +1784,7 @@ impl RemGraphEngine {
         {
             formatted.push_str(&footer);
         }
-        Ok(ToolResult::text(truncate_output(&formatted)))
+        Ok(ToolResult::text(caller_rows::finish(formatted, dir)))
     }
 
     // === rem_graph_impact ================================================
@@ -1684,9 +1805,7 @@ impl RemGraphEngine {
 
         let all_matches = self.find_all_symbols(&symbol)?;
         if all_matches.nodes.is_empty() {
-            return Ok(ToolResult::error(format!(
-                "Symbol \"{symbol}\" not found in the codebase. Use rem_graph_search with query \"{symbol}\" to find fuzzy matches."
-            )));
+            return Ok(self.missing_symbol(&symbol));
         }
         let grouped = group_definitions(&all_matches.nodes, file_filter);
         let filter_note = if grouped.filtered_out {
@@ -1943,7 +2062,8 @@ impl RemGraphEngine {
         // respecting `budget.max_bytes`.
         let max_bytes = budget.max_bytes;
         if effective.len() > SINGLE_OVERLOAD_CAP {
-            let locator = format_overload_locator(symbol, &effective, OVERLOAD_LIST_CAP);
+            let locator =
+                format_overload_locator(symbol, &effective, OVERLOAD_LIST_CAP, self.hints.search);
             return Ok(ToolResult::text(cut_to_byte_budget(
                 &locator,
                 max_bytes,
@@ -3086,12 +3206,24 @@ impl RemGraphEngine {
                 .chain(stale_term_lines)
                 .map(|l| format!("\n{l}"))
                 .collect();
-            let flows = flow_block
+            let mut flows = flow_block
                 .map(|block| format!("\n\n{block}"))
                 .unwrap_or_default();
-            return Ok(ToolResult::text(format!(
-                "No relevant code found for \"{query}\"{miss_note}{explanation}{applied}{flows}"
-            )));
+            let mut message =
+                format!("No relevant code found for \"{query}\"{miss_note}{explanation}{applied}");
+            if is_skeleton || asked_max_chars.is_some() {
+                if let Some(section) = self.take_flow_section()
+                    && let Some(section) = fit_flow_section(&section, max_chars / 5)
+                {
+                    flows.push_str("\n\n");
+                    flows.push_str(&section);
+                }
+                let room = max_chars.saturating_sub(flows.len());
+                if message.len() > room {
+                    message = cut_to_byte_budget(&message, room, "...");
+                }
+            }
+            return Ok(ToolResult::text(message + &flows));
         }
 
         let leading = subgraph.exact_ids.iter().chain(&subgraph.roots);
@@ -3271,6 +3403,7 @@ impl RemGraphEngine {
                 file_order.len(),
                 file_ceiling,
                 indexed_file_count,
+                self.hints.node,
             ));
 
         for (file_index, file_path) in file_order.iter().enumerate() {
@@ -3524,6 +3657,7 @@ impl RemGraphEngine {
             &completeness_note,
             any_file_trimmed,
             indexed_file_count,
+            self.hints.node,
         ));
 
         // Final ABSOLUTE inline ceiling — cut at a `#### ` file-section boundary
@@ -5560,12 +5694,17 @@ impl RemGraphEngine {
         ];
         out.extend(notes);
         out.push(String::new());
-        let note = if include_source {
-            "> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore or rem_graph_node on a candidate; source for the sites above is included below."
+        let source = if include_source {
+            "; source for the sites above is included below"
         } else {
-            "> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore or rem_graph_node on a candidate."
+            ""
         };
-        out.push(note.to_string());
+        let node = if self.hints.node {
+            " or rem_graph_node"
+        } else {
+            ""
+        };
+        out.push(format!("> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore{node} on a candidate{source}."));
         out.push(String::new());
         Ok(Some(out.join("\n")))
     }
@@ -7603,7 +7742,16 @@ const COMPLETENESS_RULE: &str = "---";
 /// hides only from the budget its file has spare (#2057), the tail marker after
 /// a dropped or windowed cluster names nothing, and a dropped file appears only
 /// in the pointer list. Upstream's wording claims the markers name them all.
-const TRIMMED_NOTE: &str = "> Some file sections were trimmed for size. Gap markers name elided symbols as `name (file:line)` only where room allowed, and the file header prefers them — run another `rem_graph_explore` (or `rem_graph_node`) for their source.";
+fn trimmed_note(node_visible: bool) -> String {
+    let node = if node_visible {
+        " (or `rem_graph_node`)"
+    } else {
+        ""
+    };
+    format!(
+        "> Some file sections were trimmed for size. Gap markers name elided symbols as `name (file:line)` only where room allowed, and the file header prefers them — run another `rem_graph_explore`{node} for their source."
+    )
+}
 
 /// One symbol a file section set out to deliver: a cluster member, or a node
 /// of a section that renders no source (#2077). Completeness is judged against
@@ -7721,7 +7869,7 @@ fn complete_source_note(files: &str) -> String {
     )
 }
 
-/// Never "name what was elided", as upstream says: see [`TRIMMED_NOTE`].
+/// Never "name what was elided", as upstream says: see [`trimmed_note`].
 const TRIMMED_NOTE_WHAT: &str = "gap markers and headers name what room allowed";
 const TRIMMED_NOTE_TAIL: &str = "For those, or anything under \"Not shown above\", make ANOTHER rem_graph_explore with those exact names instead of reading the files — it returns their source with line numbers.";
 
@@ -7871,6 +8019,7 @@ fn epilogue_note_lines(
     completeness_note: &str,
     any_file_trimmed: bool,
     file_count: Option<i64>,
+    node_visible: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if budget.include_completeness_signal {
@@ -7878,7 +8027,7 @@ fn epilogue_note_lines(
         lines.push(completeness_note.to_string());
         lines.push(String::new());
     } else if any_file_trimmed {
-        lines.push(TRIMMED_NOTE.to_string());
+        lines.push(trimmed_note(node_visible));
         lines.push(String::new());
     }
     if budget.include_budget_note
@@ -7909,6 +8058,7 @@ fn fixed_epilogue_reserve(
     file_order_len: usize,
     max_files: usize,
     file_count: Option<i64>,
+    node_visible: bool,
 ) -> usize {
     let mut reserve = 0usize;
     if budget.include_additional_files {
@@ -7920,7 +8070,13 @@ fn fixed_epilogue_reserve(
         ]);
     }
     let floor_note = "x".repeat(completeness_note_floor(max_files));
-    reserve += joined_line_cost(&epilogue_note_lines(budget, &floor_note, true, file_count));
+    reserve += joined_line_cost(&epilogue_note_lines(
+        budget,
+        &floor_note,
+        true,
+        file_count,
+        node_visible,
+    ));
     reserve
 }
 
@@ -8109,6 +8265,7 @@ mod tests {
             terms_cache: RefCell::new(None),
             headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
+            hints: crate::schemas::ToolHints::from_env(),
         }
     }
 
@@ -8463,13 +8620,81 @@ mod tests {
     }
 
     #[test]
+    fn flow_outline_distinguishes_indexed_locations_from_declared_order() {
+        let mut engine = test_engine();
+        let a = "fn save() {}\nfn enroll() { private_body(); }\n";
+        let b = "\n\nfn save() {}\n";
+        put_indexed_source(&engine, "a.rs", a, Language::Rust, 2);
+        put_indexed_source(&engine, "b.rs", b, Language::Rust, 1);
+        let mut enroll = node("enroll", "a.rs", 2, 2, NodeKind::Function);
+        enroll.signature = Some("fn enroll()".into());
+        put_nodes(
+            &mut engine,
+            &[
+                enroll,
+                node("save", "a.rs", 1, 1, NodeKind::Function),
+                node("save", "b.rs", 3, 3, NodeKind::Function),
+            ],
+        );
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("join.json"),
+            r#"{"id":"join","title":"Join","description":"Join a class.","steps":[
+                {"role":"logic","symbol":"enroll","note":"Validate first."},
+                {"role":"storage","symbol":"save","file":"a.rs"},
+                {"role":"storage","symbol":"save"},
+                {"role":"job","symbol":"notify"}
+            ]}"#,
+        )
+        .unwrap();
+        let call = |args: Value| text_of(&engine.execute("rem_graph_flow", &args));
+        let full = call(serde_json::json!({"id":"join", "detail":"full"}));
+        assert!(
+            full.contains("fn enroll()") && full.contains("Validate first."),
+            "{full}"
+        );
+        for args in [
+            serde_json::json!({"id":"join", "detail":"outline"}),
+            serde_json::json!({"query":"join", "detail":"outline"}),
+        ] {
+            let outline = call(args);
+            assert!(
+                outline.contains("Declared order, not call edges."),
+                "{outline}"
+            );
+            for omitted in [
+                "fn enroll()",
+                "Validate first.",
+                "private_body",
+                "Observed calls",
+            ] {
+                assert!(!outline.contains(omitted), "{outline}");
+            }
+            for row in [
+                "1. [logic] enroll — a.rs:2",
+                "2. [storage] save — a.rs:1",
+                "3. [storage] save — ambiguous: a.rs:1, b.rs:3",
+                "4. [job] notify — missing",
+            ] {
+                assert!(outline.lines().any(|line| line == row), "{outline}");
+                assert!(full.lines().any(|line| line == row), "{full}");
+            }
+        }
+    }
+
+    #[test]
     fn the_flow_tool_lists_flows_and_prints_one() {
         let mut engine = test_engine();
         let call = |engine: &RemGraphEngine, args: Value| {
             text_of(&engine.execute("rem_graph_flow", &args))
         };
         let none = call(&engine, serde_json::json!({}));
-        assert_eq!(none, "No business flows are declared in this project.");
+        assert_eq!(
+            none,
+            "No business flows are declared. Call `rem_graph_explore` once with one question naming \
+             the controller, service or step you expect."
+        );
 
         put_nodes(
             &mut engine,
@@ -8696,8 +8921,10 @@ mod tests {
             assert_eq!(miss.not_found, Some(true), "{q}");
             let miss_txt = text_of(&miss);
             assert!(
-                miss_txt.contains(&format!("No business flows match \"{q}\" (3 declared)"))
-                    && miss_txt.contains("⚠ broken.json:"),
+                miss_txt.contains(&format!(
+                    "No business flows match \"{q}\" (3 declared). Do not list flows. \
+                     Call `rem_graph_explore` once"
+                )) && miss_txt.contains("⚠ broken.json:"),
                 "{miss_txt}"
             );
         }
@@ -8720,6 +8947,8 @@ mod tests {
         let many_txt =
             text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": "batch" })));
         assert!(many_txt.contains("(12/14)"), "{many_txt}");
+        assert!(many_txt.contains("(+9 more matching flows; narrow `query`)"));
+        assert_eq!(many_txt.matches("\n- `").count(), 3);
         assert!(
             !many_txt.contains("UNIQUE_DESC_MARKER"),
             "> 10 hits must stay compact 1-line: {many_txt}"
@@ -9456,7 +9685,7 @@ mod tests {
             vec![wanted("f", 1, 9, 10, "function")],
         )];
         let mut notes = completeness_notes(1, &trimmed, &["src/a.ts".to_string()]);
-        notes.push(TRIMMED_NOTE.to_string());
+        notes.push(trimmed_note(true));
         for note in &notes {
             assert!(!note.contains("name what was elided"), "{note}");
             assert!(!note.contains("Elided symbols are named"), "{note}");
@@ -10094,6 +10323,88 @@ mod tests {
     }
 
     #[test]
+    fn callers_keep_the_last_row_at_the_exact_byte_limit() {
+        let nodes = ["a", "b"].map(|name| {
+            node_lang(
+                name,
+                name,
+                "same.rs",
+                1,
+                2,
+                NodeKind::Function,
+                Language::Rust,
+            )
+        });
+        let mut rows = String::new();
+        assert!(caller_rows::append(&mut rows, &nodes, &[], true, false));
+        let mut exact = "x".repeat(MAX_OUTPUT_LENGTH - rows.len());
+        let mut over = format!("{exact}x");
+        assert!(caller_rows::append(&mut exact, &nodes, &[], true, false));
+        assert!(exact.ends_with(&rows));
+        assert!(!caller_rows::append(&mut over, &nodes, &[], true, false));
+        assert!(over.contains("Shown: 1 caller in 1 file ("));
+        assert!(over.ends_with("... (output truncated)"));
+        assert!(over.len() <= MAX_OUTPUT_LENGTH);
+    }
+
+    #[test]
+    fn callers_count_only_whole_rows_inside_the_byte_budget() {
+        let mut engine = test_engine();
+        let mut nodes = ["a.rs", "b.rs"]
+            .map(|path| node_lang("save", path, path, 1, 5, NodeKind::Function, Language::Rust))
+            .to_vec();
+        let mut edges = Vec::new();
+        for i in 100..200 {
+            let path = format!("{}/{}/{i}.rs", "a".repeat(232), "é".repeat(116));
+            let name = format!("run{i}");
+            let caller = node_lang(
+                &name,
+                &name,
+                &path,
+                1,
+                2,
+                NodeKind::Function,
+                Language::Rust,
+            );
+            for target in &nodes[..2] {
+                let mut edge = mk_edge(&caller.id, &target.id, EdgeKind::Calls);
+                edge.line = Some(2);
+                edges.push(edge);
+            }
+            nodes.push(caller);
+        }
+        put_nodes(&mut engine, &nodes);
+        put_edges(&mut engine, &edges);
+        for (file, limit, groups) in [(Some("a.rs"), 100, 1), (None, 60, 2)] {
+            let result = engine.execute(
+                "rem_graph_callers",
+                &serde_json::json!({
+                    "symbol": "save", "file": file, "limit": limit
+                }),
+            );
+            let text = text_of(&result);
+            assert_eq!(text.matches("Shown:").count(), groups);
+            assert_eq!(text.matches("not site counts").count(), 1);
+            for section in text.split("Shown: ").skip(1) {
+                let rows = section.matches("[calls L2]").count();
+                assert_eq!(rows, section.matches("- run").count());
+                assert!(
+                    section.starts_with(&format!("{rows} callers in {rows} files")),
+                    "{rows} rows, header: {:?}",
+                    section.lines().next()
+                );
+            }
+            assert_eq!(
+                text.matches("[calls L2]").count(),
+                if groups == 1 { 98 } else { 97 }
+            );
+            assert!(text.len() <= MAX_OUTPUT_LENGTH);
+            assert!(text.contains("output truncated"));
+            assert!(!text.contains("complete in current index"));
+        }
+    }
+
+    #[test]
     fn ext_callers_reports_when_limit_hides_rows() {
         let mut engine = test_engine();
         let target = node_lang(
@@ -10122,6 +10433,8 @@ mod tests {
         );
         let text = text_of(&result);
         assert!(text.contains("Showing 1 of 2 callers"), "got: {text}");
+        assert!(text.contains("Shown: 1 caller in 1 file ("), "{text}");
+        assert!(text.contains("a.rs:1 [calls]"), "{text}");
         assert!(text.contains("pass `limit` (up to 100)"), "got: {text}");
     }
 
@@ -10286,7 +10599,9 @@ mod tests {
             def_txt.contains("validate (function) - src/used.ts:10")
                 && def_txt.contains("script.ts (file) - src/script.ts:1")
                 && !def_txt.contains("src/stale.ts")
-                && def_txt.contains("1 import-only file omitted"),
+                && def_txt.contains("1 import-only file omitted")
+                // Not listed by default.
+                && !def_txt.contains("rem_graph_impact"),
             "{def_txt}"
         );
         assert!(
@@ -10337,6 +10652,7 @@ mod tests {
         assert!(
             empty_txt.contains("No callers found")
                 && empty_txt.contains("1 import-only file omitted")
+                && !empty_txt.contains("rem_graph_impact")
                 && !empty_txt.contains("src/stale.ts"),
             "{empty_txt}"
         );
@@ -17291,6 +17607,190 @@ mod tests {
             put_indexed_source(engine, &path, &body, Language::Rust, 1);
         }
         put_nodes(engine, &nodes);
+    }
+
+    #[test]
+    fn explore_ranks_declared_flows_before_inlining_steps() {
+        let engine = test_engine();
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        for id in ["buoy", "harbor", "coast", "tide"] {
+            std::fs::write(dir.join(format!("{id}.json")), serde_json::json!({
+                "id": id, "title": format!("{id} sensor deployment"), "description": "Lắp đặt thiết bị. ".repeat(100),
+                "phrases": ["launch equipment", format!("prepare {id}"), "offshore"],
+                "steps": [{"role": "logic", "symbol": format!("install_{id}")},
+                          {"role": "logic", "symbol": format!("verify_{id}")}]
+            }).to_string()).unwrap();
+        }
+        let explore = |query: &str, mode: &str| {
+            text_of(&engine.execute(
+                "rem_graph_explore",
+                &serde_json::json!({"query": query, "mode": mode, "maxChars": 2000}),
+            ))
+        };
+        for mode in ["skeleton", "full"] {
+            assert!(explore("buoy", mode).contains("1. [logic] install_buoy"));
+            assert!(!explore("sensor", mode).contains("deployment"));
+            let pair = explore("prepare buoy and prepare coast", mode);
+            assert!(
+                pair.contains("1. [logic] install_buoy")
+                    && pair.contains("1. [logic] install_coast"),
+                "{pair}"
+            );
+            let mixed = explore("prepare buoy offshore", mode);
+            assert_eq!(mixed.matches("sensor deployment").count(), 3, "{mixed}");
+            assert_eq!(mixed.matches("`buoy`").count(), 1, "{mixed}");
+            assert!(mixed.contains("matched \"prepare buoy\""), "{mixed}");
+            let long = explore(&format!("prepare buoy offshore {}", "x".repeat(2100)), mode);
+            assert!(
+                long.len() <= 2000 && long.contains("install_buoy"),
+                "{long}"
+            );
+            let text = explore("buoy deployment", mode);
+            assert!(
+                text.contains("1. [logic] install_buoy") && text.contains("2. [logic] verify_buoy"),
+                "{text}"
+            );
+            assert!(
+                !text.contains("install_harbor") && text.len() <= 2000,
+                "{text}"
+            );
+            // Words three titles share name none of them.
+            assert!(!explore("sensor deployment", mode).contains("sensor deployment:"));
+            let shared = explore("launch equipment", mode);
+            let ids: Vec<_> = shared
+                .lines()
+                .filter_map(|line| line.strip_prefix("- `")?.split_once('`').map(|(id, _)| id))
+                .collect();
+            assert_eq!(ids, ["buoy", "coast", "harbor"], "{shared}");
+            assert_eq!(shared.matches("sensor deployment").count(), 3, "{shared}");
+            assert!(!shared.contains("1. [logic]"), "{shared}");
+            let clear = explore("prepare buoy", mode);
+            assert!(
+                clear.len() <= 2000 && clear.contains("install_buoy"),
+                "{clear}"
+            );
+            assert!(!clear.contains("Possible business flows"), "{clear}");
+            assert!(!explore("unrelated query", mode).contains("deployment"));
+        }
+    }
+
+    /// The ranking behind `rem_graph_flow(query)` counts "the" and any word of
+    /// a description, so a question about code used to open with unrelated flows.
+    #[test]
+    fn explore_opens_with_no_flow_the_question_does_not_name() {
+        let engine = test_engine();
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let declare = |id: &str, title: &str, description: &str, phrases: &[&str]| {
+            std::fs::write(
+                dir.join(format!("{id}.json")),
+                serde_json::json!({
+                    "id": id, "title": title, "description": description, "phrases": phrases,
+                    "steps": [{"role": "logic", "symbol": "charge_card"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        let explore = |query: &str| {
+            text_of(&engine.execute(
+                "rem_graph_explore",
+                &serde_json::json!({"query": query, "mode": "skeleton"}),
+            ))
+        };
+        let silent = |queries: &[&str]| {
+            for query in queries {
+                let text = explore(query);
+                assert!(!text.contains("`checkout`"), "{query}: {text}");
+                assert!(!text.contains("usiness flows"), "{query}: {text}");
+            }
+        };
+        let unrelated = [
+            "for the lease",
+            "what is in the lease",
+            "how is the lease acquired in the store",
+            "where is the customer lease released",
+        ];
+        // Alone, a flow has no rival, so any shared word made it the clear top.
+        declare(
+            "checkout",
+            "Checkout for the cart",
+            "The customer pays for the items in the store.",
+            &["thanh toan"],
+        );
+        silent(&unrelated);
+        let named = explore("checkout flow for a cart");
+        assert!(
+            named.contains("### Flows this question names (declared order, not calls)")
+                && named.contains("1. [logic] charge_card"),
+            "{named}"
+        );
+
+        declare(
+            "refund",
+            "Refund",
+            "Return money to the customer.",
+            &["pay back"],
+        );
+        declare(
+            "chargeback",
+            "Chargeback",
+            "The bank reverses it.",
+            &["pay back"],
+        );
+        silent(&unrelated);
+        // Two flows share the phrase. "the" does not add a third.
+        let shared = explore("how do we pay back the loan");
+        assert!(shared.contains("### Possible business flows"), "{shared}");
+        assert!(
+            shared.contains("`refund`") && shared.contains("`chargeback`"),
+            "{shared}"
+        );
+        assert!(!shared.contains("`checkout`"), "{shared}");
+    }
+
+    /// Vietnamese writes one syllable per word: "đơn vị của" shares two words
+    /// with "đơn hàng của" and nothing of its meaning.
+    #[test]
+    fn explore_opens_no_flow_for_shared_vietnamese_syllables() {
+        for ignore_diacritics in [false, true] {
+            let mut engine = test_engine();
+            Arc::make_mut(&mut engine.config).terms = Some(
+                serde_json::from_value(
+                    serde_json::json!({ "ignore_diacritics": ignore_diacritics }),
+                )
+                .unwrap(),
+            );
+            let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("checkout.json"),
+                serde_json::json!({
+                    "id": "checkout", "title": "Thanh toán cho đơn hàng của khách",
+                    "description": "d", "phrases": ["đặt mua"],
+                    "steps": [{"role": "logic", "symbol": "charge_card"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let opens = |query: &str| {
+                text_of(&engine.execute(
+                    "rem_graph_explore",
+                    &serde_json::json!({"query": query, "mode": "skeleton"}),
+                ))
+                .contains("### Flows this question names")
+            };
+            for query in [
+                "hàng đợi của daemon",
+                "đơn vị của timeout",
+                "khoá của khách",
+            ] {
+                assert!(!opens(query), "{query}");
+            }
+            assert!(opens("thanh toán đơn hàng"));
+            assert_eq!(opens("thanh toan don hang"), ignore_diacritics);
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@ Trang này giải đáp các câu hỏi phổ biến nhất khi bắt đầu s�
 
 ## RemGraph có dùng AI hay gửi mã nguồn của tôi ra ngoài không?
 
-Không. Tệp thực thi `rem-graph` không chạy LLM hay suy luận đám mây; mọi bước lập index và truy vấn đều chạy hoàn toàn trên máy bạn. Mô hình duy nhất đi kèm là bảng embedding tĩnh (`potion-code-16M-v2`) mà `explore` dùng để tìm code từ câu hỏi bằng ngôn ngữ tự nhiên. Chỉ các script cài đặt mới kết nối mạng để tải bản phát hành từ GitHub và mô hình đó từ Hugging Face. Xem chi tiết mọi tệp RemGraph đọc, ghi và cổng lắng nghe tại [Dữ liệu và mạng](../privacy.md).
+Không. Tệp thực thi `rem-graph` không chạy LLM hay suy luận đám mây; mọi bước lập index và truy vấn đều chạy hoàn toàn trên máy bạn. Mô hình duy nhất đi kèm là bảng embedding tĩnh (`potion-code-16M-v2`, hoặc gói thêm Blink nếu bạn yêu cầu) mà `explore` dùng để tìm code từ câu hỏi bằng ngôn ngữ tự nhiên. Chỉ các script cài đặt mới kết nối mạng để tải bản phát hành từ GitHub và mô hình đó từ Hugging Face. Xem chi tiết mọi tệp RemGraph đọc, ghi và cổng lắng nghe tại [Dữ liệu và mạng](../privacy.md).
 
 ## Có nên commit thư mục `.rem-graph/` vào Git không?
 
@@ -47,7 +47,7 @@ Mặc định `rem-graph status` in tóm tắt gọn một dòng để tiết ki
 
 ## Các hook do `rem-graph install` cài có tác dụng gì và làm sao để bỏ qua?
 
-Mặc định `rem-graph install` cài ba hook cấp dự án (cần Node.js): `search-method-guard` (chuyển hướng lệnh tìm kiếm cấu trúc sang RemGraph), `large-read-guard` (giới hạn các lần đọc file quá dài và đính kèm dàn ý Markdown) và `ponytail` (kỷ luật viết code gọn nhẹ, tự chống trùng lặp nếu đã cài toàn cục). Truyền `--no-hooks` để bỏ qua, hoặc gỡ bằng `rem-graph uninstall`.
+Mặc định `rem-graph install` cài ba hook cấp dự án (cần Node.js): `search-method-guard` (chỉ lệnh tìm kiếm cấu trúc sang RemGraph: Claude Code và Codex vẫn chạy lệnh kèm lời nhắc, Cursor và Antigravity từ chối), `large-read-guard` (giới hạn các lần đọc file quá dài và đính kèm dàn ý Markdown) và `ponytail` (kỷ luật viết code gọn nhẹ, tự chống trùng lặp nếu đã cài toàn cục). Truyền `--no-hooks` để bỏ qua, hoặc gỡ bằng `rem-graph uninstall`.
 
 ## Báo lỗi bằng cách nào?
 

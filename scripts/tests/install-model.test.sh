@@ -79,6 +79,14 @@ check $name eval 'installed_ok && no_model && err_has "checksum mismatch for mod
 name=C_opt_out; run $name "$work/A" REM_GRAPH_NO_MODEL=1
 check $name eval 'installed_ok && no_model && [ "$(model_fetches)" -eq 0 ] && err_has "skipped \(REM_GRAPH_NO_MODEL=1\)"'
 
+# The default install names the add-on and fetches nothing of it.
+name=I_blink_hint; run $name "$work/A"
+check $name eval 'installed_ok && err_has "Optional add-on" && ! grep -q blink-code-16M "$downloads"'
+
+# REM_GRAPH_BLINK=1 asks for it; a failed fetch keeps the install.
+name=J_blink_requested; run $name "$work/B" REM_GRAPH_BLINK=1
+check $name eval 'installed_ok && grep -q "minishlab/blink-code-16M/resolve/7cdb353564dc53be1fb7e039f4bb9ad793cec015/config.json" "$downloads" && err_has "keeps using potion" && [ ! -e "$home/.local/share/rem-graph/models/blink-code-16M/model.safetensors" ]'
+
 if [ "$have_real" = yes ]; then
   # Fetch from the pinned revision, verify and place every file.
   name=D_fetch; R=$work/D; make_release "$R" "$real_model"; run $name "$R"

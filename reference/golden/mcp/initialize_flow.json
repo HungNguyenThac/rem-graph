@@ -1,0 +1,30 @@
+{
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "protocolVersion": "2024-11-05",
+      "capabilities": {},
+      "clientInfo": {
+        "name": "golden",
+        "version": "0"
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocolVersion": "2024-11-05",
+      "capabilities": {
+        "tools": {}
+      },
+      "serverInfo": {
+        "name": "rem-graph",
+        "version": "0.12.0"
+      },
+      "instructions": "# RemGraph — code intelligence over an indexed knowledge graph\n\nFind and trace indexed code with these tools before shell. Shell: literal text, unsupported files, stale or missing results.\n\n## How to work\n\n- Do required pre-reads. Then make the ONE call for the missing fact and wait; it often removes the next. Parallelize only calls needed either way.\n- Known symbol: skip search. Locations answer \"where\"; read bodies for behavior or edits.\n- Adding behavior: find what exists and extend it.\n- Changing a signature or shared code: check `rem_graph_callers` first.\n- Stop when answered. Don't recheck fresh results in shell; verify only gaps or dynamic dispatch. A miss doesn't prove absence.\n\n## Tool selection by intent\n\n- **Business process or multi-step feature** → `rem_graph_flow` first (`query`, `detail: \"outline\"`). No clear match: use names you have. `[flow verified:]` is declared order, not runtime calls.\n- **Locate a name** or term → `rem_graph_search`\n- **Function body**, file slice or Markdown → `rem_graph_node`: one `symbols` batch of `file#symbol`, not parallel singles.\n- **Direct callers** → `rem_graph_callers`\n- **Area or path across files** → `rem_graph_explore`: a directory path, 2–4 names alone, or one question. `full` upfront for logic.\n- **Behavior, name unknown** → `rem_graph_semantic` once, then follow the names it returns.\n\n## Staleness\n\n- Edited files warning: Read only pending files (`rem-graph status .` lists them). RECOVERING means sync is catching up. Uninitialized: offer `rem-graph init .`.\n\n## Supported languages\n\nRemGraph extracts these 38 languages (typescript, javascript, tsx, jsx, arkts, python, go, rust, java, c, cpp, csharp, razor, php, ruby, swift, kotlin, dart, svelte, vue, astro, liquid, pascal, scala, lua, luau, objc, r, solidity, nix, terraform, erlang, cfml, yaml, twig, xml, properties, gdscript). A file outside this set is not indexed.\n"
+    }
+  }
+}

@@ -79,6 +79,7 @@ where
 {
     serve_handler_async(
         RemGraphHandler::new_with_project_services(Some(project_root), project_services)
+            .with_forwarded_hints()
             .with_request_gate(gate),
         transport,
     )

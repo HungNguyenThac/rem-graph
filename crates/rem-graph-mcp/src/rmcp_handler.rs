@@ -157,6 +157,7 @@ impl RequestRefusal {
 /// [`crate::McpServer::http`] pin — when set, roots adoption is OFF (HTTP /
 /// pinned mode); when clear, `on_initialized` may adopt an indexed client root.
 pub struct RemGraphHandler {
+    hints: Option<schemas::ToolHints>,
     default_project: DefaultProject,
     cwd: Option<PathBuf>,
     no_roots: bool,
@@ -167,6 +168,12 @@ pub struct RemGraphHandler {
 }
 
 impl RemGraphHandler {
+    /// Shared daemon sessions receive presentation hints with each call.
+    pub(crate) fn with_forwarded_hints(mut self) -> Self {
+        self.hints = None;
+        self
+    }
+
     /// Check every tool call's project with `gate` before answering it.
     #[must_use]
     pub fn with_request_gate(mut self, gate: Option<RequestGate>) -> Self {
@@ -201,6 +208,7 @@ impl RemGraphHandler {
             project_services,
             tool_forwarder: None,
             request_gate: None,
+            hints: Some(schemas::ToolHints::from_env()),
         }
     }
 
@@ -263,6 +271,7 @@ impl RemGraphHandler {
             project_services,
             tool_forwarder: None,
             request_gate: None,
+            hints: Some(schemas::ToolHints::from_env()),
         }
     }
 
@@ -312,6 +321,7 @@ impl RemGraphHandler {
             project_services,
             tool_forwarder: None,
             request_gate: None,
+            hints: Some(schemas::ToolHints::from_env()),
         }
     }
 
@@ -520,6 +530,7 @@ fn execute_owned(
     tool_name: &str,
     args: &Value,
     semantic_root: bool,
+    hints: schemas::ToolHints,
 ) -> ToolResult {
     #[cfg(feature = "test-hooks")]
     if tool_name == PANIC_TOOL {
@@ -553,7 +564,7 @@ fn execute_owned(
         crate::semantic::enter_cold_semantic_gate(project_path, tool_name, semantic_root);
     crate::semantic::warm_model_before_lease(tool_name, semantic_root);
 
-    let mut engine = match RemGraphEngine::open(project_path) {
+    let mut engine = match RemGraphEngine::open_with_hints(project_path, hints) {
         Ok(engine) => engine,
         Err(e) => {
             return ToolResult::error(format!(
@@ -705,6 +716,13 @@ impl ServerHandler for RemGraphHandler {
         let tool_name = request.name.to_string();
         // rmcp moves a request's `_meta` onto the context.
         let semantic_off = context.meta.get(SEMANTIC_OFF_META) == Some(&json!(true));
+        let hints = self
+            .hints
+            .or_else(|| {
+                use serde::Deserialize;
+                schemas::ToolHints::deserialize(context.meta.get(schemas::ToolHints::META)?).ok()
+            })
+            .unwrap_or_else(schemas::ToolHints::from_env);
 
         // Unknown tool → JSON-RPC -32602 (keep our own lookup so rmcp's built-in
         // -32601 method-not-found never fires); `__panic__` is test-only-known.
@@ -819,6 +837,7 @@ impl ServerHandler for RemGraphHandler {
                     &tool_name,
                     &args,
                     semantic_root,
+                    hints,
                 ))
             });
 
@@ -1421,7 +1440,13 @@ mod handler_tests {
     #[test]
     fn execute_owned_open_failure_returns_error_result() {
         let project = placeholder_indexed("exec-open-fail");
-        let result = execute_owned(&project.path, "rem_graph_search", &json!({}), true);
+        let result = execute_owned(
+            &project.path,
+            "rem_graph_search",
+            &json!({}),
+            true,
+            schemas::ToolHints::from_env(),
+        );
         assert_eq!(result.is_error, Some(true));
         let text: String = result.content.iter().map(|c| c.text.clone()).collect();
         assert!(
@@ -1658,6 +1683,7 @@ mod handler_tests {
             "rem_graph_search",
             &json!({ "query": "add" }),
             true,
+            schemas::ToolHints::from_env(),
         );
         assert_ne!(first.is_error, Some(true), "search on indexed project");
         let second = execute_owned(
@@ -1665,6 +1691,7 @@ mod handler_tests {
             "rem_graph_search",
             &json!({ "query": "add" }),
             true,
+            schemas::ToolHints::from_env(),
         );
         assert_ne!(
             second.is_error,

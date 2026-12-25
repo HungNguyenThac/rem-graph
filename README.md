@@ -73,15 +73,15 @@ byte-stable nodes; calls, imports, inheritance, and types are resolved edges. Ev
 one native Rust binary with bundled SQLite, 38 language/template extractors, an optional 32 MB
 offline embedding model, and stdio/HTTP MCP for 15+ coding agents.
 
-| Capability                                                                  | Problem it solves                                    | Measured result                                                                 |
-| :-------------------------------------------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------ |
+| Capability                                                                  | Problem it solves                                    | Measured result                                                                                      |
+| :-------------------------------------------------------------------------- | :--------------------------------------------------- | :--------------------------------------------------------------------------------------------------- |
 | **Core Graph Engine**                                                       | Blind `rg` sweeps and full-file dumps                | **−61.2% / −52.6%** API tokens (12/12 pass); **1.00 / 1.00** Recall@10; **2.15 s** sync on 2.49M LOC |
-| [**Layer-Lens**](#layer-lens-one-shared-index-across-git-worktrees)         | Parallel worktrees duplicate GB-scale indexes        | **8.1 s · 3.0 MiB** per child layer (**980×** smaller on a 39k-file monorepo)   |
-| [**Terms**](#terms-map-team-language-to-code-symbols)                       | Specs use product phrases, not symbol names          | **17.3% → 96.4%** `explore` hit rate on declared phrases (0% held-out drift)    |
-| [**Business Flows**](#flows-keep-changes-inside-the-real-business-pipeline) | Static call graphs stop at events, queues, UI, tests | **55 / 55** production flows resolved on the 39k-file monorepo + CI drift gate  |
-| [**Agent Guard Hooks**](#agent-guard-hooks-keep-coding-agents-on-the-graph) | Agents fall back to `grep` and 1,000-line reads      | 3 project-local hooks across 4 clients (250-line / 25K-char read cap)           |
-| [**RemGraph Viewer UI**](#remgraph-viewer-ui-inspect-your-codebase-locally) | Deep call trees are hard to read in terminal text    | Embedded 10-view browser reader on `127.0.0.1` with SVG/PNG export              |
-| [**Shared daemon**](#shared-daemon-built-for-multi-agent-laptops)           | Multiple IDEs and agents fight over locks and RAM    | **70–525 MiB** incremental sync RAM (39k-file monorepo), zero-downtime fallback |
+| [**Layer-Lens**](#layer-lens-one-shared-index-across-git-worktrees)         | Parallel worktrees duplicate GB-scale indexes        | **8.1 s · 3.0 MiB** per child layer (**980×** smaller on a 39k-file monorepo)                        |
+| [**Terms**](#terms-map-team-language-to-code-symbols)                       | Specs use product phrases, not symbol names          | **17.3% → 96.4%** `explore` hit rate on declared phrases (0% held-out drift)                         |
+| [**Business Flows**](#flows-keep-changes-inside-the-real-business-pipeline) | Static call graphs stop at events, queues, UI, tests | **55 / 55** production flows resolved on the 39k-file monorepo + CI drift gate                       |
+| [**Agent Guard Hooks**](#agent-guard-hooks-keep-coding-agents-on-the-graph) | Agents fall back to `grep` and 1,000-line reads      | 3 project-local hooks across 4 clients (250-line / 25K-char read cap)                                |
+| [**RemGraph Viewer UI**](#remgraph-viewer-ui-inspect-your-codebase-locally) | Deep call trees are hard to read in terminal text    | Embedded 10-view browser reader on `127.0.0.1` with SVG/PNG export                                   |
+| [**Shared daemon**](#shared-daemon-built-for-multi-agent-laptops)           | Multiple IDEs and agents fight over locks and RAM    | **70–525 MiB** incremental sync RAM (39k-file monorepo), zero-downtime fallback                      |
 
 ---
 
@@ -93,15 +93,15 @@ verified symbols and call paths instead of guessing from noisy grep dumps: cutti
 keeping context lean, staying 100% local with zero data leaks, speeding up delivery, and lowering
 laptop RAM/CPU load.
 
-| Use case                             | How RemGraph fits in                                                                                                                                                                            | Tools & views used                                          |
-| :----------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| Use case                             | How RemGraph fits in                                                                                                                                                                                            | Tools & views used                                          |
+| :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
 | **Lean-context AI coding**           | Send agents compact skeletons, exact callers, and verified flows instead of 1,000-line file dumps. Cuts agent API tokens by up to 61.2% (12/12 pass on both models) and runs 100% locally with zero data leaks. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
-| **Scoped feature knowledge base**    | Detect which feature or flow a commit touched and trigger doc/wiki refreshes only for that affected scope instead of regenerating the whole repo.                                               | `flows touched`, `impact`, `explore`                        |
-| **Fast local & PR code review**      | Check blast radius, exact callers, and touched business flows locally or in CI in milliseconds. Cheaper, faster, and safer than having an LLM guess side effects from a raw diff.               | `callers`, `impact`, `flows touched --base origin/main`     |
-| **Deterministic agent memory**       | Store team vocabulary in `terms` and end-to-end pipelines in `flows` so agents recall real system behavior from prompt one, anchored to live code instead of drifting vector memories.          | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
-| **Safe dead-code cleanup**           | Audit unreferenced symbols with explicit exclusions and verify callers before deleting legacy modules.                                                                                          | RemGraph Viewer UI (`#/dead-code`), `callers`, `impact`     |
-| **Language migrations & Rust ports** | Porting a JS, Python, or Electron codebase to Rust or a native app? Trace entry points, cross-module edges, and business contracts across 38 languages before writing the new version.          | `#/architecture`, `#/flow`, `flows`, 38 language extractors |
-| **Parallel multi-agent delivery**    | Run concurrent coding, review, and docs agents on isolated `git worktree` layers (`8.1 s · 3.0 MiB` each) over one shared daemon without duplicating GB-scale indexes.                          | `init --parent`, `layers`, shared daemon                    |
+| **Scoped feature knowledge base**    | Detect which feature or flow a commit touched and trigger doc/wiki refreshes only for that affected scope instead of regenerating the whole repo.                                                               | `flows touched`, `impact`, `explore`                        |
+| **Fast local & PR code review**      | Check blast radius, exact callers, and touched business flows locally or in CI in milliseconds. Cheaper, faster, and safer than having an LLM guess side effects from a raw diff.                               | `callers`, `impact`, `flows touched --base origin/main`     |
+| **Deterministic agent memory**       | Store team vocabulary in `terms` and end-to-end pipelines in `flows` so agents recall real system behavior from prompt one, anchored to live code instead of drifting vector memories.                          | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
+| **Safe dead-code cleanup**           | Audit unreferenced symbols with explicit exclusions and verify callers before deleting legacy modules.                                                                                                          | RemGraph Viewer UI (`#/dead-code`), `callers`, `impact`     |
+| **Language migrations & Rust ports** | Porting a JS, Python, or Electron codebase to Rust or a native app? Trace entry points, cross-module edges, and business contracts across 38 languages before writing the new version.                          | `#/architecture`, `#/flow`, `flows`, 38 language extractors |
+| **Parallel multi-agent delivery**    | Run concurrent coding, review, and docs agents on isolated `git worktree` layers (`8.1 s · 3.0 MiB` each) over one shared daemon without duplicating GB-scale indexes.                                          | `init --parent`, `layers`, shared daemon                    |
 
 > [!TIP]
 > **Business Flows as reliable agent memory (and what comes next):**
@@ -134,6 +134,10 @@ The installer also fetches the optional 32 MB `potion-code-16M-v2` static embedd
 by revision and SHA-256) for offline CPU semantic search. Set `REM_GRAPH_NO_MODEL=1` to skip it or
 `REM_GRAPH_MODEL_PATH` to point to a custom location
 ([details](https://remgraph.xyz/docs/guide/install#the-semantic-search-model)).
+
+**Optional add-on:** re-run the installer with `REM_GRAPH_BLINK=1` to also fetch the 64 MB
+`blink-code-16M` model. rem-graph then uses it instead of potion; run `rem-graph index` in projects
+already indexed, and delete its model directory to go back.
 
 ### Build from source
 
@@ -351,22 +355,22 @@ Evaluated with **Harbor 0.28.0** across 12 deterministic tasks on `sculta` (95.7
 
 > **Legend:** `✅` Best / lowest cost in row · `🔺` Highest cost / slowest / failed in row · Agent `%` shows change vs `no-mcp` (`0.0%` baseline; negative = savings).
 
-| Metric | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/benchmarks) | `no-mcp` (0% base) | CBM `0.13.0` | Serena `2.1.0` | CodeGraph `1.6.7` | GitNexus `1.6.12` |
-| :----- | :------------------------------------------------------------------------------------------------------------: | :----------------: | :----------: | :------------: | :---------------: | :---------------: |
-| **Hydrogen High · 12 Tasks** *(Pass · % · Tokens)* | ✅ **12/12 · −52.6%** *(4.05M)* | 12/12 · 0.0% *(8.55M)* | 12/12 · −14.9% *(7.27M)* | 12/12 · −6.0% *(8.03M)* | 12/12 · +7.0% *(9.15M)* | 🔺 12/12 · +20.5% *(10.30M)* |
-| &nbsp;&nbsp;↳ `sculta` *(6 Rust tasks · Turns · Wall)* | ✅ **6/6 · −40.6%** · 9.8T · 226.8s | 6/6 · 0.0% · 10.8T · 265.6s | 6/6 · +10.8% · 12.7T · 379.5s | 6/6 · +23.3% · 12.8T · 492.8s | 6/6 · +40.6% · 13.0T · 449.1s | 🔺 6/6 · +48.1% · 14.3T · 393.9s |
-| &nbsp;&nbsp;↳ `enterprise-private` *(6 TS · Turns · Wall)* | ✅ **6/6 · −58.9%** · 11.2T · 248.1s | 6/6 · 0.0% · 17.7T · 470.0s | 6/6 · −28.5% · 14.0T · 418.2s | 6/6 · −21.5% · 14.0T · 520.7s | 6/6 · −10.8% · 13.8T · 360.9s | 🔺 6/6 · +5.8% · 15.2T · 401.8s |
-| **Neon Medium · 12 Tasks** *(Pass · % · Tokens)* | ✅ **12/12 · −61.2%** *(0.92M)* | 12/12 · 0.0% *(2.37M)* | 12/12 · +30.9% *(3.11M)* | 🔺 11/12 · +29.4% *(3.07M)* | 🔺 11/12 · +13.4% *(2.69M)* | 🔺 12/12 · +66.4% *(3.95M)* |
-| &nbsp;&nbsp;↳ `sculta` *(6 Rust tasks · Turns · Wall)* | ✅ **6/6 · −63.1%** · 6.5T · 310.0s | 6/6 · 0.0% · 6.2T · 237.3s | 6/6 · +27.8% · 9.5T · 385.9s | 6/6 · +10.3% · 9.2T · 387.6s | 6/6 · +0.6% · 7.8T · 318.7s | 🔺 6/6 · +76.9% · 10.0T · 461.4s |
-| &nbsp;&nbsp;↳ `enterprise-private` *(6 TS · Turns · Wall)* | ✅ **6/6 · −59.2%** · 5.7T · 237.7s | 6/6 · 0.0% · 7.7T · 290.5s | 6/6 · +34.3% · 8.2T · 341.5s | 🔺 5/6 · +49.8% · 9.2T · 422.5s | 🔺 5/6 · +27.1% · 7.5T · 290.8s | 🔺 6/6 · +55.2% · 8.8T · 337.1s |
-| **Pillar 2 · `sculta` Edge F1** *(P / R)* | ✅ **0.97** *(1.00 / 0.95)* | — | ✅ 0.97 *(1.00 / 0.95)* | 0.92 *(0.94 / 0.89)* | ✅ 0.97 *(0.95 / 1.00)* | 🔺 0.67 *(0.95 / 0.51)* |
-| **Pillar 2 · `enterprise` Edge F1** *(P / R)* | ✅ **0.89** *(0.85 / 0.94)* | — | 0.69 *(0.74 / 0.65)* | 🔺 0.65 *(0.81 / 0.55)* | ✅ 0.89 *(0.85 / 0.94)* | 0.80 *(0.69 / 0.94)* |
-| **Pillar 2 · Retrieval Recall@10** *(sculta / ent)* | ✅ **1.00 / 1.00** *(R@5: 0.95 / 0.85)* | 0.83 / 0.47 | 🔺 0.48 / 0.00 | 0.75 / 0.23 | 0.80 / 0.77 | 🔺 0.75 / 0.00 |
-| **Pillar 2 · Post-Edit Drift %** *(sculta / ent)* | ✅ **0.00% / 0.00%** | — | ✅ 0.00% / 0.00% | 33.3% / 0.00% | 🔺 33.3% / 33.3% | 33.3% / 0.00% |
-| **Pillar 1 · Cold Index Time** *(sculta / ent)* | 3.88 s / 149.6 s | N/A | ✅ **3.59 s / 48.15 s** | 14.58 s / 202.8 s | 4.46 s / 115.6 s | 🔺 253.3 s / 295.3 s |
-| **Pillar 1 · Incremental Sync** *(sculta / ent)* | ✅ **371 ms / 2.15 s** | N/A | 3.26 s / 53.16 s | 1.88 s / 45.65 s | 890 ms / 28.97 s | 🔺 53.23 s / 243.76 s |
-| **Pillar 1 · Peak RAM / RSS** *(sculta / ent)* | ✅ **301.6 MB / 1.31 GB** | N/A | 235.1 MB / 2.81 GB | 271.4 MB / 6.10 GB | 807.3 MB / 5.05 GB | 🔺 1.74 GB / 6.25 GB |
-| **Pillar 1 · MCP Schema Overhead** *(`o200k`)* | ✅ **1,556 tok** *(6 tools)* | 0 tok *(no MCP)* | 6,380 tok *(17 tools)* | 8,007 tok *(22 LSP)* | 2,999 tok *(8 tools)* | 🔺 16,670 tok *(17 tools)* |
+| Metric                                                     | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/benchmarks) |     `no-mcp` (0% base)      |         CBM `0.13.0`          |         Serena `2.1.0`          |        CodeGraph `1.6.7`        |        GitNexus `1.6.12`         |
+| :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------: | :-------------------------: | :---------------------------: | :-----------------------------: | :-----------------------------: | :------------------------------: |
+| **Hydrogen High · 12 Tasks** _(Pass · % · Tokens)_         |                                        ✅ **12/12 · −52.6%** _(4.05M)_                                         |   12/12 · 0.0% _(8.55M)_    |   12/12 · −14.9% _(7.27M)_    |     12/12 · −6.0% _(8.03M)_     |     12/12 · +7.0% _(9.15M)_     |   🔺 12/12 · +20.5% _(10.30M)_   |
+| &nbsp;&nbsp;↳ `sculta` _(6 Rust tasks · Turns · Wall)_     |                                      ✅ **6/6 · −40.6%** · 9.8T · 226.8s                                       | 6/6 · 0.0% · 10.8T · 265.6s | 6/6 · +10.8% · 12.7T · 379.5s |  6/6 · +23.3% · 12.8T · 492.8s  |  6/6 · +40.6% · 13.0T · 449.1s  | 🔺 6/6 · +48.1% · 14.3T · 393.9s |
+| &nbsp;&nbsp;↳ `enterprise-private` _(6 TS · Turns · Wall)_ |                                      ✅ **6/6 · −58.9%** · 11.2T · 248.1s                                      | 6/6 · 0.0% · 17.7T · 470.0s | 6/6 · −28.5% · 14.0T · 418.2s |  6/6 · −21.5% · 14.0T · 520.7s  |  6/6 · −10.8% · 13.8T · 360.9s  | 🔺 6/6 · +5.8% · 15.2T · 401.8s  |
+| **Neon Medium · 12 Tasks** _(Pass · % · Tokens)_           |                                        ✅ **12/12 · −61.2%** _(0.92M)_                                         |   12/12 · 0.0% _(2.37M)_    |   12/12 · +30.9% _(3.11M)_    |   🔺 11/12 · +29.4% _(3.07M)_   |   🔺 11/12 · +13.4% _(2.69M)_   |   🔺 12/12 · +66.4% _(3.95M)_    |
+| &nbsp;&nbsp;↳ `sculta` _(6 Rust tasks · Turns · Wall)_     |                                      ✅ **6/6 · −63.1%** · 6.5T · 310.0s                                       | 6/6 · 0.0% · 6.2T · 237.3s  | 6/6 · +27.8% · 9.5T · 385.9s  |  6/6 · +10.3% · 9.2T · 387.6s   |   6/6 · +0.6% · 7.8T · 318.7s   | 🔺 6/6 · +76.9% · 10.0T · 461.4s |
+| &nbsp;&nbsp;↳ `enterprise-private` _(6 TS · Turns · Wall)_ |                                      ✅ **6/6 · −59.2%** · 5.7T · 237.7s                                       | 6/6 · 0.0% · 7.7T · 290.5s  | 6/6 · +34.3% · 8.2T · 341.5s  | 🔺 5/6 · +49.8% · 9.2T · 422.5s | 🔺 5/6 · +27.1% · 7.5T · 290.8s | 🔺 6/6 · +55.2% · 8.8T · 337.1s  |
+| **Pillar 2 · `sculta` Edge F1** _(P / R)_                  |                                          ✅ **0.97** _(1.00 / 0.95)_                                           |              —              |    ✅ 0.97 _(1.00 / 0.95)_    |      0.92 _(0.94 / 0.89)_       |     ✅ 0.97 _(0.95 / 1.00)_     |     🔺 0.67 _(0.95 / 0.51)_      |
+| **Pillar 2 · `enterprise` Edge F1** _(P / R)_              |                                          ✅ **0.89** _(0.85 / 0.94)_                                           |              —              |     0.69 _(0.74 / 0.65)_      |     🔺 0.65 _(0.81 / 0.55)_     |     ✅ 0.89 _(0.85 / 0.94)_     |       0.80 _(0.69 / 0.94)_       |
+| **Pillar 2 · Retrieval Recall@10** _(sculta / ent)_        |                                    ✅ **1.00 / 1.00** _(R@5: 0.95 / 0.85)_                                     |         0.83 / 0.47         |        🔺 0.48 / 0.00         |           0.75 / 0.23           |           0.80 / 0.77           |          🔺 0.75 / 0.00          |
+| **Pillar 2 · Post-Edit Drift %** _(sculta / ent)_          |                                              ✅ **0.00% / 0.00%**                                              |              —              |       ✅ 0.00% / 0.00%        |          33.3% / 0.00%          |        🔺 33.3% / 33.3%         |          33.3% / 0.00%           |
+| **Pillar 1 · Cold Index Time** _(sculta / ent)_            |                                                3.88 s / 149.6 s                                                |             N/A             |    ✅ **3.59 s / 48.15 s**    |        14.58 s / 202.8 s        |        4.46 s / 115.6 s         |       🔺 253.3 s / 295.3 s       |
+| **Pillar 1 · Incremental Sync** _(sculta / ent)_           |                                             ✅ **371 ms / 2.15 s**                                             |             N/A             |       3.26 s / 53.16 s        |        1.88 s / 45.65 s         |        890 ms / 28.97 s         |      🔺 53.23 s / 243.76 s       |
+| **Pillar 1 · Peak RAM / RSS** _(sculta / ent)_             |                                           ✅ **301.6 MB / 1.31 GB**                                            |             N/A             |      235.1 MB / 2.81 GB       |       271.4 MB / 6.10 GB        |       807.3 MB / 5.05 GB        |       🔺 1.74 GB / 6.25 GB       |
+| **Pillar 1 · MCP Schema Overhead** _(`o200k`)_             |                                          ✅ **1,556 tok** _(6 tools)_                                          |      0 tok _(no MCP)_       |    6,380 tok _(17 tools)_     |      8,007 tok _(22 LSP)_       |      2,999 tok _(8 tools)_      |    🔺 16,670 tok _(17 tools)_    |
 
 <details>
 <summary>Harbor 0.28.0 harness, corpus specs &amp; disclosed trade-offs</summary>
@@ -561,11 +565,11 @@ reads. `rem-graph install --target=auto --yes --init` installs three project-loc
 Claude Code (`.claude/`), Antigravity (`.agents/`), Codex (`.codex/`), and Cursor / Grok Build
 (`.cursor/`), without touching global user configs:
 
-| Hook                      | Trigger                                              | What it enforces                                                                                                                                                                                                    |
-| :------------------------ | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **`search-method-guard`** | `PreToolUse` (`Bash`, `Grep`, `explore`, `semantic`) | Redirects structural `rg`/`grep` on indexed code to `rem_graph_search`/`node`/`callers`, blocks single-symbol `explore` misuse, and requires `maxSnippetLines: 0` on `semantic`.                                    |
-| **`large-read-guard`**    | `PreToolUse` (`Read`, `read_file`, `view_file`)      | Caps reads over 250 lines or 25,000 chars to 200-line slices. For long Markdown files, runs `rem-graph node <path> --symbols-only --strict` and attaches the heading outline automatically.                         |
-| **`ponytail`**            | `SessionStart`, `UserPromptSubmit`, `SubagentStart`  | Prompt-discipline hook that nudges agents toward small, focused diffs instead of sweeping rewrites (`lite`, default `full`, or `ultra`; type `stop ponytail` to pause). Auto-dedupes if already installed globally. |
+| Hook                      | Trigger                                              | What it enforces                                                                                                                                                                                                                       |
+| :------------------------ | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`search-method-guard`** | `PreToolUse` (`Bash`, `Grep`, `explore`, `semantic`) | Points structural `rg`/`grep` on indexed code to `rem_graph_search`/`node`/`callers`, flags single-symbol `explore` misuse and `semantic` snippets. Claude Code and Codex run the call with that note; Cursor and Antigravity deny it. |
+| **`large-read-guard`**    | `PreToolUse` (`Read`, `read_file`, `view_file`)      | Caps reads over 250 lines or 25,000 chars to 200-line slices. For long Markdown files, runs `rem-graph node <path> --symbols-only --strict` and attaches the heading outline automatically.                                            |
+| **`ponytail`**            | `SessionStart`, `UserPromptSubmit`, `SubagentStart`  | Prompt-discipline hook that nudges agents toward small, focused diffs instead of sweeping rewrites (`lite`, default `full`, or `ultra`; type `stop ponytail` to pause). Auto-dedupes if already installed globally.                    |
 
 Pass `--no-hooks` to skip hooks, or remove them with `rem-graph uninstall --target=auto --yes`.
 Guide: [Agent Guard Hooks](https://remgraph.xyz/docs/guide/hooks).

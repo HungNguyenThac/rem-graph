@@ -12,7 +12,7 @@
       "tools": [
         {
           "name": "rem_graph_search",
-          "description": "Find symbols by name, Type::method, or terms.json phrase (locations only). Read bodies via batch rem_graph_node(symbols: [...]).",
+          "description": "Locate name, Type::method or terms.json phrase. Stop at locations. Missing bodies? rem_graph_node via symbols.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -55,7 +55,7 @@
         },
         {
           "name": "rem_graph_callers",
-          "description": "Direct call/ref callers of <symbol> (omits import-only files by default). Use rem_graph_explore for flows.",
+          "description": "Start here for direct callers/refs. Import-only files excluded by default.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -93,7 +93,7 @@
         },
         {
           "name": "rem_graph_node",
-          "description": "Read symbols (source + trail; classes list members), files (source or symbol map above [node] large_file_lines without limit), or Markdown (.md/.mdx/.markdown: root-relative path; map lists headings; symbol/symbols take a heading or its number).",
+          "description": "Batch known bodies or read slices. Classes list members; large files default to a map. Markdown: root-relative path; symbol/symbols take a heading or its number.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -108,7 +108,7 @@
                 },
                 "minItems": 1,
                 "maxItems": 10,
-                "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (9.6K cap, 3+ fold >120L; omit file across files)."
+                "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (24K cap, else 3+ fold; omit file across files)."
               },
               "includeCode": {
                 "type": "boolean",
@@ -149,7 +149,7 @@
               "maxChars": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Byte cap (9600; 0=50000; 2000-50000)."
+                "description": "Byte cap (0=50000; 2000-50000)."
               },
               "projectPath": {
                 "type": "string",
@@ -167,13 +167,13 @@
         },
         {
           "name": "rem_graph_explore",
-          "description": "Call paths or area overview in one capped call. skeleton omits source—follow with batch rem_graph_node(symbols: [...]); full is Read-equivalent verbatim source (do not re-open).",
+          "description": "Question or 2-4 names: related symbols, files. Or a directory; full upfront for code. Missing bodies? rem_graph_node via symbols.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "query": {
                 "type": "string",
-                "description": "One plain question, or 2-4 symbol/file names."
+                "description": "A question, 2-4 symbols/files, or a dir/path."
               },
               "maxFiles": {
                 "type": "number",
@@ -208,7 +208,7 @@
         },
         {
           "name": "rem_graph_semantic",
-          "description": "Locate code by meaning when names are unknown. Returns paths, ranges, and symbols (no graph); read bodies via batch rem_graph_node(symbols: [...]) or paths via rem_graph_explore.",
+          "description": "Unknown name? Locate by meaning, then follow returned symbols. Missing bodies? rem_graph_node via symbols.",
           "inputSchema": {
             "type": "object",
             "properties": {

@@ -32,6 +32,8 @@ irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/inst
 
 如果该目录或 Hugging Face 缓存（Semble 等工具会把模型放在那里）中已有通过校验的副本，就不会再下载。下载失败或校验不一致不会中断安装：脚本会给出警告，`rem-graph` 在没有模型时照常工作。重新运行脚本即可重试。之后安装的模型会在下一次 `sync` 时生效，并为之前没有向量的分块补上向量。
 
+**可选附加模型。** 设置 `REM_GRAPH_BLINK=1` 重新运行脚本，会额外下载 `minishlab/blink-code-16M`（约 64 MB），以同样方式校验后放入默认模型旁的 `blink-code-16M` 目录。之后 RemGraph 改用该模型；删除该目录即可换回。两个模型的向量不能互相比较，因此切换后请在每个已建索引的项目中运行 `rem-graph index`。在此之前，这些项目的搜索只用 BM25，`rem-graph status` 会给出说明。`REM_GRAPH_MODEL_PATH` 优先于这两个模型。
+
 `rem-graph explore` 和 `rem-graph semantic` 使用该模型在按自然语言问题定位代码时补充向量相似度。没有该模型时（只要索引中存在语义分块），两者仍会对已索引分块运行 BM25 和 Semble 排序；只有设置了 `REM_GRAPH_SEMANTIC=0`（或查询不含分块的索引）时，才会回退到纯图结构模式。
 
 ## 安装指定版本

@@ -4,8 +4,10 @@ then fetch the potion-code-16M-v2 model for semantic search, pinned by revision
 and SHA-256. A failed model fetch only warns: rem-graph runs without it, with
 semantic search on BM25 alone.
 Environment: REM_GRAPH_VERSION, REM_GRAPH_INSTALL_DIR, REM_GRAPH_MODEL_PATH (model
-directory, default %LOCALAPPDATA%\rem-graph\models\potion-code-16M-v2) and
-REM_GRAPH_NO_MODEL=1 (skip the model). #>
+directory, default %LOCALAPPDATA%\rem-graph\models\potion-code-16M-v2),
+REM_GRAPH_NO_MODEL=1 (skip the model) and REM_GRAPH_BLINK=1 (also fetch the
+optional Blink add-on model, used instead of potion until its directory is
+deleted). #>
 $ErrorActionPreference = 'Stop'
 
 $Repo = 'HungNguyenThac/rem-graph'
@@ -111,25 +113,13 @@ function Test-RemGraphModel([string]$Dir) {
     return $true
 }
 
-if ($env:REM_GRAPH_NO_MODEL -eq '1') {
-    Write-Host 'Model: skipped (REM_GRAPH_NO_MODEL=1)'
-} else {
-    $modelDir = if ($env:REM_GRAPH_MODEL_PATH) {
-        $env:REM_GRAPH_MODEL_PATH
-    } else {
-        Join-Path $env:LOCALAPPDATA 'rem-graph\models\potion-code-16M-v2'
-    }
-    $hfHub = if ($env:HF_HUB_CACHE) {
-        $env:HF_HUB_CACHE
-    } elseif ($env:HF_HOME) {
-        Join-Path $env:HF_HOME 'hub'
-    } else {
-        Join-Path $env:USERPROFILE '.cache\huggingface\hub'
-    }
-    $hfSnapshot = Join-Path $hfHub "models--minishlab--potion-code-16M-v2\snapshots\$modelRev"
+# Download and verify every file before placing any, so a failed or tampered
+# download never reaches the directory rem-graph loads from. Sets $modelOk.
+function Install-RemGraphModel([string]$modelDir, [string]$hfSnapshot, [int]$modelMb) {
+    $script:modelOk = $true
     if (Test-RemGraphModel $modelDir) {
         Write-Host "Model: already installed in $modelDir"
-    } elseif (Test-RemGraphModel $hfSnapshot) {
+    } elseif ($hfSnapshot -and (Test-RemGraphModel $hfSnapshot)) {
         Write-Host "Model: using the Hugging Face cache copy in $hfSnapshot"
     } else {
         # Download and verify every file before placing any, so a failed or
@@ -140,7 +130,7 @@ if ($env:REM_GRAPH_NO_MODEL -eq '1') {
             # Windows PowerShell 5.1's progress bar slows a large download severalfold.
             $ProgressPreference = 'SilentlyContinue'
             New-Item -ItemType Directory -Path $modelTmp -Force | Out-Null
-            Write-Host "Downloading model $modelRepo (~32 MB) to $modelDir"
+            Write-Host "Downloading model $modelRepo (~$modelMb MB) to $modelDir"
             foreach ($f in $modelFiles.Keys) {
                 $out = Join-Path $modelTmp $f
                 try {
@@ -160,10 +150,54 @@ if ($env:REM_GRAPH_NO_MODEL -eq '1') {
             Write-Host "Model: sha256 OK, installed in $modelDir"
         } catch {
             Write-Warning "$($_.Exception.Message)"
-            Write-Warning 'rem-graph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry.'
+            $script:modelOk = $false
         } finally {
             $ProgressPreference = $savedProgress
             Remove-Item -Path $modelTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+$models = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'rem-graph\models' }
+if ($env:REM_GRAPH_NO_MODEL -eq '1') {
+    Write-Host 'Model: skipped (REM_GRAPH_NO_MODEL=1)'
+} else {
+    $modelDir = if ($env:REM_GRAPH_MODEL_PATH) {
+        $env:REM_GRAPH_MODEL_PATH
+    } else {
+        Join-Path $models 'potion-code-16M-v2'
+    }
+    $hfHub = if ($env:HF_HUB_CACHE) {
+        $env:HF_HUB_CACHE
+    } elseif ($env:HF_HOME) {
+        Join-Path $env:HF_HOME 'hub'
+    } else {
+        Join-Path $env:USERPROFILE '.cache\huggingface\hub'
+    }
+    Install-RemGraphModel $modelDir (Join-Path $hfHub "models--minishlab--potion-code-16M-v2\snapshots\$modelRev") 32
+    if (-not $modelOk) {
+        Write-Warning 'rem-graph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry.'
+    }
+    # The optional add-on. rem-graph uses it whenever its directory holds it, so
+    # it is only ever fetched on request; REM_GRAPH_MODEL_PATH overrides both.
+    if (-not $env:REM_GRAPH_MODEL_PATH) {
+        $blinkDir = Join-Path $models 'blink-code-16M'
+        if ($env:REM_GRAPH_BLINK -eq '1') {
+            $modelRepo = 'minishlab/blink-code-16M'
+            $modelRev = '7cdb353564dc53be1fb7e039f4bb9ad793cec015'
+            $modelFiles = [ordered]@{
+                'config.json'       = '38526cfc629dd36c9eec41977ff6dcbf54f6f6da65bae8921c0acdaa4f7af6de'
+                'tokenizer.json'    = 'e045b2a8f3fefb32d2a3e3a0b50ef7c9bfa019387513d80cbb17bc4368d964d1'
+                'model.safetensors' = '0ed06d11fb406a1292d0d06841742dc67292879edc25154217e29e546c901248'
+            }
+            Install-RemGraphModel $blinkDir '' 64
+            if ($modelOk) {
+                Write-Host "Blink is now the model in use; run 'rem-graph index' in projects already indexed."
+            } else {
+                Write-Warning 'the Blink add-on is not installed; rem-graph keeps using potion. Re-run the installer to retry.'
+            }
+        } elseif (-not (Test-Path -LiteralPath (Join-Path $blinkDir 'model.safetensors'))) {
+            Write-Host 'Optional add-on: the Blink embedding model (~64 MB). Re-run with REM_GRAPH_BLINK=1 to install it.'
         }
     }
 }

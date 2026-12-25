@@ -4,18 +4,20 @@
 //! gone must read as missing, not as whatever looks closest.
 
 mod list;
+mod opening;
 pub(crate) use list::{
     FLOW_INLINE_OTHER_CAP, flow_inline_body_budget, render_flow_inline_tail,
-    render_flow_inline_with_tail, render_flow_list, render_no_declared_flows,
-    render_no_flow_matches, render_unknown_flow,
+    render_flow_inline_with_tail, render_flow_list, render_no_flow_matches, render_no_flows,
+    render_unknown_flow, render_unreadable_flows,
 };
 pub use list::{normalize_ws_truncated, normalize_ws_truncated_bounded};
+pub(crate) use opening::{Opening, explore_opening};
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use rem_graph_core::file_class::is_test_file;
-use rem_graph_core::flows::{Asked, Flow, Flows, MULTI_WORD_PHRASE_MIN_WORDS, Step};
+use rem_graph_core::flows::{Asked, Flow, Flows, MULTI_WORD_PHRASE_MIN_WORDS, ScoredFlow, Step};
 use rem_graph_core::types::{Node, NodeKind};
 use rem_graph_store::{NodePlace, Store};
 use serde::Serialize;
@@ -26,7 +28,9 @@ use crate::engine::{is_ambient_bookkeeping_kind, project_regular_file_exists};
 /// Candidates listed for an ambiguous step.
 const SHOWN_CANDIDATES: usize = 5;
 /// Flows one answer names, so that they never crowd it (design D5).
-const SHOWN_FLOWS: usize = 3;
+pub(crate) const SHOWN_FLOWS: usize = 3;
+/// Heads the steps an Explore answer opens with, whatever room they get.
+const NAMED_HEADING: &str = "### Flows this question names (declared order, not calls)";
 /// Flows an answer opens with, step by step.
 const HEADED_FLOWS: usize = 2;
 /// Words a phrase needs for its flow to open an answer: a single word ("login",
@@ -668,20 +672,33 @@ pub fn head_block(
         return None;
     }
     let mut lines = vec![
-        "### Flows this question names".to_string(),
+        NAMED_HEADING.to_string(),
         "Declared as part of this project. Check what their steps already do and extend them \
          before writing something new."
             .to_string(),
     ];
     let foot = format!("Signatures: {OPEN_FLOW}");
-    let mut left = room.saturating_sub(cost(&lines) + foot.len());
+    // Prefer actual steps to boilerplate in a small Explore opening.
+    let compact = room.saturating_sub(cost(&lines) + foot.len()) < 200 * named.len();
+    if compact {
+        lines.truncate(1);
+    }
+    let mut left = room.saturating_sub(cost(&lines) + if compact { 0 } else { foot.len() });
     for (left_to_show, (asked, resolutions)) in (1..=named.len()).rev().zip(named) {
-        let block = flow_lines(asked, resolutions, left / left_to_show, stale);
+        let block = flow_lines(
+            asked.flow,
+            Some(asked.phrase),
+            resolutions,
+            left / left_to_show,
+            stale,
+        );
         left = left.saturating_sub(cost(&block));
         lines.extend(block);
     }
-    lines.push(foot);
-    Some(lines.join("\n"))
+    if !compact {
+        lines.push(foot);
+    }
+    (cost(&lines) <= room + 1).then(|| lines.join("\n"))
 }
 
 /// What lines add to a joined answer.
@@ -694,23 +711,60 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+pub(crate) fn ranked_outline(
+    flow: &Flow,
+    resolutions: &[Resolution],
+    room: usize,
+    stale: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let lines = flow_lines(
+        flow,
+        None,
+        resolutions,
+        room.saturating_sub(NAMED_HEADING.len() + 1),
+        stale,
+    );
+    (NAMED_HEADING.len() + cost(&lines) <= room)
+        .then(|| format!("{NAMED_HEADING}\n{}", lines.join("\n")))
+}
+
+pub(crate) fn ranked_candidates(
+    scored: &[ScoredFlow<'_>],
+    room: usize,
+    shown: &mut Vec<String>,
+) -> Option<String> {
+    let mut text = String::from("### Possible business flows");
+    for hit in scored.iter().take(SHOWN_FLOWS) {
+        let flow = hit.flow;
+        let line = format!(
+            "\n- `{}` {}: {} steps",
+            flow.id,
+            normalize_ws_truncated_bounded(&flow.title, 64, 80),
+            flow.steps.len()
+        );
+        if text.len() + line.len() > room {
+            break;
+        }
+        text.push_str(&line);
+        shown.push(flow.id.clone());
+    }
+    (!shown.is_empty()).then_some(text)
+}
+
 fn flow_lines(
-    asked: &Asked<'_>,
+    flow: &Flow,
+    phrase: Option<&str>,
     resolutions: &[Resolution],
     share: usize,
     stale: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
-    let flow = asked.flow;
-    let head = [
-        String::new(),
-        format!(
-            "`{}` {} (matched \"{}\")",
-            flow.id,
-            one_line(&flow.title),
-            asked.phrase
-        ),
-        one_line(&flow.description),
-    ];
+    let title = normalize_ws_truncated_bounded(&flow.title, 64, 80.min(share / 4));
+    let mut label = format!("`{}` {title}", flow.id);
+    if let Some(phrase) = phrase {
+        let phrase = normalize_ws_truncated_bounded(phrase, 64, 80.min(share / 4));
+        label.push_str(&format!(" (matched \"{phrase}\")"));
+    }
+    let mut head = vec![String::new(), label];
     let steps = |detail: bool| -> Vec<String> {
         (1..)
             .zip(flow.steps.iter().zip(resolutions))
@@ -756,7 +810,13 @@ fn flow_lines(
         shown.truncate(kept);
         shown.push(tail(more));
     }
-    head.into_iter().chain(shown).collect()
+    let spare = room.saturating_sub(cost(&shown) + 1);
+    let description = normalize_ws_truncated_bounded(&flow.description, 80, spare.min(96));
+    if !description.is_empty() {
+        head.push(description);
+    }
+    head.extend(shown);
+    head
 }
 
 /// A [`Mention`] as data, for answers that are JSON.
@@ -918,6 +978,8 @@ pub fn render(
     ];
     if view == View::Sources {
         lines.push("Declared: step order, role, symbol, file, via and note. Symbol locations and signatures: index.".into());
+    } else if view == View::Outline {
+        lines.push("Declared order, not call edges. Symbol locations: index.".into());
     }
     for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(resolutions)) {
         lines.push(format!(
@@ -1208,7 +1270,8 @@ mod tests {
         assert_eq!(
             view(View::Outline),
             format!(
-                "{head}{moved}   via: run.started\n2. [job] jobs.yml — missing{tail}\n\n\
+                "{head}Declared order, not call edges. Symbol locations: index.\n\
+                 {moved}   via: run.started\n2. [job] jobs.yml — missing{tail}\n\n\
                  Outline: notes, signatures and source details are left out. Read the whole \
                  flow before changing it: `rem_graph_flow` with `id` and no `detail` if that \
                  tool is listed, else CLI `rem-graph flows show run`."
