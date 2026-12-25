@@ -709,14 +709,25 @@ pub(crate) fn contained_metadata(
     what: &str,
 ) -> Result<(PathBuf, std::io::Result<std::fs::Metadata>)> {
     let mut path = root.to_path_buf();
-    let mut last = None;
+    let mut last: Option<std::io::Result<std::fs::Metadata>> = None;
     for part in file.components() {
         match part {
             Component::Normal(name) => path.push(name),
             Component::CurDir => continue,
             _ => bail!("{what} must be a path inside the project"),
         }
-        let metadata = path.symlink_metadata();
+        // Windows reports a path below a file as missing, which would pass for
+        // an absent directory; Unix says it is not a directory.
+        let below_file = match &last {
+            Some(Ok(parent)) => !parent.is_dir(),
+            Some(Err(e)) => e.kind() == ErrorKind::NotADirectory,
+            None => false,
+        };
+        let metadata = if below_file {
+            Err(ErrorKind::NotADirectory.into())
+        } else {
+            path.symlink_metadata()
+        };
         if metadata.as_ref().is_ok_and(|m| m.is_symlink()) {
             bail!("{what} must not go through a symlink");
         }
