@@ -1,7 +1,8 @@
-//! Static Model2Vec encoder for `minishlab/potion-code-16M-v2`.
+//! Static Model2Vec encoder for `minishlab/potion-code-16M-v2` (the default) and
+//! `minishlab/blink-code-16M` (an optional add-on the user downloads).
 //!
-//! The model directory holds `model.safetensors` (one F16 tensor `embeddings`,
-//! shape `[vocab, 256]`), `tokenizer.json` (BertNormalizer + BertPreTokenizer +
+//! The model directory holds `model.safetensors` (one tensor `embeddings`,
+//! shape `[vocab, 256]`, F16 for potion, F32 for Blink), `tokenizer.json` (BertNormalizer + BertPreTokenizer +
 //! WordPiece) and `config.json`. Everything is parsed by hand: no tokenizer or
 //! tensor crate. Any malformed or unexpected file makes [`Model::load`] fail with
 //! a reason; the caller turns semantic search off and keeps the graph-only output.
@@ -20,8 +21,13 @@ pub mod segment;
 mod tokenizer;
 mod unicode_tables;
 
-/// Embedding width of potion-code-16M-v2.
+/// Embedding width of both supported models.
 pub const DIM: usize = 256;
+
+/// The models an index records as the maker of its vectors. An index that
+/// records none was embedded by [`POTION`].
+pub const POTION: &str = "potion-code-16M-v2";
+pub const BLINK: &str = "blink-code-16M";
 
 /// model2vec's default `max_length` for `encode`: what a query gets.
 pub const QUERY_MAX_TOKENS: usize = 512;
@@ -49,9 +55,11 @@ pub struct Model {
     /// `model.safetensors`, memory-mapped where the platform allows, so every
     /// rem-graph process on the machine shares one copy of it in the page cache.
     file: mapped::FileBytes,
-    /// Where the row-major `[vocab, DIM]` little-endian F16 table starts in
+    /// Where the row-major `[vocab, DIM]` little-endian table starts in
     /// `file`.
     table_start: usize,
+    /// The table holds F32 (Blink) rather than F16 (potion).
+    f32_rows: bool,
     /// model2vec truncates query text to `max_length * median_token_length` chars.
     median_token_len: usize,
     normalize: bool,
@@ -74,6 +82,7 @@ impl Model {
         let wp = tokenizer::WordPiece {
             vocab: &self.tok.vocab,
             unk_id: self.tok.unk_id,
+            specials: &self.tok.specials,
             pad_id: self.tok.pad_id,
             max_input_chars_per_word: self.tok.max_input_chars_per_word,
         };
@@ -99,10 +108,17 @@ impl Model {
             return v;
         }
         let table = &self.file[self.table_start..];
+        let width = if self.f32_rows { 4 } else { 2 };
         for &id in &ids {
-            let row = &table[id as usize * DIM * 2..][..DIM * 2];
-            for (acc, h) in v.iter_mut().zip(row.as_chunks::<2>().0) {
-                *acc += f16_to_f32(u16::from_le_bytes(*h));
+            let row = &table[id as usize * DIM * width..][..DIM * width];
+            if self.f32_rows {
+                for (acc, b) in v.iter_mut().zip(row.as_chunks::<4>().0) {
+                    *acc += f32::from_le_bytes(*b);
+                }
+            } else {
+                for (acc, h) in v.iter_mut().zip(row.as_chunks::<2>().0) {
+                    *acc += f16_to_f32(u16::from_le_bytes(*h));
+                }
             }
         }
         let n = ids.len() as f32;
@@ -131,7 +147,7 @@ impl Model {
                 source,
             }
         })?;
-        let table_start = parse_safetensors(&file, tok.vocab.len())?;
+        let (table_start, f32_rows) = parse_safetensors(&file, tok.vocab.len())?;
         // A missing config.json means model2vec's default (no normalization);
         // any other read error is a broken model.
         let normalize = match std::fs::read(dir.join("config.json")) {
@@ -161,6 +177,7 @@ impl Model {
             tok,
             file,
             table_start,
+            f32_rows,
             median_token_len,
             normalize,
         })
@@ -169,17 +186,25 @@ impl Model {
     pub fn vocab_size(&self) -> usize {
         self.tok.vocab.len()
     }
+
+    /// Which supported model this is: vectors of different models never mix.
+    // ponytail: told apart by dtype, the two pinned models being the only
+    // supported ones; hash the table if a third one of the same dtype appears.
+    pub fn id(&self) -> &'static str {
+        if self.f32_rows { BLINK } else { POTION }
+    }
 }
 
 /// The Hugging Face revision the install scripts pin.
 const MODEL_REV: &str = "e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b";
 
 /// Where the install scripts put the model, in the order they look:
-/// `REM_GRAPH_MODEL_PATH`, else the default install directory
-/// (`${XDG_DATA_HOME:-~/.local/share}/rem-graph/models/potion-code-16M-v2` from
-/// `install.sh`, `%LOCALAPPDATA%\rem-graph\models\potion-code-16M-v2` from
-/// `install.ps1`); then the Hugging Face cache snapshot of the pinned revision.
-/// The first that holds `model.safetensors` wins.
+/// `REM_GRAPH_MODEL_PATH`, else under the default model directory
+/// (`${XDG_DATA_HOME:-~/.local/share}/rem-graph/models` from `install.sh`,
+/// `%LOCALAPPDATA%\rem-graph\models` from `install.ps1`) the Blink add-on,
+/// then potion; then the Hugging Face cache snapshot of potion's pinned
+/// revision. The first that holds `model.safetensors` wins, so downloading the
+/// add-on is what turns it on and deleting it turns it off.
 pub fn find_model_dir() -> Option<PathBuf> {
     model_dir_candidates(cfg!(windows), |k| std::env::var_os(k))
         .into_iter()
@@ -189,18 +214,21 @@ pub fn find_model_dir() -> Option<PathBuf> {
 fn model_dir_candidates(windows: bool, env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let set = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = set(if windows { "USERPROFILE" } else { "HOME" });
-    let installed = set("REM_GRAPH_MODEL_PATH").or_else(|| {
-        let data = if windows {
-            set("LOCALAPPDATA")
-        } else {
-            set("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local").join("share")))
-        }?;
-        Some(
-            data.join("rem-graph")
-                .join("models")
-                .join("potion-code-16M-v2"),
-        )
-    });
+    let installed = match set("REM_GRAPH_MODEL_PATH") {
+        Some(dir) => vec![dir],
+        None => {
+            let data = if windows {
+                set("LOCALAPPDATA")
+            } else {
+                set("XDG_DATA_HOME")
+                    .or_else(|| home.as_ref().map(|h| h.join(".local").join("share")))
+            };
+            data.map_or_else(Vec::new, |data| {
+                let models = data.join("rem-graph").join("models");
+                vec![models.join(BLINK), models.join(POTION)]
+            })
+        }
+    };
     let hub = set("HF_HUB_CACHE").or_else(|| {
         let hf = set("HF_HOME")
             .or_else(|| home.as_ref().map(|h| h.join(".cache").join("huggingface")))?;
@@ -235,6 +263,7 @@ mod locate_tests {
         assert_eq!(
             candidates(&[("HOME", "/h")]),
             [
+                PathBuf::from("/h/.local/share/rem-graph/models/blink-code-16M"),
                 PathBuf::from("/h/.local/share/rem-graph/models/potion-code-16M-v2"),
                 PathBuf::from(format!(
                     "/h/.cache/huggingface/hub/models--minishlab--potion-code-16M-v2/snapshots/{MODEL_REV}"
@@ -258,11 +287,12 @@ mod locate_tests {
             ("HF_HOME", "/hf"),
             ("REM_GRAPH_MODEL_PATH", ""),
         ]);
+        assert_eq!(dirs[0], PathBuf::from("/x/rem-graph/models/blink-code-16M"));
         assert_eq!(
-            dirs[0],
+            dirs[1],
             PathBuf::from("/x/rem-graph/models/potion-code-16M-v2")
         );
-        assert!(dirs[1].starts_with("/hf/hub/"));
+        assert!(dirs[2].starts_with("/hf/hub/"));
     }
 
     #[test]
@@ -277,6 +307,7 @@ mod locate_tests {
         assert_eq!(
             candidates_on(true, &vars),
             [
+                PathBuf::from("/l/rem-graph/models/blink-code-16M"),
                 PathBuf::from("/l/rem-graph/models/potion-code-16M-v2"),
                 PathBuf::from(format!(
                     "/u/.cache/huggingface/hub/models--minishlab--potion-code-16M-v2/snapshots/{MODEL_REV}"
@@ -353,7 +384,7 @@ fn parse_tokenizer(tok: &Value) -> Result<TokenizerConfig, ModelError> {
         .ok_or_else(|| bad(format!("unk_token {unk:?} not in vocab")))?;
     let max_input_chars_per_word = m["max_input_chars_per_word"].as_u64().unwrap_or(100) as usize;
 
-    // Only the two added tokens this model ships are implemented, with exactly
+    // Only the added tokens these two models ship are implemented, with exactly
     // the matching flags `tokenizer.rs` reproduces; fail closed on anything else
     // rather than tokenize differently from Python.
     let flags = |t: &Value, normalized: bool, single_word: bool, strip: bool| {
@@ -363,10 +394,23 @@ fn parse_tokenizer(tok: &Value) -> Result<TokenizerConfig, ModelError> {
             && t["rstrip"] == strip
     };
     let mut pad_id = None;
+    // Matched in the raw text, even inside words: potion's [UNK], and all four
+    // of Blink's.
+    let mut specials = vec![("[UNK]", unk_id)];
     for t in tok["added_tokens"].as_array().into_iter().flatten() {
         let id = t["id"].as_u64().map(|i| i as u32);
         let ok = match t["content"].as_str() {
             Some(c) if c == unk => id == Some(unk_id) && flags(t, false, false, false),
+            Some(c) if flags(t, false, false, false) => {
+                let name = ["[PAD]", "[CLS]", "[SEP]"].into_iter().find(|&s| s == c);
+                match name.zip(id.filter(|i| vocab.get(c) == Some(i))) {
+                    Some(special) => {
+                        specials.push(special);
+                        true
+                    }
+                    None => false,
+                }
+            }
             // lstrip/rstrip only eat whitespace the pre-tokenizer drops anyway.
             Some("[PAD]") => {
                 pad_id = id.filter(|i| vocab.get("[PAD]") == Some(i));
@@ -386,6 +430,7 @@ fn parse_tokenizer(tok: &Value) -> Result<TokenizerConfig, ModelError> {
     Ok(TokenizerConfig {
         vocab,
         unk_id,
+        specials,
         pad_id,
         max_input_chars_per_word,
         truncation,
@@ -395,14 +440,15 @@ fn parse_tokenizer(tok: &Value) -> Result<TokenizerConfig, ModelError> {
 struct TokenizerConfig {
     vocab: HashMap<String, u32>,
     unk_id: u32,
+    specials: Vec<(&'static str, u32)>,
     pad_id: Option<u32>,
     max_input_chars_per_word: usize,
     truncation: Option<usize>,
 }
 
 /// Validate the safetensors file and return the byte offset of its
-/// `[vocab_len, DIM]` F16 `embeddings` table.
-fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<usize, ModelError> {
+/// `[vocab_len, DIM]` `embeddings` table and whether it is F32 rather than F16.
+fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<(usize, bool), ModelError> {
     let bad = |m: String| ModelError::Safetensors(m);
     let header_len = bytes
         .get(..8)
@@ -431,12 +477,16 @@ fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<usize, ModelError
     let t = header
         .get("embeddings")
         .ok_or_else(|| bad("no tensor named embeddings".into()))?;
-    if t["dtype"] != "F16" {
-        return Err(bad(format!(
-            "embeddings dtype must be F16, got {}",
-            t["dtype"]
-        )));
-    }
+    let f32_rows = match t["dtype"].as_str() {
+        Some("F16") => false,
+        Some("F32") => true,
+        _ => {
+            return Err(bad(format!(
+                "embeddings dtype must be F16 or F32, got {}",
+                t["dtype"]
+            )));
+        }
+    };
     let shape: Vec<u64> = t["shape"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_u64).collect())
@@ -454,7 +504,7 @@ fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<usize, ModelError
                 .collect()
         })
         .unwrap_or_default();
-    let want = vocab_len * DIM * 2;
+    let want = vocab_len * DIM * if f32_rows { 4 } else { 2 };
     let s = match off[..] {
         [s, e] if e >= s && e - s == want && data_start.saturating_add(e) <= bytes.len() => s,
         _ => {
@@ -463,7 +513,7 @@ fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<usize, ModelError
             )));
         }
     };
-    Ok(data_start + s)
+    Ok((data_start + s, f32_rows))
 }
 
 /// IEEE 754 half → single by bit rebasing (no float math on the hot path).

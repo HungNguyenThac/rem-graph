@@ -1,5 +1,5 @@
 //! Hugging Face `tokenizers` BertNormalizer + BertPreTokenizer + WordPiece, as
-//! configured in potion-code-16M-v2's `tokenizer.json`, with
+//! configured in potion-code-16M-v2's and blink-code-16M's `tokenizer.json`, with
 //! `add_special_tokens=False`. Parity with the Python package is pinned by
 //! `tests/model2vec_parity.rs`.
 //!
@@ -14,9 +14,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::unicode_tables::{MARK_NONSPACING, OTHER, PUNCTUATION};
 
-/// Added tokens from `tokenizer.json`: `[UNK]` matches raw text; `[PAD]` matches
-/// normalized text as a single word.
-const UNK_LITERAL: &str = "[UNK]";
+/// potion's `[PAD]` matches normalized text as a single word.
 const PAD_NORMALIZED: &str = "[pad]";
 
 fn in_table(table: &[(u32, u32)], c: char) -> bool {
@@ -85,6 +83,8 @@ fn normalize(text: &str) -> String {
 pub(crate) struct WordPiece<'a> {
     pub vocab: &'a HashMap<String, u32>,
     pub unk_id: u32,
+    /// Added tokens matched in the raw text.
+    pub specials: &'a [(&'static str, u32)],
     pub pad_id: Option<u32>,
     pub max_input_chars_per_word: usize,
 }
@@ -93,12 +93,19 @@ impl WordPiece<'_> {
     /// Token ids for `text`, including `[UNK]` ids (model2vec drops them).
     pub fn encode(&self, text: &str) -> Vec<u32> {
         let mut ids = Vec::new();
-        for (i, piece) in text.split(UNK_LITERAL).enumerate() {
-            if i > 0 {
-                ids.push(self.unk_id);
+        let mut start = 0;
+        for (i, _) in text.match_indices('[') {
+            if let Some(&(literal, id)) = self
+                .specials
+                .iter()
+                .find(|(literal, _)| text[i..].starts_with(literal))
+            {
+                self.encode_normalized(&normalize(&text[start..i]), &mut ids);
+                ids.push(id);
+                start = i + literal.len();
             }
-            self.encode_normalized(&normalize(piece), &mut ids);
         }
+        self.encode_normalized(&normalize(&text[start..]), &mut ids);
         ids
     }
 

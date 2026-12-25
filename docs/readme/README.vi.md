@@ -135,6 +135,10 @@ và SHA-256) phục vụ tìm kiếm ngữ nghĩa offline trên CPU. Đặt `REM
 `REM_GRAPH_MODEL_PATH` để trỏ tới thư mục riêng
 ([chi tiết](https://remgraph.xyz/vi/docs/guide/install#the-semantic-search-model)).
 
+**Gói thêm tuỳ chọn:** chạy lại trình cài đặt với `REM_GRAPH_BLINK=1` để tải thêm model
+`blink-code-16M` (64 MB). Khi đó rem-graph dùng nó thay cho potion; chạy `rem-graph index` ở các dự án
+đã index, và xoá thư mục model của nó để quay lại.
+
 ### Build từ mã nguồn
 
 SQLite đã được đóng gói sẵn, không cần cài header SQLite của hệ thống:

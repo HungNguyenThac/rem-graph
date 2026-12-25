@@ -68,11 +68,12 @@ use crate::query_paths::{
 /// list a single hop); the MCP tools call them with no depth override.
 const CALL_DEPTH: usize = 1;
 
-/// A query's embedding, or none without a model (it loads on the first query
-/// that needs it; a broken one counts as none): the search then runs on BM25
-/// and Semble's ranking alone.
-fn query_embedding(query: &str) -> Vec<f32> {
-    rem_graph_watch::chunks::semantic_model().map_or_else(Vec::new, |model| {
+/// A query's embedding, or none without the index's model (it loads on the
+/// first query that needs it; a broken one, or another model than the one that
+/// embedded the index, counts as none): the search then runs on BM25 and
+/// Semble's ranking alone.
+fn query_embedding(store: &Store, query: &str) -> Vec<f32> {
+    rem_graph_watch::chunks::index_model(store).map_or_else(Vec::new, |model| {
         model
             .encode(query, Some(rem_graph_embed::QUERY_MAX_TOKENS))
             .to_vec()
@@ -405,7 +406,7 @@ impl RemGraphEngine {
                 &self.store,
                 &search,
                 &names,
-                &query_embedding,
+                &|q| query_embedding(&self.store, q),
                 &|path, start, end| self.project_source(path).verified_span(start, end),
             )
         } else {
@@ -476,7 +477,7 @@ impl RemGraphEngine {
             return None;
         }
         let source = crate::semantic::chunk_source(&self.store)?;
-        let query_vec = query_embedding(query);
+        let query_vec = query_embedding(&self.store, query);
         let ranked =
             rem_graph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
                 self.project_source(&c.meta.file_path)

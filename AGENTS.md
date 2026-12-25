@@ -82,9 +82,10 @@ exclude = ["crates/rem-graph-ui/viewer/"]
    add AI, LLM, inference, ML-framework, tokenizer, or vector-database
    dependencies; `scripts/guardrail.sh` enforces the dependency boundary. The one
    embedding path is `rem-graph-embed`: a hand-written static encoder (token
-   lookup and mean, no neural network) for one pinned, optional model. The binary
-   never downloads the model (the install scripts do, unless
-   `REM_GRAPH_NO_MODEL=1`). Without a valid model, semantic search runs on BM25
+   lookup and mean, no neural network) for two pinned, optional models: potion
+   (the default) and the Blink add-on a user asks for. The binary never
+   downloads a model (the install scripts do, unless `REM_GRAPH_NO_MODEL=1`),
+   and one index never mixes two models' vectors. Without a usable model, semantic search runs on BM25
    and Semble's ranking alone; `REM_GRAPH_SEMANTIC=0` turns it off, and output is
    then identical to graph-only output. Graph artifacts (nodes, edges, IDs,
    goldens) never depend on the model.

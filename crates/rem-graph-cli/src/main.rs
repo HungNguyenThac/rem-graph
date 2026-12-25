@@ -3044,6 +3044,19 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
     // hash behind "up to date" cannot see them (upstream #2336).
     let health = FilesMissingSymbols::from_files(snapshot.pending.files());
     let model = rem_graph_watch::chunks::semantic_model_dir();
+    // Set when the installed model did not make this index's embeddings.
+    let other_model = snapshot
+        .embedded_by
+        .as_deref()
+        .filter(|_| semantic_on)
+        .zip(rem_graph_watch::chunks::semantic_model())
+        .filter(|(by, installed)| *by != installed.id())
+        .map(|(by, installed)| {
+            format!(
+                "index embedded with {by}, installed model is {}: run `rem-graph index`",
+                installed.id()
+            )
+        });
     let declared = match (&loaded_declarations, &snapshot.declaration_names) {
         (Some(loaded), Some(names)) => loaded.health(names, &project),
         _ => Health::default(),
@@ -3078,8 +3091,12 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
             "filesWithParseErrors": health.parse_errors.len(),
             "semantic": {
                 "enabled": semantic_on,
-                "reason": (!semantic_on).then_some("disabled by REM_GRAPH_SEMANTIC=0"),
-                "model": model.is_ok(),
+                "reason": if semantic_on {
+                    other_model.clone()
+                } else {
+                    Some("disabled by REM_GRAPH_SEMANTIC=0".to_string())
+                },
+                "model": model.is_ok() && other_model.is_none(),
                 "chunkedFiles": chunked_files,
                 "files": file_count,
             },
@@ -3212,10 +3229,10 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
             "  Semantic:  {} of {} files chunked{}",
             format_number(chunked_files),
             format_number(file_count),
-            if model.is_ok() {
-                ""
-            } else {
-                " (BM25, no model)"
+            match &other_model {
+                Some(reason) => format!(" (BM25: {reason})"),
+                None if model.is_ok() => String::new(),
+                None => " (BM25, no model)".to_string(),
             }
         );
     } else {
@@ -3774,6 +3791,7 @@ struct StatusStoreSnapshot {
     built_with_extraction_version: Option<u64>,
     resolution_incomplete: bool,
     chunked_files: i64,
+    embedded_by: Option<String>,
     declaration_names: Option<rem_graph_mcp::declarations::DeclarationNames>,
     layers: rem_graph_store::LayerEpochs,
     layer: i64,
@@ -3796,6 +3814,7 @@ impl StatusStoreSnapshot {
             .and_then(|v| v.parse::<u64>().ok());
         let resolution_incomplete = store.is_resolution_incomplete()?;
         let chunked_files = store.chunked_file_count()?;
+        let embedded_by = rem_graph_watch::chunks::embedded_by(&store)?;
         let declaration_names = declarations.and_then(|loaded| {
             loaded
                 .read_names(&store)
@@ -3820,6 +3839,7 @@ impl StatusStoreSnapshot {
             built_with_extraction_version,
             resolution_incomplete,
             chunked_files,
+            embedded_by,
             declaration_names,
             layers,
             layer,

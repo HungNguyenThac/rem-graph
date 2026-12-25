@@ -27,6 +27,9 @@ const FILES_NEEDING_CHUNKS_SQL: &str = "SELECT f.* FROM files f
         OR (?1 >= 0 AND c.vec_bytes <> ?1)
      ORDER BY f.path";
 
+/// The `project_metadata` key naming the model that made the embeddings.
+const EMBEDDING_MODEL_KEY: &str = "embedding_model";
+
 /// One chunk ready to store: its 1-based inclusive lines, its embedding (empty
 /// without a model), and the term frequencies of its BM25 text with that
 /// text's token count.
@@ -47,6 +50,26 @@ impl Store {
             .query_row("SELECT EXISTS (SELECT 1 FROM chunk_files)", [], |row| {
                 row.get(0)
             })
+    }
+
+    /// Whether any chunk holds an embedding.
+    pub fn has_embeddings(&self) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chunk_files WHERE vec_bytes > 0)",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    /// The model recorded as the maker of the embeddings, if one was.
+    pub fn embedding_model(&self) -> rusqlite::Result<Option<String>> {
+        self.get_project_metadata(EMBEDDING_MODEL_KEY)
+    }
+
+    /// Record `model` as the maker of the embeddings about to be written.
+    pub fn set_embedding_model(&self, model: &str) -> rusqlite::Result<()> {
+        self.set_project_metadata(EMBEDDING_MODEL_KEY, model)?;
+        Ok(())
     }
 
     /// Replace `path`'s chunks with `chunks`, cut from content hashing to

@@ -29,7 +29,7 @@
 | `%USERPROFILE%\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`，或 `REM_GRAPH_PS_PROFILE` 指定的文件                                                     | 加载 PowerShell 补全脚本的一行                                                                                                                                                                          | `rem-graph completions powershell --install`                                    |
 | 用户状态目录：`$XDG_STATE_HOME/rem-graph/`，否则为 `~/.local/state/rem-graph/`；Windows 上为 `%LOCALAPPDATA%\rem-graph\`                                               | 每个运行中的 MCP 服务一个小文件，供 `rem-graph mcp list` 和 `rem-graph http list` 查找；以及每个用 `--detach` 启动的 HTTP 服务的日志                                                                    | `serve --mcp` 和 `serve --http`。服务退出后条目会被清除，日志则保留到你删除为止 |
 | 系统临时目录                                                                                                                                                           | 后台进程的 socket，仅在 `.rem-graph/daemons/` 所在的文件系统无法容纳 socket 时                                                                                                                          | 后台进程                                                                        |
-| `${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/`，Windows 上为 `%LOCALAPPDATA%\rem-graph\models\`，或 `REM_GRAPH_MODEL_PATH`                                   | 用于语义搜索的 potion-code-16M-v2 模型                                                                                                                                                                  | 安装脚本，除非设置了 `REM_GRAPH_NO_MODEL=1`                                     |
+| `${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/`，Windows 上为 `%LOCALAPPDATA%\rem-graph\models\`，或 `REM_GRAPH_MODEL_PATH`                                   | 用于语义搜索的 potion-code-16M-v2 模型，以及按需安装的 blink-code-16M                                                                                                                                   | 安装脚本，除非设置了 `REM_GRAPH_NO_MODEL=1`                                     |
 
 在 WSL 的 Windows 驱动器上，项目目录是 `.rem-graph-wsl/` 而不是 `.rem-graph/`；`REM_GRAPH_DIR` 可以指定其他名称。
 
@@ -37,11 +37,11 @@
 
 ## 联网行为
 
-| 操作                                    | 连接到                                                                               |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| 建立索引、同步、所有查询和所有 MCP 工具 | 不联网                                                                               |
-| 安装脚本                                | GitHub，用于下载发布版本                                                             |
-| 安装脚本                                | Hugging Face，用于下载模型（设置 `REM_GRAPH_NO_MODEL=1` 或已有通过校验的副本时跳过） |
+| 操作                                    | 连接到                                                                                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 建立索引、同步、所有查询和所有 MCP 工具 | 不联网                                                                                                                                 |
+| 安装脚本                                | GitHub，用于下载发布版本                                                                                                               |
+| 安装脚本                                | Hugging Face，用于下载模型，以及设置 `REM_GRAPH_BLINK=1` 时的 Blink 附加模型（设置 `REM_GRAPH_NO_MODEL=1` 或已有通过校验的副本时跳过） |
 
 ## 监听连接
 

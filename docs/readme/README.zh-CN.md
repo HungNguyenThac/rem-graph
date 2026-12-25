@@ -129,6 +129,10 @@ irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/inst
 用于本机 CPU 离线语义检索。设置 `REM_GRAPH_NO_MODEL=1` 可跳过，或通过 `REM_GRAPH_MODEL_PATH` 指定
 自定义路径（[详见安装说明](https://remgraph.xyz/zh/docs/guide/install#the-semantic-search-model)）。
 
+**可选附加模型：**设置 `REM_GRAPH_BLINK=1` 重新运行安装脚本，会额外下载 64 MB 的
+`blink-code-16M` 模型，之后 rem-graph 用它代替 potion；已建索引的项目需运行 `rem-graph index`，
+删除该模型目录即可换回。
+
 ### 从源码编译
 
 已内置 SQLite，无需安装系统级 SQLite 头文件：

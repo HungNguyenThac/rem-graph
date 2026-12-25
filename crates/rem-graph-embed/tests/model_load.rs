@@ -95,10 +95,33 @@ fn broken_header_json() {
 #[test]
 fn broken_dtype() {
     let mut h = good_header();
-    h["embeddings"]["dtype"] = json!("F32");
+    h["embeddings"]["dtype"] = json!("BF16");
     assert!(
         load_err(&tokenizer(), &safetensors(&h, VOCAB.len() * DIM * 2))
-            .contains("dtype must be F16")
+            .contains("dtype must be F16 or F32")
+    );
+}
+
+/// The Blink add-on: an F32 table and added tokens all matched in raw text.
+#[test]
+fn blink_shaped_fixture_loads_under_its_own_id() {
+    let mut tok = tokenizer();
+    for flag in ["single_word", "lstrip", "rstrip", "normalized"] {
+        tok["added_tokens"][0][flag] = json!(false);
+    }
+    let n = VOCAB.len() * DIM * 4;
+    let h = json!({"embeddings": {"dtype": "F32", "shape": [VOCAB.len(), DIM], "data_offsets": [0, n]}});
+    let dir = write_model(&tok, &safetensors(&h, n));
+    let model = Model::load(dir.path()).unwrap();
+    assert_eq!(model.id(), rem_graph_embed::BLINK);
+    // [PAD] inside a word splits it; potion's only matches it as a word.
+    assert_eq!(
+        model
+            .tokenize("x[PAD]x", None)
+            .iter()
+            .filter(|&&id| id == 0)
+            .count(),
+        1
     );
 }
 

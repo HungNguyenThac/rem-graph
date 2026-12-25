@@ -45,6 +45,12 @@ holds a verified copy. A failed or mismatched download does not stop the install
 works without the model. Run the script again to retry. A model installed later is used from the next `sync`, which
 embeds the chunks cut without it.
 
+**Optional add-on.** Run the script again with `REM_GRAPH_BLINK=1` to also fetch `minishlab/blink-code-16M` (about 64 MB),
+verified the same way, into `blink-code-16M` beside the default model. RemGraph then uses it instead; delete that
+directory to go back. The two models' vectors cannot be compared, so run `rem-graph index` in each project already
+indexed after switching. Until then search there runs on BM25, and `rem-graph status` says so.
+`REM_GRAPH_MODEL_PATH` overrides both models.
+
 `rem-graph explore` and `rem-graph semantic` use the model to add vector similarity when locating code from a
 plain-language question. Without the model (as long as semantic chunks exist in the index), both still run BM25 and
 Semble's ranking over indexed chunks; only setting `REM_GRAPH_SEMANTIC=0` (or querying an index without chunks) falls

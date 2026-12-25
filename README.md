@@ -135,6 +135,10 @@ by revision and SHA-256) for offline CPU semantic search. Set `REM_GRAPH_NO_MODE
 `REM_GRAPH_MODEL_PATH` to point to a custom location
 ([details](https://remgraph.xyz/docs/guide/install#the-semantic-search-model)).
 
+**Optional add-on:** re-run the installer with `REM_GRAPH_BLINK=1` to also fetch the 64 MB
+`blink-code-16M` model. rem-graph then uses it instead of potion; run `rem-graph index` in projects
+already indexed, and delete its model directory to go back.
+
 ### Build from source
 
 SQLite is bundled, so no system SQLite headers are needed:

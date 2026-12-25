@@ -33,7 +33,7 @@ explicit Markdown reads, but symlinks, `..` traversal, `.git`, `.rem-graph/`, de
 | `%USERPROFILE%\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`, or the file in `REM_GRAPH_PS_PROFILE`                                                                                   | One line that loads the PowerShell completion script                                                                                                                                                                                               | `rem-graph completions powershell --install`                                                                          |
 | Your user state directory: `$XDG_STATE_HOME/rem-graph/`, else `~/.local/state/rem-graph/`; `%LOCALAPPDATA%\rem-graph\` on Windows                                                                     | One small file per running MCP server, so `rem-graph mcp list` and `rem-graph http list` can find them, and a log per HTTP server started with `--detach`                                                                                          | `serve --mcp` and `serve --http`. Entries are cleared once the server has exited; the logs stay until you delete them |
 | The system temp directory                                                                                                                                                                             | The background process's socket, only on filesystems that cannot hold one inside `.rem-graph/daemons/`                                                                                                                                             | the background process                                                                                                |
-| `${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/`, `%LOCALAPPDATA%\rem-graph\models\` on Windows, or `REM_GRAPH_MODEL_PATH`                                                                    | The potion-code-16M-v2 model for semantic search                                                                                                                                                                                                   | the install scripts, unless `REM_GRAPH_NO_MODEL=1`                                                                    |
+| `${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/`, `%LOCALAPPDATA%\rem-graph\models\` on Windows, or `REM_GRAPH_MODEL_PATH`                                                                    | The potion-code-16M-v2 model for semantic search, and blink-code-16M if you asked for it                                                                                                                                                           | the install scripts, unless `REM_GRAPH_NO_MODEL=1`                                                                    |
 
 On a WSL Windows drive the project directory is `.rem-graph-wsl/` instead of `.rem-graph/`, and `REM_GRAPH_DIR`
 chooses another name.
@@ -42,11 +42,11 @@ chooses another name.
 
 ## What goes online
 
-| Action                                         | Connects to                                                                                              |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Indexing, sync, every query and every MCP tool | nothing                                                                                                  |
-| The install scripts                            | GitHub, to download a release                                                                            |
-| The install scripts                            | Hugging Face, to download the model (skipped with `REM_GRAPH_NO_MODEL=1` or when a verified copy exists) |
+| Action                                         | Connects to                                                                                                                                             |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Indexing, sync, every query and every MCP tool | nothing                                                                                                                                                 |
+| The install scripts                            | GitHub, to download a release                                                                                                                           |
+| The install scripts                            | Hugging Face, to download the model, and the Blink add-on with `REM_GRAPH_BLINK=1` (skipped with `REM_GRAPH_NO_MODEL=1` or when a verified copy exists) |
 
 ## What listens for connections
 
