@@ -5,7 +5,7 @@ This page answers the questions people ask most often when they start using RemG
 ## Does RemGraph use AI, or send my code anywhere?
 
 No. The `rem-graph` executable runs no LLM and no inference, and indexing and queries run entirely on your computer. Its
-only model is a static embedding table (potion-code-16M-v2) that `explore` uses to find code from a plain-language
+only model is a static embedding table (potion-code-16M-v2, or the Blink add-on if you ask for it) that `explore` uses to find code from a plain-language
 question. Only the install scripts go online: they download the release from GitHub and that model from Hugging Face.
 [Data and network](../privacy.md) lists everything RemGraph reads, writes and opens.
 
@@ -67,7 +67,7 @@ pending changes, errors, or an oversized WAL warning. Pass `-v` (`--verbose`) fo
 ## What do the hooks installed by `rem-graph install` do, and how can I skip them?
 
 By default, `rem-graph install` installs three project-local hooks (requiring Node.js): `search-method-guard`
-(redirects structural shell searches to RemGraph), `large-read-guard` (bounds oversized file reads and attaches Markdown
+(points structural shell searches to RemGraph: Claude Code and Codex run them with a note, Cursor and Antigravity deny them), `large-read-guard` (bounds oversized file reads and attaches Markdown
 outlines), and `ponytail` (concise coding discipline, auto-deduped if already installed globally). Pass `--no-hooks` to
 skip them, or remove them with `rem-graph uninstall`.
 

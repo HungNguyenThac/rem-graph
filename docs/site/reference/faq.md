@@ -4,7 +4,7 @@
 
 ## RemGraph 用了 AI 吗？会把我的代码发到别处吗？
 
-没有。`rem-graph` 可执行文件不运行 LLM，也不做推理，索引和查询完全在你的电脑上进行。它唯一的模型是静态 embedding 表（potion-code-16M-v2），`explore` 用它根据自然语言问题定位代码。只有安装脚本会联网：从 GitHub 下载发布版本，并从 Hugging Face 下载该模型。[数据与网络](../privacy.md)列出了 RemGraph 读取、写入和连接的全部内容。
+没有。`rem-graph` 可执行文件不运行 LLM，也不做推理，索引和查询完全在你的电脑上进行。它唯一的模型是静态 embedding 表（potion-code-16M-v2，或按需安装的 Blink 附加模型），`explore` 用它根据自然语言问题定位代码。只有安装脚本会联网：从 GitHub 下载发布版本，并从 Hugging Face 下载该模型。[数据与网络](../privacy.md)列出了 RemGraph 读取、写入和连接的全部内容。
 
 ## 要把 `.rem-graph/` 提交到仓库吗？
 
@@ -47,7 +47,7 @@ MCP 服务没有找到可以默认使用的项目。请用 `rem-graph init` 为�
 
 ## `rem-graph install` 默认安装的 Hook 有什么作用？如何跳过？
 
-默认情况下，`rem-graph install` 会安装三个项目级 Hook（需要 Node.js）：`search-method-guard`（将结构化终端搜索引导至 RemGraph）、`large-read-guard`（限制超大文件整篇读取并附带 Markdown 大纲）和 `ponytail`（精简编码规范，若已全局安装会自动去重）。传入 `--no-hooks` 可跳过安装，运行 `rem-graph uninstall` 可一并移除。
+默认情况下，`rem-graph install` 会安装三个项目级 Hook（需要 Node.js）：`search-method-guard`（将结构化终端搜索引导至 RemGraph：Claude Code 与 Codex 照常执行并附提示，Cursor 与 Antigravity 则拒绝）、`large-read-guard`（限制超大文件整篇读取并附带 Markdown 大纲）和 `ponytail`（精简编码规范，若已全局安装会自动去重）。传入 `--no-hooks` 可跳过安装，运行 `rem-graph uninstall` 可一并移除。
 
 ## 如何报告问题？
 
