@@ -1,5 +1,48 @@
 # Changelog
 
+## [1.2.0](https://github.com/HungNguyenThac/rem-graph/compare/v1.1.0...v1.2.0) (2026-12-25)
+
+
+### Features
+
+* **core:** allow optional flow discovery without masking directory errors ([3519f64](https://github.com/HungNguyenThac/rem-graph/commit/3519f64c1951932eb543c2138e5f9a578fb0f12b))
+* **embed:** offer Blink as an optional embedding model ([c60a420](https://github.com/HungNguyenThac/rem-graph/commit/c60a4207d7ce35bef251547902ea575320dd3bc8))
+* **hooks:** advise on Claude Code and Codex instead of denying lookups ([b5dc726](https://github.com/HungNguyenThac/rem-graph/commit/b5dc726a07e551c1b3578f1ac263ebeba552eb0f))
+* **hooks:** make both lookup guards follow the MCP strategy ([d284688](https://github.com/HungNguyenThac/rem-graph/commit/d284688f5654ecf7fb40ef2d80d9363de48b422f))
+* **mcp:** distinguish caller declarations, sample edges and shown file counts ([1a2c748](https://github.com/HungNguyenThac/rem-graph/commit/1a2c7482058b5cd4d4a2cb241b7db3eefebd4b56))
+* **mcp:** reuse declared flow ranking in Explore ([fbfd514](https://github.com/HungNguyenThac/rem-graph/commit/fbfd514ef8e902affe96f3232511e2ddf9adfa50))
+* **mcp:** route indexed questions by intent and listed tools ([6b51930](https://github.com/HungNguyenThac/rem-graph/commit/6b51930739718935419042402c3e4eeb9678b32a))
+* **mcp:** teach strategy, not only routing, in the instructions ([57bfe3f](https://github.com/HungNguyenThac/rem-graph/commit/57bfe3f7c1efbfda7eb5c61870af1fb481b74122))
+* **node:** return a batch of symbols whole when it fits 24 KB ([9c566e1](https://github.com/HungNguyenThac/rem-graph/commit/9c566e15c3aa114e4e02934818f0700a45b9d512))
+* strategy-led MCP guidance, advisory guard hooks, 24 KB batch reads, optional Blink model ([eaac5d5](https://github.com/HungNguyenThac/rem-graph/commit/eaac5d534478c481321c7a03996b87616ddbc33a))
+
+
+### Bug Fixes
+
+* **core:** report a flows or terms path below a file on Windows ([27ea813](https://github.com/HungNguyenThac/rem-graph/commit/27ea8136ac56c11edf91611a58be4b6975977622))
+* **hooks:** close lookup guard gaps and correct its suggestions ([43922f9](https://github.com/HungNguyenThac/rem-graph/commit/43922f93992c7089bc2c3bf6e62b9cf51b49234c))
+* **hooks:** keep backslashes a double-quoted shell word does not escape ([e361058](https://github.com/HungNguyenThac/rem-graph/commit/e3610581c0bda7393f772f82fb550008c4813527))
+* **mcp:** align follow-up guidance with session tools and test intent routing ([cc7a379](https://github.com/HungNguyenThac/rem-graph/commit/cc7a379727b810fcc0b570d8bcacce6ae7b07b07))
+* **mcp:** cap ambiguous flow resolution at three while preserving match counts ([57727b4](https://github.com/HungNguyenThac/rem-graph/commit/57727b4eedcfd9d7e5bb44fb4f2dd3121f694c9b))
+* **mcp:** count only caller rows that fit the output byte budget ([5f9210e](https://github.com/HungNguyenThac/rem-graph/commit/5f9210e12c83e5d9b520c368de012a827fa47328))
+* **mcp:** distinguish absent flows from unreadable declarations and scope source hints ([8b58213](https://github.com/HungNguyenThac/rem-graph/commit/8b5821357ecbaa75462164b1dc6d4e457ca8130a))
+* **mcp:** distinguish declared flow order from indexed call edges in outlines ([af3124f](https://github.com/HungNguyenThac/rem-graph/commit/af3124fb2c6ab53b9d4e1d9a2938fdf4530c04ef))
+* **mcp:** keep follow-up hints scoped to each session ([5f24284](https://github.com/HungNguyenThac/rem-graph/commit/5f242843e555876efa792a2fbccd3d0054c92787))
+* **mcp:** name a flow by adjacent words in text with diacritics ([bb6af39](https://github.com/HungNguyenThac/rem-graph/commit/bb6af398733e3d903c7a35ecbde2c24af4310127))
+* **mcp:** open explore only with flows the question names ([1d53638](https://github.com/HungNguyenThac/rem-graph/commit/1d53638a5560ee1c3f4e54e4457304d267382963))
+* **mcp:** preserve batch read guidance only when node is listed ([a605bfb](https://github.com/HungNguyenThac/rem-graph/commit/a605bfbac213209043147bc30b0d5162d6ab6867))
+* **mcp:** reserve exact elision bytes for ambiguous flow matches ([f52f725](https://github.com/HungNguyenThac/rem-graph/commit/f52f7257b6e04217781468df8070e281c2b34aa1))
+* **mcp:** say in the explore description that it answers a question ([ca9fee2](https://github.com/HungNguyenThac/rem-graph/commit/ca9fee294cea43b20a04be491a7b8859dcc68186))
+* **mcp:** send an unanswered flow lookup to explore ([9cdb53a](https://github.com/HungNguyenThac/rem-graph/commit/9cdb53a4ed0751a2f3602db0c9a2a4f67c599bdd))
+
+
+### Performance Improvements
+
+* **mcp:** parse only the requested flow on exact ID hits ([b8ca149](https://github.com/HungNguyenThac/rem-graph/commit/b8ca1490ffa23394a2db40c553ef9634216ff8ab))
+* **mcp:** reuse matched flows when checking Explore phrase uniqueness ([8d67772](https://github.com/HungNguyenThac/rem-graph/commit/8d67772a4a670db1328bacb380e740c562fb72e1))
+* **mcp:** shorten six tool descriptions and enforce a combined byte budget ([43476a3](https://github.com/HungNguyenThac/rem-graph/commit/43476a3315167a737352651c50a6f1f19d0b7e53))
+* **mcp:** trim session instructions while retaining routing and recovery guidance ([9ca2684](https://github.com/HungNguyenThac/rem-graph/commit/9ca2684c580f547096e41b0b6e235d7facf0f6cf))
+
 ## [1.1.0](https://github.com/HungNguyenThac/rem-graph/compare/v1.0.0...v1.1.0) (2026-12-17)
 
 
