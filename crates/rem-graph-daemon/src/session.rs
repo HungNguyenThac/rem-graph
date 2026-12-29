@@ -25,7 +25,6 @@ use crate::transport::{AsyncStream, Stream};
 /// which surfaces to an MCP host such as Kiro as a 60s "connection timed out"
 /// on the `initialize` handshake. On timeout the hello read returns `Err`,
 /// which `spawn_or_proxy` maps to direct serving.
-#[cfg(unix)]
 pub const DAEMON_HELLO_TIMEOUT_MS: u64 = 2000;
 
 /// Hard cap on the OPTIONAL client-hello line length (mirrors colby

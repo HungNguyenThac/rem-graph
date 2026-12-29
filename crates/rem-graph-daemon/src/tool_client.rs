@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ use rem_graph_mcp::protocol::{ToolContent, ToolResult};
 use serde_json::{Value, json};
 
 use crate::peer::{DaemonPeer, classify_daemon_hello};
-use crate::session::read_daemon_hello;
+use crate::session::{DAEMON_HELLO_TIMEOUT_MS, read_daemon_hello};
 use crate::transport::{Rendezvous, Stream, connect};
 
 const CALL_ID: u64 = 2;
@@ -145,9 +146,38 @@ fn apply_node_max_chars_override(
 
 /// Call `tool` with `arguments` on the daemon at `socket_path` and return the
 /// JSON-RPC `result` object. Fails when the daemon is another build, does not
-/// answer within `timeout` (Unix; elsewhere the call waits), or answers with
-/// a JSON-RPC error.
+/// answer within `timeout` of its hello, or answers with a JSON-RPC error.
+///
+/// The exchange runs on a worker thread and only the wait for it is bounded:
+/// Windows named pipes have no read timeout, and on Unix one never fires while
+/// bytes keep coming. An abandoned worker owns nothing but its connection.
 pub fn call_tool(
+    socket_path: &Path,
+    worktree: &Path,
+    tool: &str,
+    arguments: Value,
+    timeout: Duration,
+) -> Result<Value> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (socket_path, worktree) = (socket_path.to_path_buf(), worktree.to_path_buf());
+    let tool = tool.to_owned();
+    std::thread::spawn(move || {
+        let _ = tx.send(exchange_call(
+            &socket_path,
+            &worktree,
+            &tool,
+            arguments,
+            timeout,
+        ));
+    });
+    match rx.recv_timeout(Duration::from_millis(DAEMON_HELLO_TIMEOUT_MS) + timeout) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => bail!("daemon did not answer within {timeout:?}"),
+        Err(RecvTimeoutError::Disconnected) => bail!("the daemon call ended without a result"),
+    }
+}
+
+fn exchange_call(
     socket_path: &Path,
     worktree: &Path,
     tool: &str,
@@ -852,5 +882,63 @@ mod tests {
             Some(NodeMaxCharsOverride::Bytes(8_000)),
         );
         assert!(other.get("maxChars").is_none());
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use interprocess::local_socket::traits::Listener as _;
+    #[cfg(windows)]
+    use interprocess::local_socket::traits::Stream as _;
+
+    use super::*;
+    use crate::transport::bind;
+
+    /// The daemon sends bytes but never a whole line, so neither a read timeout
+    /// nor a check between lines can end the call.
+    #[test]
+    fn a_call_ends_at_its_deadline_when_the_daemon_never_answers() {
+        let dir = std::env::temp_dir().join(format!("sg-deadline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Windows names a pipe, not a file (see `Rendezvous`).
+        let socket = if cfg!(windows) {
+            PathBuf::from(format!("rem-graph-deadline-{}", std::process::id()))
+        } else {
+            dir.join("d.sock")
+        };
+        let listener = bind(&Rendezvous::from_socket_path(&socket)).expect("bind");
+        std::thread::spawn(move || {
+            let stop = Instant::now() + Duration::from_secs(15);
+            while Instant::now() < stop {
+                let Ok(stream) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let hello = json!({"rem-graph": env!("CARGO_PKG_VERSION"),
+                    "protocol": crate::peer::EXPECTED_PROTOCOL});
+                (&stream)
+                    .write_all(format!("{hello}\n").as_bytes())
+                    .unwrap();
+                while Instant::now() < stop && (&stream).write_all(b" ").is_ok() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        });
+        let started = Instant::now();
+        let error = call_tool(
+            &socket,
+            &dir,
+            "rem_graph_search",
+            json!({}),
+            Duration::from_millis(300),
+        )
+        .expect_err("no answer came");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "the call took {elapsed:?}: {error:#}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
