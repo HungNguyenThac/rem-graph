@@ -826,9 +826,30 @@ fn a_watcher_sync_is_seen_by_the_next_question_to_the_daemon() {
     }
 }
 
-/// An agent reads a command's output pipes to the end. The daemon a cold
-/// `explore` starts must not hold them, or the call lasts until the daemon's
-/// idle exit (300 s by default, reported on Windows).
+/// Run `cmd`, a cold `explore` of `root`, reading its output pipes to the end as
+/// an agent does. The daemon it starts must not hold them, or the call lasts
+/// until the daemon's idle exit (300 s by default, reported on Windows).
+fn assert_cold_explore_releases_pipes(dir: &TestDir, root: &Path, cmd: &mut Command) {
+    let started = Instant::now();
+    let output = cmd
+        .env("REM_GRAPH_NO_WATCH", "1")
+        .env("REM_GRAPH_MODEL_PATH", dir.0.join("model"))
+        .env("REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS", "120000")
+        .env_remove("REM_GRAPH_SEMANTIC")
+        .env_remove("REM_GRAPH_NO_DAEMON")
+        .output()
+        .expect("run the explore command");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(60),
+        "the output pipes stayed open for {elapsed:?}"
+    );
+    let pid = running_daemon(root).expect("the call starts a daemon that outlives it");
+    let _kill = KillOnDrop(pid);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!output.stdout.is_empty(), "{output:?}");
+}
+
 #[test]
 fn a_cold_explore_releases_its_output_pipes_while_the_daemon_runs() {
     let dir = test_dir();
@@ -837,24 +858,76 @@ fn a_cold_explore_releases_its_output_pipes_while_the_daemon_runs() {
     let root_str = root.to_str().unwrap();
     cli(&dir, &["init", root_str], true);
 
-    let started = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
-        .args(["explore", QUESTION, "-p", root_str])
-        .env("REM_GRAPH_NO_WATCH", "1")
-        .env("REM_GRAPH_MODEL_PATH", dir.0.join("model"))
-        .env("REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS", "120000")
-        .env_remove("REM_GRAPH_SEMANTIC")
-        .env_remove("REM_GRAPH_NO_DAEMON")
-        .output()
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rem-graph"));
+    cmd.args(["explore", QUESTION, "-p", root_str]);
+    assert_cold_explore_releases_pipes(&dir, &root, &mut cmd);
+}
+
+/// PowerShell gives the CLI a pipe of its own, and the CLI also inherits the
+/// pipes PowerShell writes to, which are not the CLI's stdio.
+#[test]
+#[cfg_attr(not(windows), ignore = "needs Windows PowerShell")]
+fn a_cold_explore_in_powershell_releases_every_pipe_while_the_daemon_runs() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    cli(&dir, &["init", root.to_str().unwrap()], true);
+
+    let mut cmd = Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "& $env:TEST_EXE explore $env:TEST_QUESTION -p $env:TEST_ROOT | Out-String; exit $LASTEXITCODE",
+    ])
+    .env("TEST_EXE", env!("CARGO_BIN_EXE_rem-graph"))
+    .env("TEST_QUESTION", QUESTION)
+    .env("TEST_ROOT", &root);
+    assert_cold_explore_releases_pipes(&dir, &root, &mut cmd);
+}
+
+/// The background HTTP server has no idle exit, so a pipe it held would never
+/// close: the read is bounded here, and the server is stopped either way.
+#[test]
+fn a_detached_http_server_releases_its_starters_output_pipes() {
+    let dir = test_dir();
+    let registry = dir.0.join("http");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    let child = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args(["serve", "--http", "--detach", "--http-addr", &addr])
+        .env("REM_GRAPH_HTTP_REGISTRY_DIR", &registry)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("run rem-graph binary");
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_secs(60),
-        "the output pipes stayed open for {elapsed:?}"
-    );
-    let pid = running_daemon(&root).expect("the call starts a daemon that outlives it");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(child.wait_with_output()));
+    let output = receiver.recv_timeout(Duration::from_secs(60));
+
+    let entry = rem_graph_daemon::http_registry::registry_file(&registry, &addr);
+    let entry: Value = serde_json::from_str(
+        &fs::read_to_string(entry).unwrap_or_else(|e| panic!("no registry entry: {e}; {output:?}")),
+    )
+    .unwrap();
+    let pid = u32::try_from(entry["pid"].as_u64().unwrap()).unwrap();
     let _kill = KillOnDrop(pid);
+    let output = output
+        .expect("the output pipes stayed open for 60 s")
+        .expect("read the output");
     assert!(output.status.success(), "{output:?}");
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(&addr).is_err() {
+        assert!(Instant::now() < deadline, "the server never listened");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(rem_graph_daemon::is_process_alive(pid));
 }
 
 /// Parallel cold-start `rem-graph semantic` CLI commands with no daemon yet
