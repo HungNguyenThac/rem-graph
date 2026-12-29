@@ -826,6 +826,37 @@ fn a_watcher_sync_is_seen_by_the_next_question_to_the_daemon() {
     }
 }
 
+/// An agent reads a command's output pipes to the end. The daemon a cold
+/// `explore` starts must not hold them, or the call lasts until the daemon's
+/// idle exit (300 s by default, reported on Windows).
+#[test]
+fn a_cold_explore_releases_its_output_pipes_while_the_daemon_runs() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let started = Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args(["explore", QUESTION, "-p", root_str])
+        .env("REM_GRAPH_NO_WATCH", "1")
+        .env("REM_GRAPH_MODEL_PATH", dir.0.join("model"))
+        .env("REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS", "120000")
+        .env_remove("REM_GRAPH_SEMANTIC")
+        .env_remove("REM_GRAPH_NO_DAEMON")
+        .output()
+        .expect("run rem-graph binary");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(60),
+        "the output pipes stayed open for {elapsed:?}"
+    );
+    let pid = running_daemon(&root).expect("the call starts a daemon that outlives it");
+    let _kill = KillOnDrop(pid);
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// Parallel cold-start `rem-graph semantic` CLI commands with no daemon yet
 /// must coalesce onto the one daemon they spawn instead of each running a cold
 /// in-process scan.
