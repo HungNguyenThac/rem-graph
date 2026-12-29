@@ -900,7 +900,12 @@ mod deadline_tests {
     fn a_call_ends_at_its_deadline_when_the_daemon_never_answers() {
         let dir = std::env::temp_dir().join(format!("sg-deadline-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let socket = dir.join("d.sock");
+        // Windows names a pipe, not a file (see `Rendezvous`).
+        let socket = if cfg!(windows) {
+            PathBuf::from(format!("rem-graph-deadline-{}", std::process::id()))
+        } else {
+            dir.join("d.sock")
+        };
         let listener = bind(&Rendezvous::from_socket_path(&socket)).expect("bind");
         std::thread::spawn(move || {
             let stop = Instant::now() + Duration::from_secs(15);
