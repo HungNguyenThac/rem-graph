@@ -6,7 +6,7 @@
   "placeholders": {
     "BINARY": "rem-graph",
     "CRATE": "rem-graph-rs",
-    "CURRENT_VERSION": "1.2.0",
+    "CURRENT_VERSION": "1.2.1",
     "DEFAULT_BRANCH": "main",
     "OWNER": "sunerpy",
     "PACKAGE_NAME": "rem-graph-rs",
