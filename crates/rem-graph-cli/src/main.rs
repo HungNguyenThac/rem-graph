@@ -174,6 +174,11 @@ const PARSE_REORDER_WINDOW: usize = 512;
 const CLI_MAIN_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 fn main() {
+    // Before the first thread: a server started later must not hold the
+    // caller's output pipes.
+    #[cfg(windows)]
+    rem_graph_daemon::stop_handle_inheritance();
+
     let main_thread = match std::thread::Builder::new()
         .name("rem-graph-main".to_string())
         .stack_size(CLI_MAIN_STACK_BYTES)

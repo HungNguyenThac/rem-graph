@@ -52,6 +52,8 @@ pub use lock::{
 };
 pub use paths::{DaemonHome, daemon_log_path, daemon_pid_path, daemon_socket_path};
 pub use peer::{DaemonPeer, classify_daemon_hello};
+#[cfg(windows)]
+pub use process::stop_handle_inheritance;
 pub use process::{
     SupervisionState, current_ppid, exit_when_orphaned, is_process_alive, is_session_leader,
     supervision_lost_reason, terminate_pid,

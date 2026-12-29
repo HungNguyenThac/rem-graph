@@ -148,6 +148,65 @@ pub fn is_process_alive(pid: u32) -> bool {
     }
 }
 
+/// Stop every handle this process holds from passing to the processes it
+/// starts. Windows hands a child ALL inheritable handles of its parent, not
+/// only the three it was given, so a detached server would keep the output
+/// pipes of the CLI call that started it (and of the shells above it) open, and
+/// whoever reads those pipes to the end would wait until the server exits.
+///
+/// Only the flag is cleared: Windows opens some inheritable handles for the
+/// process itself, such as its current directory, so closing them would break
+/// it. `std::process::Command` duplicates the stdio it passes on, so children
+/// still get theirs.
+///
+/// Call it first thing in `main`: a `Command` starting on another thread could
+/// lose the stdio it just duplicated.
+#[cfg(windows)]
+pub fn stop_handle_inheritance() {
+    use windows_sys::Win32::Foundation::{
+        FALSE, GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+
+    /// Stops the scan if a counted handle is closed or opened behind it.
+    const MAX_HANDLE: usize = 1 << 20;
+
+    fn open_handles() -> u32 {
+        let mut count = 0;
+        // SAFETY: plain FFI call that writes one stack local.
+        if unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) } == FALSE {
+            return u32::MAX;
+        }
+        count
+    }
+
+    let mut open = open_handles();
+    let mut seen = 0;
+    // Handle values are multiples of four.
+    for value in (4..MAX_HANDLE).step_by(4) {
+        if seen >= open {
+            // The loader's own threads may have opened more since the count.
+            open = open_handles();
+            if seen >= open {
+                break;
+            }
+        }
+        let handle = value as HANDLE;
+        let mut flags = 0;
+        // SAFETY: plain FFI calls; an unused handle value only makes them fail,
+        // and no handle is closed.
+        unsafe {
+            if GetHandleInformation(handle, &mut flags) == FALSE {
+                continue;
+            }
+            seen += 1;
+            if flags & HANDLE_FLAG_INHERIT != 0 {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+
 /// Send a termination request to `pid` (Windows: `TerminateProcess`). Returns
 /// true when the request was issued. Windows analog of the unix SIGTERM path
 /// used by `rem-graph http stop`.
