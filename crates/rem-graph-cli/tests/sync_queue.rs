@@ -119,6 +119,8 @@ fn spawn_test_daemon(
         .stderr(Stdio::from(log_file));
     if no_watch {
         cmd.env("REM_GRAPH_NO_WATCH", "1");
+        // Its startup catch-up would race the test's own sync for the edits.
+        cmd.env(rem_graph_daemon::REM_GRAPH_SKIP_STARTUP_CATCHUP, "1");
     } else {
         cmd.env_remove("REM_GRAPH_NO_WATCH");
         cmd.env("REM_GRAPH_WATCH_DEBOUNCE_MS", "50");
