@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.1](https://github.com/HungNguyenThac/rem-graph/compare/v1.2.0...v1.2.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **daemon:** bound a CLI tool call on every platform ([a31650e](https://github.com/HungNguyenThac/rem-graph/commit/a31650ef74c69b5640fe5ce8ce2998d139864aca))
+* **daemon:** bound a CLI tool call on every platform ([7326fe7](https://github.com/HungNguyenThac/rem-graph/commit/7326fe7d17c44d20393b53d84002e222f067e5a3))
+* **daemon:** release the caller's output pipes on Windows ([08b624e](https://github.com/HungNguyenThac/rem-graph/commit/08b624e5ab9ad39c57b93f773801219f6970c889))
+* **daemon:** stop holding the caller's output pipes on Windows ([ef2ba98](https://github.com/HungNguyenThac/rem-graph/commit/ef2ba983865ab16d1e1a47c254b3fce4ba528cf5))
+
 ## [1.2.0](https://github.com/HungNguyenThac/rem-graph/compare/v1.1.0...v1.2.0) (2026-12-25)
 
 
