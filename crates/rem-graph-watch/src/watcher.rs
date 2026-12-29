@@ -4856,8 +4856,11 @@ mod tests {
         }
     }
 
+    /// Only a failing test waits the full minute: on a busy macOS machine
+    /// `fseventsd` was measured to deliver an event 6.3 s after the change.
     fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
-        for _ in 0..100 {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
             if condition() {
                 return true;
