@@ -442,43 +442,88 @@ fn a_long_mix_of_names_and_prose_is_told_it_was_seeded_by_meaning() {
     }
 }
 
-/// The terms table maps words the code never spells to its names. Those names
-/// are searched for, but the question stays a prose question even when they
-/// outnumber its own words.
+/// Six files that say "quá hạn", so they outrank the small project's own for
+/// that question.
+fn write_overdue_files(root: &Path) {
+    for n in 1..=6 {
+        fs::write(
+            root.join(format!("src/overdue{n}.ts")),
+            format!(
+                "// quá hạn quá hạn\nexport function overdue{n}(id: string) {{\n  return id;\n}}\n"
+            ),
+        )
+        .unwrap();
+    }
+}
+
+fn write_terms(root: &Path, table: Value) {
+    let text = json!({ "terms": table }).to_string();
+    fs::write(root.join(".rem-graph/terms.json"), text).unwrap();
+}
+
+fn result_files(answer: &Value) -> Vec<&str> {
+    let results = answer["results"].as_array().unwrap();
+    results
+        .iter()
+        .map(|r| r["file_path"].as_str().unwrap())
+        .collect()
+}
+
+/// The terms table maps words the code never spells to its names. `semantic`
+/// searches the question as asked and gives its last result to the first name's
+/// definition; `explore` searches for the names. Either way it stays a prose
+/// question, even when the names outnumber its own words.
 #[test]
 fn a_term_locates_what_the_question_does_not_spell() {
     const ASKED: &str = "quá hạn";
     let dir = test_dir();
     let root = dir.0.join("p");
     write_project(&root);
+    write_overdue_files(&root);
     let root_str = root.to_str().unwrap();
     cli(&dir, &["init", root_str], true);
-    let semantic = || -> Value {
-        let out = cli(&dir, &["semantic", ASKED, "-p", root_str], true);
-        serde_json::from_str(out.trim()).expect("Semble JSON")
+    let semantic = |extra: &[&str]| -> Value {
+        let mut args = vec!["semantic", ASKED, "-p", root_str];
+        args.extend_from_slice(extra);
+        serde_json::from_str(cli(&dir, &args, true).trim()).expect("Semble JSON")
     };
-    assert!(semantic().get("terms").is_none());
+    let plain = semantic(&[]);
+    assert!(plain.get("terms").is_none());
+    assert_eq!(plain["results"].as_array().unwrap().len(), 5, "{plain}");
+    assert!(!result_files(&plain).contains(&"src/cache.ts"), "{plain}");
+    let plain_one = semantic(&["--top-k", "1"]);
 
-    fs::write(
-        root.join(".rem-graph/terms.json"),
-        r#"{"terms": {"quá hạn": ["pruneLru", "loadUser"]}}"#,
-    )
-    .unwrap();
-    let out = semantic();
+    write_terms(&root, json!({ "quá hạn": ["pruneLru", "loadUser"] }));
+    let out = semantic(&[]);
     assert_eq!(out["query"], ASKED, "{out}");
     assert_eq!(
         out["terms"],
         json!([{"phrase": "quá hạn", "names": ["pruneLru", "loadUser"]}]),
         "{out}"
     );
-    let located: Vec<&str> = out["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .take(2)
-        .map(|r| r["file_path"].as_str().unwrap())
-        .collect();
-    assert!(located.contains(&"src/cache.ts"), "{out}");
+    let results = out["results"].as_array().unwrap();
+    assert_eq!(results.len(), 5, "{out}");
+    assert_eq!(results[..4], plain["results"].as_array().unwrap()[..4]);
+    assert_eq!(results[4]["file_path"], "src/cache.ts", "{out}");
+    assert_eq!(results[4]["score"], 0.0, "{out}");
+    assert_eq!(results[4]["symbols"], json!(["pruneLru"]), "{out}");
+    // Three names of the question's results, then the definition.
+    let batch = out["batchRead"].as_array().unwrap();
+    assert_eq!(batch.len(), 4, "{out}");
+    assert_eq!(batch[3], "pruneLru", "{out}");
+
+    let one = semantic(&["--top-k", "1"]);
+    assert_eq!(one["results"], plain_one["results"]);
+
+    // A definition edited since its sync keeps its place without its text.
+    let cache = root.join("src/cache.ts");
+    let source = fs::read_to_string(&cache).unwrap();
+    fs::write(&cache, format!("// moved\n{source}")).unwrap();
+    let drifted = semantic(&["--max-snippet-lines", "10"]);
+    let last = &drifted["results"][4];
+    assert_eq!(last["file_path"], "src/cache.ts", "{drifted}");
+    assert!(last.get("content").is_none(), "{drifted}");
+    fs::write(&cache, source).unwrap();
 
     let explored = cli(&dir, &["explore", ASKED, "-p", root_str], true);
     assert!(explored.contains("#### src/cache.ts"), "{explored}");
@@ -486,6 +531,155 @@ fn a_term_locates_what_the_question_does_not_spell() {
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0]["route"], "nl", "{log:?}");
     assert!(log[0].get("query").is_none());
+}
+
+/// A term that points at the wrong code costs the answer its last result, never
+/// the flows of the others.
+#[test]
+fn a_wrong_term_keeps_the_flows_of_the_other_results() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    write_overdue_files(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+    let flow = |id: &str, symbol: &str| {
+        let text = json!({
+            "id": id, "title": id, "description": id,
+            "steps": [{ "role": "logic", "symbol": symbol }],
+        });
+        let path = root.join(format!(".rem-graph/flows/{id}.json"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text.to_string()).unwrap();
+    };
+    let ask = || -> Value {
+        let args = ["semantic", "quá hạn", "-p", root_str];
+        serde_json::from_str(cli(&dir, &args, true).trim()).expect("Semble JSON")
+    };
+    let plain = ask();
+    // Named so that the wrong one comes first by id.
+    flow("a-wrong", "loadUser");
+    for (rank, id) in [(1, "z-second"), (3, "y-fourth")] {
+        let symbol = plain["results"][rank]["symbols"][0].as_str().unwrap();
+        flow(id, symbol);
+    }
+    let ids = |answer: &Value| -> Vec<String> {
+        let flows = answer["flows"].as_array().unwrap();
+        flows
+            .iter()
+            .map(|f| f["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&ask()), ["z-second", "y-fourth"]);
+    write_terms(&root, json!({ "quá hạn": "loadUser" }));
+    assert_eq!(ids(&ask()), ["z-second", "y-fourth", "a-wrong"]);
+}
+
+/// The result shown for a term names the term's symbol first, though its chunk
+/// maps to the class around it or to the symbols before it.
+#[test]
+fn a_definition_is_named_first_by_the_result_that_shows_it() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    write_overdue_files(&root);
+    let small = |name: &str| format!("export function {name}() {{\n  return 1;\n}}\n");
+    fs::write(
+        root.join("src/many.ts"),
+        ["one", "two", "three", "four"].map(small).concat(),
+    )
+    .unwrap();
+    let body = "    total += Math.round(total / 3) + 7;\n".repeat(40);
+    fs::write(
+        root.join("src/vault.ts"),
+        format!(
+            "export class Vault {{\n  open() {{\n    return 1;\n  }}\n\n  settle(total: number) {{\n{body}    return total;\n  }}\n}}\n"
+        ),
+    )
+    .unwrap();
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+    let last = |name: &str| -> Value {
+        write_terms(&root, json!({ "quá hạn": name }));
+        let args = ["semantic", "quá hạn", "-p", root_str];
+        let out: Value = serde_json::from_str(cli(&dir, &args, true).trim()).unwrap();
+        out["results"][4].clone()
+    };
+    let four = last("four");
+    assert_eq!(four["file_path"], "src/many.ts", "{four}");
+    assert_eq!(four["symbols"], json!(["four", "one", "two", "three"]));
+    let settle = last("Vault.settle");
+    assert_eq!(settle["file_path"], "src/vault.ts", "{settle}");
+    assert_eq!(settle["symbols"][0], "settle", "{settle}");
+    // The method starts on line 6; most of what is shown is its body.
+    assert!(settle["end_line"].as_u64().unwrap() > 12, "{settle}");
+}
+
+/// Without the model a question whose words are nowhere finds nothing. The
+/// definitions answer it, or the terms say which name is gone.
+#[test]
+fn terms_answer_a_question_that_finds_nothing() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+    fs::remove_dir_all(dir.0.join("model")).unwrap();
+    let ask = |top_k: &str| -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+            .args(["semantic", "quá hạn", "-p", root_str, "--top-k", top_k])
+            .env("REM_GRAPH_NO_DAEMON", "1")
+            .env("REM_GRAPH_NO_WATCH", "1")
+            .env("REM_GRAPH_MODEL_PATH", dir.0.join("model"))
+            .env("HF_HOME", dir.0.join("model"))
+            .env_remove("HF_HUB_CACHE")
+            .env_remove("REM_GRAPH_SEMANTIC")
+            .output()
+            .unwrap();
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
+    };
+    write_terms(&root, json!({ "quá hạn": "Vanished" }));
+    let nothing = ask("5");
+    assert_eq!(nothing["error"], "No results found.", "{nothing}");
+    assert_eq!(nothing["terms"][0]["missing"], json!(["Vanished"]));
+
+    write_terms(
+        &root,
+        json!({ "quá hạn": ["loadUser", "Vanished", "pruneLru", "route"] }),
+    );
+    let two = ask("2");
+    assert_eq!(result_files(&two), ["src/user.ts", "src/cache.ts"], "{two}");
+    assert_eq!(result_files(&ask("1")), ["src/user.ts"]);
+}
+
+/// `Ghost.tick` is not in the index, only some other `tick` is: a table that
+/// names it must not bring that one's neighbors. Someone who types it is asking
+/// for the closest thing there is.
+#[test]
+fn a_term_the_index_lost_brings_no_neighbors() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+    write_terms(&root, json!({ "quá hạn": "Ghost.tick" }));
+    let ask = |query: &str| -> Value {
+        let args = ["semantic", query, "-p", root_str, "--top-k", "1"];
+        serde_json::from_str(cli(&dir, &args, true).trim()).expect("Semble JSON")
+    };
+    let out = ask("find id in db quá hạn");
+    assert_eq!(out["terms"][0]["missing"], json!(["Ghost.tick"]), "{out}");
+    assert!(out.get("related").is_none(), "{out}");
+    let typed = ask("find id in db quá hạn Ghost.tick");
+    assert_eq!(typed["related"][0]["symbol"], "pruneLru", "{typed}");
+
+    // A valid declared term that the user did not type still brings its graph
+    // neighbors with `of` naming the declared symbol.
+    write_terms(&root, json!({ "quá hạn": "tick" }));
+    let valid = ask("find id in db quá hạn");
+    assert!(valid["terms"][0].get("missing").is_none(), "{valid}");
+    assert_eq!(valid["related"][0]["symbol"], "pruneLru", "{valid}");
+    assert_eq!(valid["related"][0]["of"], "tick", "{valid}");
 }
 
 /// Serve `root` over stdio, ask the question of it and of `other` by

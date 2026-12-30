@@ -1,7 +1,8 @@
 //! The project's `terms` table: phrases people type, mapped to names in code.
 //!
-//! A query that contains a phrase gets that phrase's names appended before it
-//! is searched. The table is read on every call, so an edit needs no sync.
+//! A query that contains a phrase leads to that phrase's names: `explore`
+//! searches for them too, `search` and `semantic` show where they are defined.
+//! The table is read on every call, so an edit needs no sync.
 
 use crate::config::TermsConfig;
 use anyhow::{Context, Result, bail};

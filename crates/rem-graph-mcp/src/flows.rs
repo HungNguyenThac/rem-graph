@@ -112,7 +112,7 @@ pub struct Names(HashMap<String, Vec<Node>>);
 /// Lightweight 4-column projection of [`Names`] for status-only resolution:
 /// reads only `(name, kind, qualified_name, file_path)` without hydrating
 /// full [`Node`] rows or parsing JSON metadata arrays.
-struct PlaceNames(HashMap<String, Vec<NodePlace>>);
+pub(crate) struct PlaceNames(HashMap<String, Vec<NodePlace>>);
 
 /// The name `symbol` ends in, when it is a qualified one.
 fn last_segment(symbol: &str) -> Option<&str> {
@@ -158,6 +158,10 @@ impl Names {
             .filter(move |node| kind_matches(node.kind, kind))
     }
 
+    pub(crate) fn nodes_for_short_name(&self, short: &str) -> &[Node] {
+        self.0.get(short).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn definitions(&self, symbol: &str, kind: Option<NodeKind>) -> Vec<Node> {
         let mut found: Vec<Node> = self.matching_nodes(symbol, kind).cloned().collect();
         found.sort_by(|a, b| {
@@ -168,7 +172,10 @@ impl Names {
 }
 
 impl PlaceNames {
-    fn read<'a>(store: &Store, symbols: impl IntoIterator<Item = &'a str>) -> anyhow::Result<Self> {
+    pub(crate) fn read<'a>(
+        store: &Store,
+        symbols: impl IntoIterator<Item = &'a str>,
+    ) -> anyhow::Result<Self> {
         Ok(Self(store.node_places_by_names(wanted_names(symbols))?))
     }
 
@@ -228,6 +235,10 @@ fn places(nodes: &[Node]) -> usize {
         }
     }
     counter.count()
+}
+
+pub(crate) fn resolve_term_status(names: &PlaceNames, symbol: &str) -> Status {
+    resolve_name_status(names, symbol, None, None, true)
 }
 
 /// Zero-hydration status-only equivalent of [`resolve_name`]: evaluates

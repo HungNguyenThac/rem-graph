@@ -232,6 +232,19 @@ pub(crate) fn disambiguate_batch_hints(
     candidates: &[&Node],
     cap: usize,
 ) -> Vec<String> {
+    batch_hints_keeping(store, candidates, cap, None)
+}
+
+/// [`disambiguate_batch_hints`] with room kept for `candidates[keep]`: those
+/// before it fill all places but the last. If no eligible candidate at or after
+/// `keep` takes that reserved place, the first skipped eligible candidate
+/// before `keep` fills it so no slot is wasted.
+pub(crate) fn batch_hints_keeping(
+    store: &Store,
+    candidates: &[&Node],
+    cap: usize,
+    keep: Option<usize>,
+) -> Vec<String> {
     if cap == 0 || candidates.is_empty() {
         return Vec::new();
     }
@@ -243,7 +256,8 @@ pub(crate) fn disambiguate_batch_hints(
 
     let mut chosen: Vec<&Node> = Vec::with_capacity(cap);
     let mut seen_pair: HashSet<(&str, &str)> = HashSet::new();
-    for &node in candidates {
+    let mut deferred: Option<&Node> = None;
+    for (at, &node) in candidates.iter().enumerate() {
         if matches!(
             node.kind,
             NodeKind::File | NodeKind::Import | NodeKind::Export | NodeKind::Parameter
@@ -255,6 +269,14 @@ pub(crate) fn disambiguate_batch_hints(
         {
             continue;
         }
+        if keep.is_some_and(|k| at < k) && chosen.len() + 1 == cap {
+            if deferred.is_none()
+                && !seen_pair.contains(&(node.file_path.as_str(), node.name.as_str()))
+            {
+                deferred = Some(node);
+            }
+            continue;
+        }
         if !seen_pair.insert((node.file_path.as_str(), node.name.as_str())) {
             continue;
         }
@@ -262,6 +284,12 @@ pub(crate) fn disambiguate_batch_hints(
         if chosen.len() >= cap {
             break;
         }
+    }
+    if chosen.len() < cap
+        && let Some(node) = deferred
+        && seen_pair.insert((node.file_path.as_str(), node.name.as_str()))
+    {
+        chosen.push(node);
     }
     if chosen.is_empty() {
         return Vec::new();
@@ -610,6 +638,60 @@ mod tests {
             single_file_hints,
             vec!["src/rebuild.rs#Impl0::at", "method:pw-0"]
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_hints_keeping_falls_back_when_reserved_tail_is_filtered() {
+        let (dir, mut store) = temp_store("batch-hints-keeping");
+        let f1 = mk_node("fn:1", "alpha", "alpha", "src/a.ts", NodeKind::Function, 1);
+        let f2 = mk_node("fn:2", "beta", "beta", "src/b.ts", NodeKind::Function, 1);
+        let f3 = mk_node("fn:3", "gamma", "gamma", "src/c.ts", NodeKind::Function, 1);
+        let f4 = mk_node("fn:4", "delta", "delta", "src/d.ts", NodeKind::Function, 1);
+        let class = mk_node("cls:1", "Box", "Box", "src/box.ts", NodeKind::Class, 1);
+        let prop = mk_node(
+            "prop:1",
+            "size",
+            "Box::size",
+            "src/box.ts",
+            NodeKind::Property,
+            2,
+        );
+        let term_fn = mk_node(
+            "fn:term",
+            "resolveTerm",
+            "resolveTerm",
+            "src/term.ts",
+            NodeKind::Function,
+            1,
+        );
+        store
+            .upsert_nodes(&[
+                f1.clone(),
+                f2.clone(),
+                f3.clone(),
+                f4.clone(),
+                class.clone(),
+                prop.clone(),
+                term_fn.clone(),
+            ])
+            .unwrap();
+
+        // Eligible reserved node at `keep` takes the last slot (slot 4).
+        let with_term = batch_hints_keeping(&store, &[&f1, &f2, &f3, &f4, &term_fn], 4, Some(4));
+        assert_eq!(with_term, vec!["alpha", "beta", "gamma", "resolveTerm"]);
+
+        // Reserved node at `keep` is filtered out (Property whose file has a
+        // Class container in candidates, with no other tail candidate): slot 4
+        // falls back to `f4` instead of returning only 3 hints.
+        let filtered_prop =
+            batch_hints_keeping(&store, &[&class, &f1, &f2, &f4, &prop], 4, Some(4));
+        assert_eq!(filtered_prop, vec!["Box", "alpha", "beta", "delta"]);
+
+        // Duplicate reserved node at `keep` also falls back to `f4`.
+        let dup_tail = batch_hints_keeping(&store, &[&f1, &f2, &f3, &f4, &f1], 4, Some(4));
+        assert_eq!(dup_tail, vec!["alpha", "beta", "gamma", "delta"]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

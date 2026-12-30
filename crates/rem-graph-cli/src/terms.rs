@@ -12,8 +12,8 @@ use rem_graph_mcp::flows::Status;
 use super::{index_paths, open_store, resolve_required_project};
 
 /// One line per name of every phrase. An ambiguous name is only reported: a
-/// term may point at a name many places define, since it only adds words to a
-/// search.
+/// term may point at a name many places define, which `search` and `explore`
+/// use and `semantic` passes over.
 pub(crate) fn check(path: Option<PathBuf>) -> Result<()> {
     let root = resolve_required_project(path)?;
     let paths = index_paths(&root)?;

@@ -13,7 +13,10 @@ use rem_graph_core::types::Node;
 use rem_graph_store::Store;
 use serde_json::{Value, json};
 
-use crate::flows::{Names, Resolution, Status, resolve_name, resolve_read, segments_from_end};
+use crate::flows::{
+    Names, PlaceNames, Resolution, Status, resolve_name, resolve_read, resolve_term_status,
+    segments_from_end,
+};
 
 /// A name of a phrase, looked up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +31,55 @@ pub struct TermName<'t> {
 /// test's stand-in.
 fn resolve_term(names: &Names, name: &str) -> Resolution {
     resolve_name(names, name, None, None, true)
+}
+
+/// Each distinct name, in order, with what it stands for in the index, along
+/// with the batched [`Names`] lookup so downstream callers (`related`) reuse
+/// the same rows without issuing redundant SQL queries.
+pub(crate) fn resolve_terms<'t>(
+    store: &Store,
+    names: impl IntoIterator<Item = &'t str>,
+) -> anyhow::Result<(Names, Vec<(&'t str, Resolution)>)> {
+    let mut seen = HashSet::new();
+    let wanted: Vec<&str> = names
+        .into_iter()
+        .filter(|name| seen.insert(*name))
+        .collect();
+    if wanted.is_empty() {
+        return Ok((Names::read(store, std::iter::empty())?, Vec::new()));
+    }
+    let read = Names::read(store, wanted.iter().copied())?;
+    let resolved = wanted
+        .into_iter()
+        .map(|name| (name, resolve_term(&read, name)))
+        .collect();
+    Ok((read, resolved))
+}
+
+/// `(phrase, name)` for applied names the index does not define, using the
+/// lightweight 4-column [`PlaceNames`] projection (no `Node` hydration or JSON
+/// metadata parsing).
+pub(crate) fn missing_terms<'t>(
+    store: &Store,
+    phrases: impl IntoIterator<Item = (&'t str, &'t [String])>,
+) -> anyhow::Result<Vec<(&'t str, &'t str)>> {
+    let pairs: Vec<(&str, &str)> = phrases
+        .into_iter()
+        .flat_map(|(phrase, names)| names.iter().map(move |name| (phrase, name.as_str())))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let places = PlaceNames::read(store, pairs.iter().map(|(_, name)| *name))?;
+    let mut cache: HashMap<&str, bool> = HashMap::new();
+    Ok(pairs
+        .into_iter()
+        .filter(|&(_, name)| {
+            *cache
+                .entry(name)
+                .or_insert_with(|| resolve_term_status(&places, name) == Status::Missing)
+        })
+        .collect())
 }
 
 /// Resolve each relevant declared name once, then attach its phrases only to
@@ -132,8 +184,8 @@ pub fn check_terms<'t>(
 pub struct TermsHealth {
     pub phrases: usize,
     pub clashes: usize,
-    /// Distinct names the index does not define. An ambiguous name is fine: a
-    /// term only adds words to a search.
+    /// Distinct names the index does not define. An ambiguous name is fine:
+    /// `search` and `explore` use every definition, `semantic` passes it over.
     pub missing: usize,
     pub unreadable: bool,
 }
