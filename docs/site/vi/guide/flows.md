@@ -9,7 +9,7 @@ Khai báo một lần toàn bộ symbol, event, job, màn hình UI, tệp cấu 
 Đồ thị lời gọi tĩnh đi theo import và lời gọi hàm trực tiếp, nhưng tính năng thực tế thường vượt qua những ranh giới mà đồ thị tĩnh không nhìn thấy: message bus, hàng đợi nền, interface được inject, giao diện UI, tệp cấu hình và test end-to-end. **Business flow** ghi lại các mốc đó một lần để lập trình viên hoặc agent kế tiếp mở rộng đúng luồng sẵn có thay vì viết trùng lặp.
 
 - **Business flow** trả lời câu hỏi _"những phần nào khác thuộc cùng hành vi này?"_ sau khi người đọc đã tìm ra symbol hoặc gõ cụm từ của luồng.
-- **Project term** trả lời câu hỏi _"những từ nghiệp vụ này trỏ tới symbol nào?"_ và thay đổi nội dung tìm kiếm của `explore` và `semantic`.
+- **Project term** trả lời câu hỏi _"những từ nghiệp vụ này trỏ tới symbol nào?"_ và thay đổi nội dung `explore` tìm kiếm cùng định nghĩa mà `semantic` hiện ở cuối.
 
 Trường `phrases` của flow **không bao giờ** làm thay đổi nội dung tìm kiếm. Với mọi cụm từ nghiệp vụ không xuất hiện trong tên mã nguồn, hãy kết hợp flow với một [Project term](terms.md) trỏ vào bước `entry` của flow đó.
 

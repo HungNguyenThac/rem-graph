@@ -9,7 +9,7 @@ Declare once which symbols, events, jobs, UI screens, configs, and tests make up
 A static call graph follows direct imports and function calls, but real features cross boundaries the graph cannot see statically: message buses, background queues, injected interfaces, UI views, config files, and end-to-end specs. A **business flow** records those landmarks once so the next developer or agent extends the existing flow instead of building a parallel copy.
 
 - **A flow** answers _"what else belongs to this behavior?"_ after the reader has found a symbol or used a flow phrase.
-- **A term** answers _"which symbol do these domain words mean?"_ and changes what `explore` and `semantic` search for.
+- **A term** answers _"which symbol do these domain words mean?"_ and changes what `explore` searches for and which definition `semantic` shows last.
 
 Flow `phrases` **never** change what is searched. For any phrase written in domain words that do not appear in the codebase, pair the flow with a [Project term](terms.md) pointing to the flow's `entry` symbol.
 

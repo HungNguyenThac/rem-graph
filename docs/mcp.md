@@ -524,7 +524,9 @@ bottom" while keeping ordinary `rem_graph_search` on its fast SQL/FTS path.
 The two entry points split the work the same way an agent pairs Semble with a
 code graph. `rem_graph_semantic` only **locates**: it runs the same Semble
 hybrid search explore seeds from (below) and returns the chunks it ranks; the
-graph adds only the neighbors of a name the query spells (`related`, below). `rem_graph_explore` **locates and traces**: a natural-language query
+graph adds only the neighbors of a name the query spells (`related`, below), and a
+[query term](#query-terms) the definition it names. `rem_graph_explore`
+**locates and traces**: a natural-language query
 is located the same way and then traced through the graph, and a bag of names
 skips the search and goes straight to the graph. So an agent that already knows
 the names calls explore; one that does not can call semantic, read the file and
@@ -547,13 +549,16 @@ identifier-shaped token, as explore's classifier reads it), the answer also
 carries `related`: up to five definitions one graph edge away from that name's
 definitions (any edge but `contains`, either direction) that no returned chunk
 already holds, as `{"file_path", "start_line", "end_line", "symbol", "of"}`
-with `of` the spelled name. They are ordered by the number of edges to the
+with `of` the spelled name. A qualified name (`Class.method`) stands for the
+definitions its qualifier fits, or, when it fits none (a module or a variable),
+for those of its last segment. They are ordered by the number of edges to the
 named symbol, then its own file, then position. The chunk ranking itself is
-unchanged, and a query that names nothing has no `related` field. Each result
-also carries `matched`: the query's BM25 terms (deduplicated, in query order)
+unchanged, and a query that names nothing, itself or through a query term, has
+no `related` field. Each result also carries `matched`: the query's BM25 terms (deduplicated, in query order)
 that the chunk's text and path hold. `score` is a relative rank, so `matched` is
 the per-result evidence: an empty list means the chunk ranked on the embedding
-and the boosts alone, with no query word in it. BM25 terms are Semble's
+and the boosts alone, with no query word in it, or, with a `score` of `0.0`,
+that a query term put it there. BM25 terms are Semble's
 identifier tokens plus rem-graph's whole hyphenated codes (`MAP-REG-01` is also
 the term `map-reg-01`), so a query that spells a test ID or error code matches
 it exactly. A query made only of such codes ranks by BM25 alone, without the
@@ -658,17 +663,37 @@ earlier one, and the others are not applied there. Flow `phrases` are matched
 as written only. `rem_graph_search`, `rem_graph_explore`, and
 `rem_graph_semantic` (and their CLI forms) then apply the matched names:
 `rem_graph_search` resolves declared targets directly to the front of its
-results (`> Terms applied:`), while `explore` and `semantic` search for the
-query with the matched names appended and treat those names as spelled by the
-query. Whether `explore` takes the graph path or semantic seeds, whether it
+results (`> Terms applied:`), while `explore` searches for the query with the
+matched names appended and treats those names as spelled by the query. Whether
+`explore` takes the graph path or semantic seeds, whether it
 keeps test files, and the explanation it gives when it finds nothing, are still
 decided on the query as asked.
-`rem_graph_semantic` reports the applied phrases in an added `terms` field,
-`[{"phrase", "names"}]`. The table is read on every call, so an edit needs no
-`sync`; a project without one answers as before.
 
-A name an applied phrase stands for that the index does not define skews the
-query, so all three tools say so: `rem_graph_explore` with a line
+`rem_graph_semantic` searches for the query as asked and gives its last result
+to a definition the table names:
+
+- The names are taken in order: phrases as the query reaches them, then names as
+  declared. The first one the index defines in exactly one place (a test counts
+  only when there is no other), in a file the results before the last do not
+  show, takes the place. An ambiguous name is passed over. When the last result
+  already shows that file, or no name qualifies, the results are the query's own.
+- That result has a `score` of `0.0`: the table put it there, no text matched. It
+  is the chunk the definition starts in, its symbol comes first in `symbols`, and
+  `batchRead` keeps a place for it after at most three of the other results'.
+- The results before it are the same, scores included, with and without a table,
+  so a wrong entry costs one result. With `topK: 1` the one result is the
+  query's.
+- A query that finds nothing is answered with the definitions alone, one per
+  file, at most `topK`.
+
+The matched names also count as spelled for `related`, except one the index does
+not define. The applied phrases are reported in an added `terms` field,
+`[{"phrase", "names"}]`, also beside `No results found.`. The table is read on
+every call, so an edit needs no `sync`; a project without one answers as before.
+
+A name an applied phrase stands for that the index does not define cannot lead
+anywhere, and skews what `explore` searches for, so all three tools say so:
+`rem_graph_explore` with a line
 `Term "<phrase>" names <name>, which the index does not define.`, whatever
 `explore_note` says; `rem_graph_search` inside its `> Terms applied: ...` line
 as `(missing from index: <names>)` (and CLI `search --json` writes

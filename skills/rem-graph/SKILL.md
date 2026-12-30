@@ -27,6 +27,10 @@ vocabulary absent from identifiers (flow phrases do not expand search):
   `Term "<phrase>" names <name>, which the index does not define.` warning.
 - Confirm the real target identifier with `rem_graph_search` before adding or
   updating an entry (in read-only tasks, propose the change rather than writing).
+- Keep a phrase to two or three words people really say, and add no word only to
+  tell modules apart: one phrase may name entry points in several modules.
+- Write `Class.method`, not `method`, and the main name first: `semantic` gives
+  its last result to the first name defined in exactly one place.
 - Read the schema and conventions with `rem-graph terms guide`, edit
   `.rem-graph/terms.json` (or `[terms] file` in `.rem-graph/config.toml`), and
   validate with:
@@ -48,9 +52,9 @@ handoffs (events, queues, jobs, config, tests):
   `rem-graph flows draft <entry-symbol> -p .`, verify step order, add real
   non-call handoffs (`via`, events, queues, jobs, tests), and import with
   `rem-graph flows import`.
-- Add matching entries in `.rem-graph/terms.json` for key flow phrases pointing
-  to the flow's entry symbol so `search`, `semantic`, and `explore` also locate
-  it.
+- Add a term for a flow phrase only when the code does not use its words, and
+  point it to the flow's entry symbol so `search`, `semantic`, and `explore`
+  also locate it.
 - Validate after edits that move, rename, or restructure flow steps (body-only
   edits rarely require flow updates):
 

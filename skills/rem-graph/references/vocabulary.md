@@ -16,7 +16,8 @@ Flows and terms ride along on the tools you already call:
   JSON array and writes warnings to `stderr`).
 - `rem_graph_semantic` (default `maxSnippetLines: 0`) includes `terms`
   (`[{"phrase", "names", "missing"?}]`) and `flows` matching either query
-  phrases or located chunks.
+  phrases or located chunks. It searches the question as asked; the last result,
+  when its `score` is 0, is the definition of a term's name.
 - `rem_graph_node` and `rem_graph_impact` append a `### Business flows` section
   whenever a returned symbol belongs to a declared flow.
 - `rem_graph_explore` opens with `### Flows this question names` for multi-word
@@ -32,6 +33,22 @@ matching flows; otherwise it returns the filtered list so you can follow up with
 MCP `tools/list` exposes `rem_graph_flow` only when the default project declares
 at least one flow (direct `rem_graph_flow` calls and CLI commands always work).
 
+## Writing a term
+
+- **Two or three words**, as people say them. One common word applies to
+  unrelated questions; a longer phrase matches fewer of the ways people ask.
+- **No word added only to tell modules apart.** Keep `approve request`, not
+  `approve request payroll service`, which misses every question that leaves the
+  module out. One phrase can serve several modules: list each entry point in its
+  names.
+- **`Class.method`, the main one first.** `semantic` shows one definition: the
+  first name the index defines in exactly one place and its other results do not
+  already show. An ambiguous name is passed over. Look up the other `names` with
+  `search`.
+- **A flow phrase gets a term only when the code does not use its words.** Ask
+  `semantic` the phrase first; if the flow's entry symbol is in `results`, add
+  nothing.
+
 ## Handling vocabulary misses and stale terms
 
 Only a declared term bridges words absent from the code: the embedding model
@@ -40,20 +57,20 @@ do not expand queries.
 
 - Watch `semantic`'s `terms[].missing` list and `explore`'s warning
   (`Term "<phrase>" names <name>, which the index does not define.`) — a stale
-  target skews ranking immediately.
+  target skews `explore`'s ranking and gives `semantic` nothing to show.
 - When a user's words miss but the code is found under another name, confirm the
   symbol with `search`, then propose the phrase/name pair in read-only work.
 - For an authorised edit, read `rem-graph terms guide`, update
   `.rem-graph/terms.json` (or `[terms] file` in `config.toml`), and repeat the
-  original question. `terms` reports what expanded, not whether the hit is right.
+  original question. `terms` reports what applied, not whether the hit is right.
 
 ## Working with declared flows
 
 - Verify that a suggested flow actually matches the request, then **extend its
   existing steps** instead of building parallel logic beside it.
-- To declare a new flow, run `rem-graph flows guide` and add a matching `term`
-  pointing to the flow's entry symbol for each of its phrases (so `search`,
-  `semantic`, and `explore` can locate it too).
+- To declare a new flow, run `rem-graph flows guide`. For a phrase in words the
+  code does not use, add a `term` pointing to the flow's entry symbol (so
+  `search`, `semantic`, and `explore` can locate it too); skip the others.
 - `rem-graph flows draft` follows resolved call edges only — verify step order
   and add real non-call handoffs (`via`, events, queues, jobs, tests) before
   importing. Declarations live in `.rem-graph/flows/` unless `[flows] dir`

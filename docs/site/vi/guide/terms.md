@@ -6,14 +6,14 @@
 
 ## Khi nào dùng Term và khi nào dùng Business Flow?
 
-Một **term** (thuật ngữ) ánh xạ cụm từ người dùng gõ sang các tên symbol mà mã nguồn không trực tiếp dùng: từ vựng miền nghiệp vụ, ngôn ngữ khác (ví dụ tiếng Việt), hoặc tên gọi nội bộ. Khi câu hỏi chứa cụm từ đó, `explore` và `semantic` (cả CLI lẫn MCP) sẽ tự động bổ sung các symbol tương ứng và tìm kiếm như thể người gọi đã gõ chính xác tên symbol.
+Một **term** (thuật ngữ) ánh xạ cụm từ người dùng gõ sang các tên symbol mà mã nguồn không trực tiếp dùng: từ vựng miền nghiệp vụ, ngôn ngữ khác (ví dụ tiếng Việt), hoặc tên gọi nội bộ. Khi câu hỏi chứa cụm từ đó, `explore` (cả CLI lẫn MCP) tự động bổ sung các symbol tương ứng và tìm kiếm như thể người gọi đã gõ chính xác tên symbol, còn `semantic` tìm bằng câu hỏi gốc và dành kết quả cuối cho định nghĩa của một symbol đã khai báo.
 
-- **Dùng term** khi người dùng hỏi bằng từ ngữ không có trong code (_"những từ này chỉ đoạn code kia"_). Term thay đổi **nội dung được tìm kiếm**.
+- **Dùng term** khi người dùng hỏi bằng từ ngữ không có trong code (_"những từ này chỉ đoạn code kia"_). Term thay đổi **nội dung `explore` tìm kiếm** và **kết quả cuối của `semantic`**.
 - **Dùng business flow** khi người đọc đã tìm thấy code và cần biết toàn bộ các mốc thuộc cùng một hành vi (_"những phần này ghép thành một luồng nghiệp vụ"_). Cụm từ trong flow không thay đổi nội dung tìm kiếm.
 
 Với hành vi được gọi bằng ngôn ngữ nghiệp vụ không trùng tên hàm/lớp, hãy khai báo **cả hai**: term giúp tìm ra điểm vào (`entry`), còn flow chỉ ra toàn bộ các phần còn lại của hành vi đó.
 
-Trong [so sánh benchmark](../../../benchmark-comparison.md#terms) trên 84 cụm từ đã khai báo (168 truy vấn), việc bật term nâng tỷ lệ tìm trúng của `explore` từ **0.173** lên **0.964** và top-5 của `semantic` từ **0.042** lên **0.714**, trong khi các cụm từ flow chưa khai báo term giữ nguyên (**0.237** trên `explore`, **0.081** trên `semantic`). Cả chỉ mục đồ thị lẫn mô hình embedding tiếng Anh đều không tự đoán từ vựng nội bộ — chỉ các cụm từ đã khai báo mới được bắc cầu.
+Trong [so sánh benchmark](../../../benchmark-comparison.md#terms) trên 84 cụm từ đã khai báo (168 truy vấn), việc bật term nâng tỷ lệ tìm trúng của `explore` từ **0.173** lên **0.964** trong khi các cụm từ flow chưa khai báo term giữ nguyên (**0.237**). Ở lần đo sau, top-5 của `semantic` chứa định nghĩa đã khai báo ở **0.851** số truy vấn đó, so với **0.012** khi không có term. Đáp án chính là tên đã khai báo, nên các số này cho thấy cơ chế, không phải độ chính xác với câu hỏi bất kỳ. Cả chỉ mục đồ thị lẫn mô hình embedding tiếng Anh đều không tự đoán từ vựng nội bộ — chỉ các cụm từ đã khai báo mới được bắc cầu.
 
 ## Điều kiện chuẩn bị
 
@@ -39,9 +39,10 @@ Mặc định, RemGraph đọc `terms.json` trong thư mục index (`.rem-graph/
 
 **Nguyên tắc chọn tên symbol và cụm từ:**
 
-- **Ưu tiên điểm vào dạng `Class.method`**: Trỏ vào nơi hành vi bắt đầu (controller action, command handler, job) — thường cũng là bước `entry` của business flow. `explore` sẽ tự lần theo các lời gọi từ đó.
+- **Ưu tiên điểm vào dạng `Class.method`**: Trỏ vào nơi hành vi bắt đầu (controller action, command handler, job) — thường cũng là bước `entry` của business flow. `explore` sẽ tự lần theo các lời gọi từ đó. `semantic` chỉ hiện định nghĩa của tên có đúng một nơi định nghĩa, nên tên `method` trơ trọi mà nhiều class cùng có sẽ không được hiện.
+- **Đặt tên quan trọng nhất lên đầu**: `semantic` chỉ hiện một định nghĩa, là tên đầu tiên đủ điều kiện và chưa có trong kết quả.
 - **Tránh tên quá chung chung**: Các tên xuất hiện ở nhiều nơi (`create`, `save`, `handle`) sẽ kéo nhiễu từ các module không liên quan.
-- **Ưu tiên cụm từ từ 2 từ trở lên**: Một từ đơn phổ biến (`data`, `list`) dễ kích hoạt trên các truy vấn không liên quan và tốn thêm công tìm kiếm.
+- **Ưu tiên cụm 2–3 từ mà mọi người thật sự nói**: Cụm dài hơn sẽ khớp ít cách hỏi hơn, còn một từ đơn phổ biến (`data`, `list`) dễ kích hoạt trên các truy vấn không liên quan và tốn thêm công tìm kiếm.
 - **Không khai báo từ đã có sẵn trong code**: Nếu code đã dùng `ReceiptService`, bạn không cần khai báo term cho `ReceiptService`.
 
 **Kiểm chứng:** Đảm bảo tệp là JSON hợp lệ và nhỏ hơn 1 MiB (tệp lớn hơn hoặc symlink sẽ bị từ chối).
@@ -89,7 +90,7 @@ rem-graph sync . && rem-graph terms check -p .
 
 Lệnh cũng thoát mã khác 0 nếu tệp không đọc được, có hai cụm từ chuẩn hóa trùng nhau, hoặc bảng chưa khai báo cụm từ nào.
 
-### Bước 4: Kiểm thử mở rộng truy vấn bằng câu hỏi thực tế
+### Bước 4: Kiểm thử term bằng câu hỏi thực tế
 
 Chạy một câu hỏi nghiệp vụ thật bằng `semantic` hoặc `explore` để xác nhận cụm từ kích hoạt đúng và trả về đúng code:
 
@@ -99,8 +100,9 @@ rem-graph semantic "where is sign up handled" -p .
 
 Trong kết quả `semantic`:
 
-- Trường `terms` liệt kê `[{"phrase", "names"}]` cho biết câu hỏi đã được mở rộng ra sao (và trường `missing` nếu có symbol đích không tồn tại).
-- Trường `matched` của từng kết quả cho biết các từ khóa nào đã khớp với nội dung hoặc đường dẫn.
+- Trường `terms` liệt kê `[{"phrase", "names"}]` cho biết term nào đã áp dụng (và trường `missing` nếu có symbol đích không tồn tại).
+- Kết quả có `score` bằng 0 là định nghĩa do term chỉ tới; nó luôn đứng cuối.
+- Các kết quả còn lại chỉ đến từ câu hỏi. Trường `matched` cho biết nội dung hoặc đường dẫn chứa những từ nào của câu hỏi.
 
 Nếu không dùng semantic search, hãy bật `explore_note = true` dưới `[terms]` rồi chạy:
 
@@ -127,13 +129,13 @@ Nắm rõ cách RemGraph so khớp cụm từ giúp tránh bỏ sót hoặc xung
 
 ## Xử lý sự cố thường gặp
 
-| Hiện tượng                                                                     | Nguyên nhân                                                                                                                                                                                                 | Cách khắc phục                                                                                                       |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Không có term nào hoạt động, nhưng truy vấn vẫn trả kết quả bình thường        | Chỉ một lỗi duy nhất (JSON sai cú pháp, khóa cấp cao lạ, cụm từ rỗng, hoặc tên symbol chứa khoảng trắng) sẽ tắt toàn bộ bảng thuật ngữ trên đường truy vấn; cảnh báo chỉ ghi ra `stderr` hoặc `daemon.log`. | Chạy `rem-graph terms check -p .` để xem lỗi cụ thể, sửa `terms.json`, rồi chạy lại `terms check`.                   |
-| Hai cụm từ trong `terms.json` đều không được áp dụng                           | Cả hai cụm từ chuẩn hóa ra cùng một chuỗi từ (ví dụ `"Sign-Up"` và `"sign up"`, `"café"` và `"cafe"` khi bật `ignore_diacritics = true`, hoặc khóa JSON trùng nhau).                                        | Xóa bản trùng hoặc tách rõ cụm từ, sau đó kiểm tra lại bằng `rem-graph terms check -p .`.                            |
-| `explore` báo `Term "<phrase>" names <name>, which the index does not define.` | Symbol đích đã bị đổi tên, xóa hoặc gõ sai chính tả.                                                                                                                                                        | Chạy `rem-graph search <new-name> -p .` để tìm tên mới, cập nhật `terms.json`, và chạy `rem-graph terms check -p .`. |
-| Cấu hình `[terms] file` bị bỏ qua kèm cảnh báo                                 | Đường dẫn là đường dẫn tuyệt đối, chứa `..`, là symlink, không phải tệp thường, hoặc lớn hơn 1 MiB.                                                                                                         | Dùng đường dẫn tương đối trong dự án trỏ tới tệp thường nhỏ hơn 1 MiB (ví dụ `file = "docs/rem-graph-terms.json"`).  |
-| `rem-graph node` không hiển thị nhãn term trên symbol                          | Cụm từ trỏ tới tên bị `ambiguous` (khớp nhiều định nghĩa).                                                                                                                                                  | Thu hẹp tên thành `Class.method` để khớp duy nhất một định nghĩa; việc mở rộng tìm kiếm vẫn hoạt động bình thường.   |
+| Hiện tượng                                                                     | Nguyên nhân                                                                                                                                                                                                 | Cách khắc phục                                                                                                                                 |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Không có term nào hoạt động, nhưng truy vấn vẫn trả kết quả bình thường        | Chỉ một lỗi duy nhất (JSON sai cú pháp, khóa cấp cao lạ, cụm từ rỗng, hoặc tên symbol chứa khoảng trắng) sẽ tắt toàn bộ bảng thuật ngữ trên đường truy vấn; cảnh báo chỉ ghi ra `stderr` hoặc `daemon.log`. | Chạy `rem-graph terms check -p .` để xem lỗi cụ thể, sửa `terms.json`, rồi chạy lại `terms check`.                                             |
+| Hai cụm từ trong `terms.json` đều không được áp dụng                           | Cả hai cụm từ chuẩn hóa ra cùng một chuỗi từ (ví dụ `"Sign-Up"` và `"sign up"`, `"café"` và `"cafe"` khi bật `ignore_diacritics = true`, hoặc khóa JSON trùng nhau).                                        | Xóa bản trùng hoặc tách rõ cụm từ, sau đó kiểm tra lại bằng `rem-graph terms check -p .`.                                                      |
+| `explore` báo `Term "<phrase>" names <name>, which the index does not define.` | Symbol đích đã bị đổi tên, xóa hoặc gõ sai chính tả.                                                                                                                                                        | Chạy `rem-graph search <new-name> -p .` để tìm tên mới, cập nhật `terms.json`, và chạy `rem-graph terms check -p .`.                           |
+| Cấu hình `[terms] file` bị bỏ qua kèm cảnh báo                                 | Đường dẫn là đường dẫn tuyệt đối, chứa `..`, là symlink, không phải tệp thường, hoặc lớn hơn 1 MiB.                                                                                                         | Dùng đường dẫn tương đối trong dự án trỏ tới tệp thường nhỏ hơn 1 MiB (ví dụ `file = "docs/rem-graph-terms.json"`).                            |
+| `rem-graph node` không hiển thị nhãn term trên symbol                          | Cụm từ trỏ tới tên bị `ambiguous` (khớp nhiều định nghĩa).                                                                                                                                                  | Thu hẹp tên thành `Class.method` để khớp duy nhất một định nghĩa; `explore` vẫn dùng tên đó, còn `semantic` chỉ hiện định nghĩa khớp duy nhất. |
 
 ## Thực hành tốt nhất
 

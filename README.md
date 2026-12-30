@@ -482,12 +482,16 @@ straight to the verified anchor on the first try with no LLM calls.
 
 ### Measured accuracy (39,451-file monorepo, 20,039 indexed source files)
 
-| Query set (84 terms, 328 queries)                | RemGraph (without terms) | RemGraph (with terms) | CodeGraph Rust |
-| :----------------------------------------------- | -----------------------: | --------------------: | -------------: |
-| Declared team phrases (`explore` hit)            |                    17.3% |             **96.4%** |            10% |
-| Declared team phrases (`semantic` top-5 hit)     |                     4.2% |             **71.4%** |              – |
-| Held-out flow phrases without a term (`explore`) |                **23.7%** |             **23.7%** |             7% |
-| 60 commit tasks (plain-English anchor recall)    |                **57.7%** |             **57.7%** |             7% |
+| Query set (84 terms, 328 queries)                       | RemGraph (without terms) | RemGraph (with terms) | CodeGraph Rust |
+| :------------------------------------------------------ | -----------------------: | --------------------: | -------------: |
+| Declared team phrases (`explore` hit)                   |                    17.3% |             **96.4%** |            10% |
+| Declared team phrases (definition in `semantic` top-5)¹ |                     1.2% |             **85.1%** |              – |
+| Held-out flow phrases without a term (`explore`)        |                **23.7%** |             **23.7%** |             7% |
+| 60 commit tasks (plain-English anchor recall)           |                **57.7%** |             **57.7%** |             7% |
+
+¹ A later run on 13,528 indexed files of the same project, 168 of the queries; the other rows are the
+original run. The declared names are the expected answers, so this shows the mechanism, not accuracy
+on arbitrary questions ([method](docs/benchmark-comparison.md#terms)).
 
 - **No distortion on unmapped queries:** held-out phrases stay identical at 23.7%. Terms Gate only
   triggers when a declared phrase matches, then hands off to BM25/FTS5, the optional 32 MB offline

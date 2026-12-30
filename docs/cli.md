@@ -947,6 +947,10 @@ the phrase's names resolves to that definition without ambiguity. A different
 ambiguous name in the same phrase neither adds nor suppresses labels. Search
 expansion is unchanged.
 
+An `ambiguous` name still works in `search` and `explore`, but
+[`semantic`](mcp.md#query-terms) shows a definition only for a name that is `ok`:
+write `Class.method` rather than `method`.
+
 A name carries no file or kind, and is looked up as a flow step's `symbol` is
 (below), except that a test's definition counts only when there is no other. It
 exits non-zero on a `missing` name, on a table that cannot be read, on two
