@@ -484,12 +484,16 @@ báo, **Terms Gate** đưa thẳng tới đúng điểm neo ngay lần đầu m�
 
 ### Độ chính xác đo kiểm (monorepo 39,451 file, 20,039 file mã nguồn được index)
 
-| Tập truy vấn (84 term, 328 câu hỏi)              | RemGraph (chưa có terms) | RemGraph (có terms) | CodeGraph Rust |
-| :----------------------------------------------- | -----------------------: | ------------------: | -------------: |
-| Cụm từ đã khai báo (`explore` khớp)              |                    17.3% |           **96.4%** |            10% |
-| Cụm từ đã khai báo (`semantic` top-5)            |                     4.2% |           **71.4%** |              – |
-| Cụm từ đối chứng không khai báo term (`explore`) |                **23.7%** |           **23.7%** |             7% |
-| 60 tác vụ commit (tìm điểm neo bằng tiếng Anh)   |                **57.7%** |           **57.7%** |             7% |
+| Tập truy vấn (84 term, 328 câu hỏi)                    | RemGraph (chưa có terms) | RemGraph (có terms) | CodeGraph Rust |
+| :----------------------------------------------------- | -----------------------: | ------------------: | -------------: |
+| Cụm từ đã khai báo (`explore` khớp)                    |                    17.3% |           **96.4%** |            10% |
+| Cụm từ đã khai báo (`semantic` top-5 chứa định nghĩa)¹ |                     1.2% |           **85.1%** |              – |
+| Cụm từ đối chứng không khai báo term (`explore`)       |                **23.7%** |           **23.7%** |             7% |
+| 60 tác vụ commit (tìm điểm neo bằng tiếng Anh)         |                **57.7%** |           **57.7%** |             7% |
+
+¹ Lần đo sau, trên 13,528 file đã index của cùng dự án, 168 truy vấn; các hàng khác thuộc lần đo đầu.
+Đáp án chính là tên đã khai báo, nên con số này cho thấy cơ chế, không phải độ chính xác với câu hỏi
+bất kỳ ([phương pháp](../benchmark-comparison.md#terms)).
 
 - **Không làm nhiễu truy vấn ngoài danh sách:** nhóm cụm từ đối chứng giữ nguyên 23.7%. Terms Gate
   chỉ kích hoạt khi gặp cụm từ đã khai báo, sau đó chuyển tiếp cho BM25/FTS5, mô hình offline 32 MB

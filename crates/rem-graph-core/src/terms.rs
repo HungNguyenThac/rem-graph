@@ -1,17 +1,19 @@
 //! The project's `terms` table: phrases people type, mapped to names in code.
 //!
-//! A query that contains a phrase gets that phrase's names appended before it
-//! is searched. The table is read on every call, so an edit needs no sync.
+//! A query that contains a phrase leads to that phrase's names: `explore`
+//! searches for them too, `search` and `semantic` show where they are defined.
+//! The table is read on every call, so an edit needs no sync.
 
 use crate::config::TermsConfig;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use unicode_normalization::UnicodeNormalization;
 pub use unicode_normalization::char::is_combining_mark;
 
@@ -19,6 +21,64 @@ pub use unicode_normalization::char::is_combining_mark;
 /// otherwise.
 pub const FILE_NAME: &str = "terms.json";
 const MAX_FILE_BYTES: u64 = 1 << 20;
+
+/// How many parsed tables [`Terms::load_cached`] keeps. A process rarely serves
+/// more projects than this, and each holds its text (at most
+/// [`MAX_FILE_BYTES`]) next to the parsed table.
+const MAX_CACHED_TABLES: usize = 8;
+
+/// Maximum byte-length delta between two words [`form`] can equate:
+/// `is_ing_or_ed` doubles a trailing consonant and appends `"ing"` (`+4`),
+/// while non-ASCII words only match exact equality (`0`).
+const MAX_FORM_LEN_DELTA: u16 = 4;
+
+#[derive(Clone, PartialEq, Eq)]
+struct CacheKey {
+    path: PathBuf,
+    ignore_diacritics: bool,
+    explore_note: bool,
+}
+
+/// Parsed tables, the last used one last. An entry answers only for the very
+/// text it was parsed from: a file's times and size can stay the same across
+/// an edit (a coarse clock, a copy that keeps them), and reading the file costs
+/// far less than parsing it.
+#[derive(Default)]
+struct TermsCache(Vec<(CacheKey, String, Arc<Terms>)>);
+
+impl TermsCache {
+    fn get(&mut self, key: &CacheKey, json: &str) -> Option<Arc<Terms>> {
+        let at = self
+            .0
+            .iter()
+            .position(|(k, text, _)| k == key && text == json)?;
+        self.0[at..].rotate_left(1);
+        self.0.last().map(|(_, _, terms)| Arc::clone(terms))
+    }
+
+    fn put(&mut self, key: CacheKey, json: String, terms: Arc<Terms>) {
+        self.forget(&key);
+        if self.0.len() == MAX_CACHED_TABLES {
+            self.0.remove(0);
+        }
+        self.0.push((key, json, terms));
+    }
+
+    fn forget(&mut self, key: &CacheKey) {
+        self.0.retain(|(k, _, _)| k != key);
+    }
+}
+
+static TERMS_CACHE: Mutex<TermsCache> = Mutex::new(TermsCache(Vec::new()));
+
+/// No panic can leave the list half changed, so a poisoned lock still serves.
+fn terms_cache() -> MutexGuard<'static, TermsCache> {
+    TERMS_CACHE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn word_len_u16(word: &str) -> u16 {
+    word.len().min(u16::MAX as usize) as u16
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,13 +139,13 @@ fn key(word: &str) -> Key {
 impl Entry {
     /// Where a match of this phrase starting at `at` ends, and the loosest
     /// spelling it needed.
-    fn read_at(&self, asked: &[String], filler: &[bool], at: usize) -> Option<(usize, Form)> {
+    fn read_at(&self, asked: &[&str], filler: &[bool], at: usize) -> Option<(usize, Form)> {
         let mut next = at;
         let mut loosest = Form::Same;
         for (index, declared) in self.words.iter().enumerate() {
             let mut skipped = 0;
             loop {
-                let word = asked.get(next)?;
+                let word = *asked.get(next)?;
                 next += 1;
                 // One word has no neighbor to hold its meaning in place:
                 // "stage" must not read "staging".
@@ -214,10 +274,12 @@ fn is_ing_or_ed(base: &str, inflected: &str) -> bool {
 #[derive(Default)]
 pub struct Terms {
     entries: Vec<Entry>,
-    /// `(key of the first word, position in entries)`, sorted: one allocation,
-    /// binary-searched, and within a key in the table's order.
-    index: Vec<(Key, usize)>,
+    /// `(key of the first word, byte length of the first word, position in entries)`,
+    /// sorted: one allocation, binary-searched on `(key, [len-4, len+4])`.
+    index: Vec<(Key, u16, usize)>,
     /// Every phrase as written, applied or not, with whether it applies.
+    /// Populated by [`Terms::load`] for editors; left empty by query-mode
+    /// [`Terms::load_cached`].
     declared: Vec<(String, Vec<String>, bool)>,
     /// Of the file as read ([`revision`]); a save names it, so it cannot
     /// overwrite an edit made since.
@@ -437,27 +499,75 @@ impl Terms {
         Ok(terms)
     }
 
+    /// Read the table of one project for query paths, parsing it only when its
+    /// text differs from the last time ([`TermsCache`]).
+    ///
+    /// The file is read on every call, so an edit takes effect on the next one
+    /// with no `sync`, and symlinks, containment violations, non-regular files
+    /// and files over 1 MiB fail closed as in [`Self::load`]. A table that is
+    /// gone or broken is not kept. Skips the editor-only `declared` copies and
+    /// the `revision`.
+    pub fn load_cached(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+    ) -> Result<Arc<Self>> {
+        let config = config(section)?;
+        // Unknown `[terms]` keys emit warnings; rare enough to take the full path.
+        if !config.unknown.is_empty() {
+            return Self::load(section, project_root, index_dir).map(Arc::new);
+        }
+        let path = path(section, project_root, index_dir)?;
+        let key = CacheKey {
+            path,
+            ignore_diacritics: config.ignore_diacritics,
+            explore_note: config.explore_note,
+        };
+        let path = &key.path;
+        let read = read_regular(path).with_context(|| format!("reading {}", path.display()));
+        let Ok(Some(json)) = read else {
+            terms_cache().forget(&key);
+            return match read? {
+                None if config.file.is_some() => bail!("{} does not exist", path.display()),
+                _ => Ok(Arc::new(Self {
+                    ignore_diacritics: config.ignore_diacritics,
+                    explore_note: config.explore_note,
+                    ..Self::default()
+                })),
+            };
+        };
+        if let Some(terms) = terms_cache().get(&key, &json) {
+            return Ok(terms);
+        }
+        // Parsed outside the lock: another project's table does not wait.
+        let parsed = Self::parse_inner(&json, &config, false)
+            .with_context(|| format!("parsing {}", path.display()));
+        match parsed {
+            Ok(terms) => {
+                let terms = Arc::new(terms);
+                terms_cache().put(key, json, Arc::clone(&terms));
+                Ok(terms)
+            }
+            Err(e) => {
+                terms_cache().forget(&key);
+                Err(e)
+            }
+        }
+    }
+
     fn parse(json: &str, config: &TermsConfig) -> Result<Self> {
+        Self::parse_inner(json, config, true)
+    }
+
+    fn parse_inner(json: &str, config: &TermsConfig, include_declared: bool) -> Result<Self> {
         // Windows editors save UTF-8 with a mark JSON does not allow.
         let file: TermsFile = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
         let ignore_diacritics = config.ignore_diacritics;
-        let mut entries = Vec::with_capacity(file.terms.0.len());
-        let mut declared = Vec::with_capacity(file.terms.0.len());
-        let mut phrases: BTreeMap<Vec<String>, String> = BTreeMap::new();
-        let mut clashing: BTreeSet<Vec<String>> = BTreeSet::new();
-        let mut warnings = Vec::new();
+        let mut raw: Vec<Entry> = Vec::with_capacity(file.terms.0.len());
         for (phrase, names) in file.terms.0 {
             let words = words(&phrase, ignore_diacritics);
             if words.is_empty() {
                 bail!("phrase {phrase:?} has no word");
-            }
-            // Phrases that read the same once folded would race for one span,
-            // and which one wins must not depend on how keys sort.
-            if let Some(other) = phrases.insert(words.clone(), phrase.clone()) {
-                warnings.push(format!(
-                    "phrases {other:?} and {phrase:?} match the same words; neither is applied"
-                ));
-                clashing.insert(words.clone());
             }
             let names = match names {
                 Names::One(name) => vec![name],
@@ -470,30 +580,57 @@ impl Terms {
             {
                 bail!("phrase {phrase:?} needs names without spaces");
             }
-            declared.push((phrase.clone(), names.clone(), words.clone()));
-            entries.push(Entry {
+            raw.push(Entry {
                 words,
                 phrase,
                 names,
             });
         }
-        entries.retain(|entry: &Entry| !clashing.contains(&entry.words));
-        let mut index: Vec<(Key, usize)> = entries
+        // Phrases that read the same once folded would race for one span,
+        // and which one wins must not depend on how keys sort.
+        let mut seen: HashMap<&[String], usize> = HashMap::with_capacity(raw.len());
+        let mut clashing = vec![false; raw.len()];
+        let mut clashes = 0usize;
+        let mut warnings = Vec::new();
+        for (idx, entry) in raw.iter().enumerate() {
+            if let Some(prev) = seen.insert(entry.words.as_slice(), idx) {
+                if !clashing[prev] {
+                    clashing[prev] = true;
+                    clashes += 1;
+                }
+                clashing[idx] = true;
+                warnings.push(format!(
+                    "phrases {:?} and {:?} match the same words; neither is applied",
+                    raw[prev].phrase, entry.phrase
+                ));
+            }
+        }
+        drop(seen);
+        let declared = if include_declared {
+            raw.iter()
+                .enumerate()
+                .map(|(idx, entry)| (entry.phrase.clone(), entry.names.clone(), !clashing[idx]))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let entries: Vec<Entry> = raw
+            .into_iter()
+            .enumerate()
+            .filter_map(|(idx, entry)| (!clashing[idx]).then_some(entry))
+            .collect();
+        let mut index: Vec<(Key, u16, usize)> = entries
             .iter()
             .enumerate()
-            .map(|(at, entry)| (key(&entry.words[0]), at))
+            .map(|(at, entry)| (key(&entry.words[0]), word_len_u16(&entry.words[0]), at))
             .collect();
         index.sort_unstable();
-        let declared = declared
-            .into_iter()
-            .map(|(phrase, names, words)| (phrase, names, !clashing.contains(&words)))
-            .collect();
         Ok(Self {
             entries,
             index,
             declared,
             revision: String::new(),
-            clashes: clashing.len(),
+            clashes,
             ignore_diacritics,
             explore_note: config.explore_note,
             warnings,
@@ -507,14 +644,20 @@ impl Terms {
             .map(|entry| (entry.phrase.as_str(), entry.names.as_slice()))
     }
 
-    /// The phrases whose first word may be spelled `word`, in table order.
-    fn starting_like<'a>(&'a self, word: &str) -> impl Iterator<Item = &'a Entry> {
+    /// The phrases whose first word may be spelled `word`, filtered by both
+    /// leading two-char key and the [`MAX_FORM_LEN_DELTA`] byte-length window.
+    fn starting_like<'a>(&'a self, word: &str) -> impl Iterator<Item = (usize, &'a Entry)> {
         let wanted = key(word);
-        let from = self.index.partition_point(|&(held, _)| held < wanted);
+        let wlen = word_len_u16(word);
+        let lo = wlen.saturating_sub(MAX_FORM_LEN_DELTA);
+        let hi = wlen.saturating_add(MAX_FORM_LEN_DELTA);
+        let from = self
+            .index
+            .partition_point(|&(held, len, _)| (held, len) < (wanted, lo));
         self.index[from..]
             .iter()
-            .take_while(move |&&(held, _)| held == wanted)
-            .map(|&(_, at)| &self.entries[at])
+            .take_while(move |&&(held, len, _)| held == wanted && len <= hi)
+            .map(|&(_, _, at)| (at, &self.entries[at]))
     }
 
     /// The phrases `query` contains, in the phrase's order. A word may be
@@ -522,46 +665,75 @@ impl Terms {
     /// [`FILLERS`] may stand between two words of a phrase. Of matches that
     /// overlap, even partly, the phrase with more words wins, then the closer
     /// spelling, then the earlier one.
-    // Each query word costs a binary search and the phrases sharing its key.
+    // Each query word costs a binary search and the phrases sharing its key
+    // within `±MAX_FORM_LEN_DELTA` bytes.
     // ponytail: words are split on non-alphanumerics, so scripts written
     // without spaces never match.
     pub fn expand(&self, query: &str) -> Expansion {
-        let asked = words(query, self.ignore_diacritics);
+        if self.entries.is_empty() {
+            return Expansion::default();
+        }
+        let folded = fold_text(query, self.ignore_diacritics);
+        let asked: Vec<&str> = split_folded_words(&folded).collect();
+        if asked.is_empty() {
+            return Expansion::default();
+        }
         // Fillers are judged as written: folded, "thể" would read as "the".
-        let written = if self.ignore_diacritics {
-            Cow::Owned(words(query, false))
-        } else {
-            Cow::Borrowed(&asked)
+        let written_buf = self.ignore_diacritics.then(|| fold_text(query, false));
+        let filler: Vec<bool> = match &written_buf {
+            Some(buf) => {
+                let written: Vec<&str> = split_folded_words(buf).collect();
+                if written.len() == asked.len() {
+                    written
+                        .iter()
+                        // "an" is also a Vietnamese word, so it stays one where the
+                        // project's people type without marks.
+                        .map(|&w| w != "an" && FILLERS.contains(&w))
+                        .collect()
+                } else {
+                    vec![false; asked.len()]
+                }
+            }
+            None => asked.iter().map(|&w| FILLERS.contains(&w)).collect(),
         };
-        let filler: Vec<bool> = if written.len() == asked.len() {
-            written
-                .iter()
-                // "an" is also a Vietnamese word, so it stays one where the
-                // project's people type without marks.
-                .map(|w| FILLERS.contains(&w.as_str()) && !(self.ignore_diacritics && w == "an"))
-                .collect()
-        } else {
-            vec![false; asked.len()]
-        };
-        let mut found: Vec<(usize, usize, Form, &Entry)> = Vec::new();
-        for (at, word) in asked.iter().enumerate() {
-            for entry in self.starting_like(word) {
+        let mut found: Vec<(usize, usize, Form, usize, &Entry)> = Vec::new();
+        for (at, &word) in asked.iter().enumerate() {
+            for (entry_idx, entry) in self.starting_like(word) {
                 if let Some((end, form)) = entry.read_at(&asked, &filler, at) {
-                    found.push((at, end, form, entry));
+                    found.push((at, end, form, entry_idx, entry));
                 }
             }
         }
-        found.sort_by_key(|&(at, _, form, entry)| (Reverse(entry.words.len()), form, at));
-        let mut covered = vec![false; asked.len()];
-        found.retain(|&(at, end, ..)| {
-            let span = &mut covered[at..end];
-            let free = !span.contains(&true);
-            if free {
-                span.fill(true);
+        if found.is_empty() {
+            return Expansion::default();
+        }
+        if found.len() > 1 {
+            found.sort_by_key(|&(at, _, form, entry_idx, entry)| {
+                (Reverse(entry.words.len()), form, at, entry_idx)
+            });
+            if asked.len() <= 128 {
+                let mut covered: u128 = 0;
+                found.retain(|&(at, end, ..)| {
+                    let span_mask = (!0u128 >> (128 - (end - at))) << at;
+                    let free = (covered & span_mask) == 0;
+                    if free {
+                        covered |= span_mask;
+                    }
+                    free
+                });
+            } else {
+                let mut covered = vec![false; asked.len()];
+                found.retain(|&(at, end, ..)| {
+                    let span = &mut covered[at..end];
+                    let free = !span.contains(&true);
+                    if free {
+                        span.fill(true);
+                    }
+                    free
+                });
             }
-            free
-        });
-        found.sort_by_key(|&(at, ..)| at);
+            found.sort_by_key(|&(at, ..)| at);
+        }
         let mut seen: HashSet<&str> = query
             .split_whitespace()
             .map(|t| t.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_')))
@@ -682,14 +854,20 @@ pub(crate) fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
     words_capped(text, strip_diacritics, usize::MAX)
 }
 
-/// Same as [`words`], allocating at most `max_words` tokens.
-pub(crate) fn words_capped(text: &str, strip_diacritics: bool, max_words: usize) -> Vec<String> {
-    let folded = fold_text(text, strip_diacritics);
+/// Split an already-folded string into borrowed words without per-word heap
+/// allocations.
+fn split_folded_words(folded: &str) -> impl Iterator<Item = &str> {
     folded
         .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | ':')))
         // A sentence's period or a label's colon is not part of the word.
         .map(|w| w.trim_matches(['.', ':']))
         .filter(|w| w.chars().any(char::is_alphanumeric))
+}
+
+/// Same as [`words`], allocating at most `max_words` tokens.
+pub(crate) fn words_capped(text: &str, strip_diacritics: bool, max_words: usize) -> Vec<String> {
+    let folded = fold_text(text, strip_diacritics);
+    split_folded_words(&folded)
         .take(max_words)
         .map(str::to_owned)
         .collect()
@@ -1085,5 +1263,125 @@ mod tests {
             assert!(Terms::load(None, &root, &index).is_err());
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_cached_reuses_arc_and_invalidates_on_edit_delete_and_symlink() {
+        let root = std::env::temp_dir().join(format!(
+            "cg-terms-cached-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let index = root.join(".rem-graph");
+        std::fs::create_dir_all(&index).unwrap();
+        let path = index.join(FILE_NAME);
+        std::fs::write(&path, TABLE).unwrap();
+
+        let first = Terms::load_cached(None, &root, &index).unwrap();
+        let second = Terms::load_cached(None, &root, &index).unwrap();
+        assert!(Arc::ptr_eq(&first, &second), "unchanged table hits cache");
+        assert!(
+            first.revision.is_empty() && first.declared.is_empty(),
+            "query cache skips editor-only revision and declared clones"
+        );
+        assert_eq!(first.expand("thanh toán").added, ["PaymentService"]);
+
+        // Atomic replace changes inode/len/mtime and takes effect immediately.
+        write_atomic(
+            &index,
+            FILE_NAME,
+            r#"{"terms": {"thanh toán": "NewBilling"}}"#,
+        )
+        .unwrap();
+        let third = Terms::load_cached(None, &root, &index).unwrap();
+        assert!(!Arc::ptr_eq(&first, &third));
+        assert_eq!(third.expand("thanh toán").added, ["NewBilling"]);
+
+        // An edit that keeps the file, its length and its time.
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, r#"{"terms": {"thanh toán": "OldBilling"}}"#).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(written)
+            .unwrap();
+        let edited = Terms::load_cached(None, &root, &index).unwrap();
+        assert_eq!(edited.expand("thanh toán").added, ["OldBilling"]);
+
+        // A broken table fails every time, and works again once it is fixed.
+        std::fs::write(&path, "{").unwrap();
+        assert!(Terms::load_cached(None, &root, &index).is_err());
+        assert!(Terms::load_cached(None, &root, &index).is_err());
+        std::fs::write(&path, TABLE).unwrap();
+        let fixed = Terms::load_cached(None, &root, &index).unwrap();
+        assert_eq!(fixed.expand("thanh toán").added, ["PaymentService"]);
+
+        // Removing the default table yields an empty table immediately.
+        std::fs::remove_file(&path).unwrap();
+        let empty = Terms::load_cached(None, &root, &index).unwrap();
+        assert!(empty.entries.is_empty());
+
+        // Swapping in a symlink must still fail closed even after a prior hit.
+        #[cfg(unix)]
+        {
+            let outside = root.join("outside.json");
+            std::fs::write(&outside, TABLE).unwrap();
+            std::os::unix::fs::symlink(&outside, &path).unwrap();
+            assert!(Terms::load_cached(None, &root, &index).is_err());
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_table_cache_drops_the_least_recently_used() {
+        let key = |n: usize| CacheKey {
+            path: PathBuf::from(format!("{n}")),
+            ignore_diacritics: false,
+            explore_note: false,
+        };
+        let mut cache = TermsCache::default();
+        for n in 0..MAX_CACHED_TABLES {
+            cache.put(key(n), "{}".into(), Arc::default());
+        }
+        assert!(cache.get(&key(0), "{}").is_some());
+        cache.put(key(MAX_CACHED_TABLES), "{}".into(), Arc::default());
+        assert_eq!(cache.0.len(), MAX_CACHED_TABLES);
+        assert!(cache.get(&key(0), "{}").is_some(), "used last, kept");
+        assert!(cache.get(&key(1), "{}").is_none(), "used least, dropped");
+        // The same table again replaces its entry; other text is no hit.
+        cache.put(key(0), "{ }".into(), Arc::default());
+        assert_eq!(cache.0.len(), MAX_CACHED_TABLES);
+        assert!(cache.get(&key(0), "{}").is_none());
+        cache.forget(&key(0));
+        assert_eq!(cache.0.len(), MAX_CACHED_TABLES - 1);
+    }
+
+    #[test]
+    fn expand_preserves_table_order_tie_break_across_word0_length_buckets() {
+        // Both phrases match "plan order" with Form::Verb at position 0 and
+        // same word count (2), while word 0 lengths differ ("planning"=8 vs
+        // "planned"=7, so "planned" sorts earlier in the `(key, len)` index).
+        // The earlier entry in table order must still win.
+        let json = r#"{"terms": {"planning order": "First", "planned order": "Second"}}"#;
+        let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
+        assert_eq!(terms.expand("plan order").added, ["First"]);
+    }
+
+    #[test]
+    fn expand_handles_queries_over_128_words_and_three_way_clashes() {
+        let json = r#"{"terms": {"Sign Up": "A", "sign  up": "B", "sign-up": "C", "target phrase": "Hit"}}"#;
+        let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
+        assert_eq!(terms.clashes, 1);
+        assert_eq!(terms.warnings.len(), 2);
+        assert!(terms.expand("sign up").matched.is_empty());
+
+        let mut long_query = "filler ".repeat(140);
+        long_query.push_str("target phrase tail");
+        assert_eq!(terms.expand(&long_query).added, ["Hit"]);
     }
 }

@@ -2,12 +2,14 @@
 
 A term maps a phrase people type to names in the code, for words the code does
 not use: domain language, another language, an internal nickname. A query that
-holds the phrase is then also searched for those names, in `search`, `explore`,
-and `semantic`.
+holds the phrase then leads to those names: `search` puts their definitions
+first, `explore` also searches for them, and `semantic` searches the question as
+asked and gives its last result to one of their definitions.
 
 ## A term or a flow?
 
-- A term says "these words mean that code". It changes what is searched.
+- A term says "these words mean that code". It changes what `search` and
+  `explore` look for, and the last result of `semantic`.
 - A flow says "these parts make up one behavior". It is shown in answers, steps
   first when a question uses one of its phrases of two or more words; its
   `phrases` do not change the search (`rem-graph flows guide`).
@@ -23,7 +25,8 @@ term, and rarely when it had none. A flow's `phrases` without a term gained
 nothing. Only a declared phrase is bridged: neither the index nor the model
 guesses your vocabulary, and the model reads English, so a phrase in another
 language needs a term too. That run used phrases the same author had mapped, so
-it shows what a term does, not how many phrases a team will think to declare.
+it shows what a term does, not how many phrases a team will think to declare. In
+that run `semantic` also searched for the names, which it no longer does.
 
 ## Format
 
@@ -47,6 +50,10 @@ so always check after editing. Two phrases that read the same apply neither.
 - Spell them as the code does, and confirm each exists.
 - Prefer `Class.method`: for a method, function or component with at most three
   definitions outside tests, `explore` takes those definitions as asked for.
+  `semantic` shows a definition only for a name defined in one place, so a bare
+  method name that several classes share gets nothing there.
+- Put the most important name first: `semantic` shows one, the first that is
+  defined in one place and not already in its results.
 - Avoid names many places share (`create`, `save`, `handle`): they point
   everywhere.
 - Give a few entry points per phrase, not every symbol of an area. Point at
@@ -61,6 +68,10 @@ so always check after editing. Two phrases that read the same apply neither.
   and `-ing`/`-ed` forms match too (`refund order` takes `refunded orders`), and
   `the`, `a`, `an` and "to be" (three at most) may stand between its words
   (`refund the order`). A one-word phrase takes plurals only.
+- Leave `a`, `an` and `the` out of a phrase: declared, they are required.
+  `suspend teacher` matches `suspend a teacher`, not the other way round.
+  (With `[terms] ignore_diacritics = true`, `an` is not skipped as a filler, so
+  keep `an` if the phrase needs it.)
 - Other forms are other words: `enroll` does not match `enrollment`, `build` does
   not match `built`, `index` does not match `indices`. The order of the words
   counts too: `order is refunded` is not `refund order`. List each one people use.
@@ -69,9 +80,13 @@ so always check after editing. Two phrases that read the same apply neither.
 - Aim for a focused table of roughly 10–30 core domain phrases pointing to
   `Class.method` entry points rather than mirroring every identifier in the
   repository.
-- Prefer two or more words. A common single word ("data", "list") applies
+- Prefer two or three words people really say. A longer phrase matches fewer of
+  the ways they ask. A common single word ("data", "list") applies
   to unrelated queries and pushes noise into them. Every applied term also
   adds work to that query, so keep the table to phrases people really use.
+- Add no word only to tell modules apart: `approve request payroll service`
+  misses every question that leaves the module out. One phrase can name entry
+  points in several modules, the main one first.
 - List a phrase once. Words around it ("where is sign up handled") do not stop
   it from applying.
 - Where two phrases overlap the longer one wins, so `cancel sign up` can point
@@ -93,9 +108,10 @@ so always check after editing. Two phrases that read the same apply neither.
    daemon answers) says what was left out. Without semantic search, set
    `[terms] explore_note = true` and run `rem-graph explore`, which then prints
    `Terms applied`.
-   In a semantic answer, `terms` says how the question was expanded and each
-   result's `matched` says which search terms its text or path contains. Open the
-   symbol to confirm it implements the behavior.
+   In a semantic answer, the result with `score` 0 is the definition a term
+   gave. The others come from the question alone, and each one's `matched` says
+   which of its words the text or path contains. Open the symbol to confirm it
+   implements the behavior.
 4. Ask the same question without the term. If the right code already came first,
    drop the term.
 

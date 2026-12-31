@@ -78,7 +78,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         description:
           "RemGraph never asks an LLM to summarize your repository or guess entry files. It combines declared mappings in .rem-graph/terms.json with SQLite BM25/FTS5 lexical scoring and the optional 32 MB MIT-licensed potion-code-16M-v2 static embedding table.",
         bullets: [
-          "Lifts explore hit rate on declared domain phrases from 17.3% to 96.4% and semantic top-5 hit rate from 4.2% to 71.4%.",
+          "Lifts explore hit rate on declared domain phrases from 17.3% to 96.4% and puts the declared definition in the semantic top 5 for 85.1% of them (1.2% without the term).",
           "Held-out non-matching queries stay completely untouched (23.7% vs 23.7%) — zero distortion.",
           "Degrades cleanly with REM_GRAPH_NO_MODEL=1 or REM_GRAPH_SEMANTIC=0 to pure Terms Gate + BM25/FTS5 + call graph.",
         ],
@@ -118,7 +118,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         eyebrow: "STAGE 3 · MEASURED ACCURACY",
         title: "Reproducible monorepo benchmarks — not synthetic demos",
         description:
-          "Measured on a 39,451-file reference monorepo across 84 declared phrases (168 queries) and 60 real commit tasks. Every benchmark script is published in the repository so your team can verify locally.",
+          "Measured on a 39,451-file reference monorepo across 84 declared phrases (168 queries) and 60 real commit tasks. Every benchmark script is published in the repository so your team can verify locally. The semantic row is a later run on 13,528 indexed files; expected answers are the declared names, so it shows the mechanism, not accuracy on arbitrary questions.",
         bullets: [
           "9 ms p50 median latency for callers and impact queries on indexed workspaces.",
           "57.7% anchor name recall on 60 unseen commit tasks with zero LLM reranking.",
@@ -136,9 +136,9 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
               { text: "17.3% (0.173)" },
             ],
             [
-              { text: "Declared phrases: semantic top-5", strong: true },
-              { text: "71.4% (0.714)", strong: true },
-              { text: "4.2% (0.042)" },
+              { text: "Declared phrases: definition in semantic top-5", strong: true },
+              { text: "85.1% (0.851)", strong: true },
+              { text: "1.2% (0.012)" },
             ],
             [
               { text: "Held-out phrases: explore hit" },
@@ -300,7 +300,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         description:
           "RemGraph 从不调用 LLM 去总结仓库或猜入口文件，而是将 .rem-graph/terms.json 中的团队声明映射、SQLite BM25/FTS5 词法排序与可选 32 MB MIT 协议静态模型 potion-code-16M-v2 融合在一起。",
         bullets: [
-          "在已声明业务短语集上，explore 命中率从 17.3% 跃升至 96.4%，semantic Top-5 从 4.2% 跃升至 71.4%。",
+          "在已声明业务短语集上，explore 命中率从 17.3% 跃升至 96.4%，semantic 前 5 条结果包含所声明定义的比例从 1.2% 升至 85.1%。",
           "未声明的保留测试短语结果完全保持一致（23.7% vs 23.7%），绝不扭曲普通查询。",
           "设置 REM_GRAPH_NO_MODEL=1 或 REM_GRAPH_SEMANTIC=0 可无痛退化为纯 Terms Gate + BM25/FTS5 + 调用图。",
         ],
@@ -339,7 +339,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         eyebrow: "阶段 3 · 可复现实测精度",
         title: "基于真实大仓的公开基准，而非合成演示",
         description:
-          "在包含 39,451 个文件的参考 Monorepo 上，对 84 条已声明业务短语（168 次查询）与 60 项真实提交任务进行实测。基准脚本全部开源在仓库内，随时可在本机复现。",
+          "在包含 39,451 个文件的参考 Monorepo 上，对 84 条已声明业务短语（168 次查询）与 60 项真实提交任务进行实测。基准脚本全部开源在仓库内，随时可在本机复现。semantic 一行来自后续测试（13,528 个已索引文件）；标准答案即所声明的符号名，说明机制有效，不代表任意问题的准确率。",
         bullets: [
           "已索引仓库上的 callers 与 impact 查询中位延迟仅 9 ms p50。",
           "60 项未见提交任务在零 LLM 重排条件下达到 57.7% 锚点符号召回率。",
@@ -357,9 +357,9 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
               { text: "17.3% (0.173)" },
             ],
             [
-              { text: "已声明短语：semantic top-5", strong: true },
-              { text: "71.4% (0.714)", strong: true },
-              { text: "4.2% (0.042)" },
+              { text: "已声明短语：semantic top-5 包含定义", strong: true },
+              { text: "85.1% (0.851)", strong: true },
+              { text: "1.2% (0.012)" },
             ],
             [
               { text: "保留短语：explore 命中" },
@@ -523,7 +523,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         description:
           "RemGraph không bao giờ gọi LLM để tóm tắt repo hay đoán tệp. Động cơ kết hợp ánh xạ khai báo trong .rem-graph/terms.json với chấm điểm từ vựng SQLite BM25/FTS5 và bảng embedding tĩnh 32 MB giấy phép MIT potion-code-16M-v2.",
         bullets: [
-          "Nâng tỉ lệ trúng explore trên cụm từ khai báo từ 17.3% lên 96.4% và semantic top-5 từ 4.2% lên 71.4%.",
+          "Nâng tỉ lệ trúng explore trên cụm từ khai báo từ 17.3% lên 96.4% và tỉ lệ top-5 của semantic chứa đúng định nghĩa đã khai báo từ 1.2% lên 85.1%.",
           "Các truy vấn ngoài từ điển giữ nguyên độ chính xác (23.7% vs 23.7%), không bị nhiễu.",
           "Hạ cấp sạch với REM_GRAPH_NO_MODEL=1 hoặc REM_GRAPH_SEMANTIC=0 sang thuần Terms Gate + BM25/FTS5 + đồ thị gọi.",
         ],
@@ -567,7 +567,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         eyebrow: "BƯỚC 3 · ĐỘ CHÍNH XÁC ĐO ĐẠC THỰC TẾ",
         title: "Benchmark tái lập trên monorepo thật — không dùng demo dựng sẵn",
         description:
-          "Đo trên monorepo tham chiếu 39,451 tệp qua 84 cụm từ khai báo (168 truy vấn) và 60 tác vụ commit thực tế. Mọi script benchmark đều công khai trong kho mã để đội ngũ tự kiểm chứng cục bộ.",
+          "Đo trên monorepo tham chiếu 39,451 tệp qua 84 cụm từ khai báo (168 truy vấn) và 60 tác vụ commit thực tế. Mọi script benchmark đều công khai trong kho mã để đội ngũ tự kiểm chứng cục bộ. Hàng semantic thuộc lần đo sau trên 13,528 tệp đã index; đáp án là tên đã khai báo, nên nó cho thấy cơ chế, không phải độ chính xác với câu hỏi bất kỳ.",
         bullets: [
           "Độ trễ trung vị 9 ms p50 cho truy vấn callers và impact trên workspace đã lập index.",
           "Đạt 57.7% recall tên symbol neo trên 60 tác vụ commit mới với 0 lượt xếp hạng lại bằng LLM.",
@@ -588,9 +588,9 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
               { text: "17.3% (0.173)" },
             ],
             [
-              { text: "Cụm từ khai báo: semantic top-5", strong: true },
-              { text: "71.4% (0.714)", strong: true },
-              { text: "4.2% (0.042)" },
+              { text: "Cụm từ khai báo: semantic top-5 chứa định nghĩa", strong: true },
+              { text: "85.1% (0.851)", strong: true },
+              { text: "1.2% (0.012)" },
             ],
             [
               { text: "Cụm từ giữ lại: explore hit" },

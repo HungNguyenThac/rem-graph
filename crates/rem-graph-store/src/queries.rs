@@ -12,14 +12,15 @@ use crate::lens::counted;
 
 pub(crate) const SQLITE_PARAM_CHUNK_SIZE: usize = 500;
 
-/// Lightweight `(kind, qualified_name, file_path)` projection returned by
-/// [`Store::node_places_by_names`] for callers that only need definition
-/// placement and kind without full [`Node`] hydration.
+/// Lightweight `(kind, qualified_name, file_path, start_line)` projection
+/// returned by [`Store::node_places_by_names`] for callers that only need
+/// definition placement, line, and kind without full [`Node`] hydration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodePlace {
     pub kind: NodeKind,
     pub qualified_name: String,
     pub file_path: String,
+    pub start_line: i64,
 }
 
 /// Result of [`Store::file_paths_matching_hint_bounded`]: either the complete,
@@ -377,10 +378,11 @@ impl Store {
         Ok(out)
     }
 
-    /// Lightweight 4-column projection of [`Self::nodes_by_names`] for callers
-    /// that only need `(kind, qualified_name, file_path)` (e.g., flow step
-    /// status checks). Avoids reading `signature`/`docstring`, parsing JSON
-    /// arrays (`decorators`/`type_parameters`), or allocating `name` per row.
+    /// Lightweight 5-column projection of [`Self::nodes_by_names`] for callers
+    /// that only need `(kind, qualified_name, file_path, start_line)` (e.g.,
+    /// declaration health and `terms check`). Avoids reading
+    /// `signature`/`docstring`, parsing JSON arrays (`decorators`/`type_parameters`),
+    /// or allocating `name` per row.
     pub fn node_places_by_names<'a>(
         &self,
         names: impl IntoIterator<Item = &'a str>,
@@ -394,7 +396,7 @@ impl Store {
                 .collect::<Vec<_>>()
                 .join(",");
             let sql = format!(
-                "SELECT name, kind, qualified_name, file_path FROM nodes WHERE name IN ({placeholders})"
+                "SELECT name, kind, qualified_name, file_path, start_line FROM nodes WHERE name IN ({placeholders})"
             );
             let params = chunk.iter().map(|n| n as &dyn ToSql).collect::<Vec<_>>();
             let mut stmt = self.conn.prepare_cached(&sql)?;
@@ -406,6 +408,7 @@ impl Store {
                     kind,
                     qualified_name: row.get(2)?,
                     file_path: row.get(3)?,
+                    start_line: row.get(4)?,
                 };
                 if let Some(bucket) = out.get_mut(name) {
                     bucket.push(place);
@@ -4759,6 +4762,7 @@ mod tests {
                         p.kind.as_str(),
                         p.qualified_name.as_str(),
                         p.file_path.as_str(),
+                        p.start_line,
                     )
                 })
                 .collect();
@@ -4769,6 +4773,7 @@ mod tests {
                         n.kind.as_str(),
                         n.qualified_name.as_str(),
                         n.file_path.as_str(),
+                        n.start_line,
                     )
                 })
                 .collect();

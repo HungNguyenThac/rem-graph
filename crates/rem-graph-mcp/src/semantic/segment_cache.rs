@@ -20,13 +20,13 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use rem_graph_core::index_paths::VECTORS_DIR;
 use rem_graph_embed::bm25::Posting;
-use rem_graph_embed::search::{Corpus, cosine_with_norm, norm};
+use rem_graph_embed::search::{Corpus, TopK, cosine_with_norm, norm};
 use rem_graph_embed::segment::{self, Segment, SegmentMeta, SegmentWriter};
 use rem_graph_store::{ChunkView, Store, VectorViewKey};
 
 use super::lru::BoundedLruMap;
 use super::single_flight::{FlightSlot, SingleFlight};
-use super::source::{Rows, workers};
+use super::source::{Rows, gallop_search, workers};
 
 /// Compaction thresholds for reusing an older base segment with root delta
 /// rows instead of rewriting the full segment file after every small sync.
@@ -320,21 +320,109 @@ impl LayerView {
         (merge_by_id(root, delta), corpus)
     }
 
+    /// Bounded top-`max_k` equivalent of [`Self::scan`]: each thread streams
+    /// cosine scores into a local [`TopK`] heap (preserving all ties at the
+    /// `max_k`-th score), avoiding multi-megabyte full-corpus score vectors and
+    /// `merge_by_id` on 200k+ chunks.
+    pub(super) fn scan_top(
+        &self,
+        view: &ChunkView<'_>,
+        query_vec: &[f32],
+        max_k: usize,
+    ) -> (Vec<(i64, f64)>, Corpus) {
+        let seg = &*self.segment;
+        let has_stale = view.has_stale();
+        let fresh: Vec<bool> = if has_stale {
+            seg.paths()
+                .iter()
+                .map(|path| !view.is_stale(path))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let width_ok = query_vec.len() == rem_graph_embed::DIM;
+        let qn = norm(query_vec);
+        let (ids, files, tokens) = (seg.ids(), seg.files(), seg.tokens());
+        let share = ids.len().div_ceil(workers()).max(1);
+        let bands: Vec<(Vec<(i64, f64)>, Corpus)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..ids.len())
+                .step_by(share)
+                .map(|from| {
+                    let fresh = &fresh;
+                    scope.spawn(move || {
+                        let mut top = TopK::new(max_k);
+                        let mut corpus = Corpus::default();
+                        for i in from..(from + share).min(ids.len()) {
+                            if self.hidden(i) || (has_stale && !fresh[files[i] as usize]) {
+                                continue;
+                            }
+                            corpus.docs += 1;
+                            corpus.total_len += u64::from(tokens[i]);
+                            if width_ok
+                                && max_k > 0
+                                && let Some((vec, vn)) = seg.embedding(i)
+                            {
+                                top.push(ids[i], cosine_with_norm(query_vec, qn, vec, vn));
+                            }
+                        }
+                        (top.into_vec(), corpus)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a scan band panicked"))
+                .collect()
+        });
+        let (delta, delta_corpus) = self.delta.scan_top(view, query_vec, max_k);
+        let mut corpus = delta_corpus;
+        let mut merged = TopK::new(max_k);
+        for (dense, part) in bands {
+            merged.merge_from(dense);
+            corpus.docs += part.docs;
+            corpus.total_len += part.total_len;
+        }
+        merged.merge_from(delta);
+        (merged.into_vec(), corpus)
+    }
+
     /// What [`ChunkView::postings`] gives for the layer: of a term's
     /// `(id, tf)`, the chunks the layer sees in fresh files. An id of
     /// neither the segment's visible rows nor the delta is another layer's
     /// chunk.
     pub(super) fn postings(&self, view: &ChunkView<'_>, rows: Vec<(i64, u32)>) -> Vec<Posting> {
         let seg = &*self.segment;
-        rows.into_iter()
-            .filter_map(|(id, tf)| match seg.ids().binary_search(&id) {
+        let seg_ids = seg.ids();
+        let seg_files = seg.files();
+        let seg_tokens = seg.tokens();
+        let has_stale = view.has_stale();
+        let fresh: Vec<bool> = if has_stale {
+            seg.paths()
+                .iter()
+                .map(|path| !view.is_stale(path))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        let mut cursor = 0usize;
+        for (id, tf) in rows {
+            match gallop_search(seg_ids, cursor, id) {
                 Ok(i) => {
-                    let path = &seg.paths()[seg.files()[i] as usize];
-                    (!self.hidden(i) && !view.is_stale(path)).then(|| (id, tf, seg.tokens()[i]))
+                    cursor = i + 1;
+                    if !self.hidden(i) && (!has_stale || fresh[seg_files[i] as usize]) {
+                        out.push((id, tf, seg_tokens[i]));
+                    }
                 }
-                Err(_) => self.delta.posting(view, id, tf),
-            })
-            .collect()
+                Err(next) => {
+                    cursor = next;
+                    if let Some(posting) = self.delta.posting(view, id, tf) {
+                        out.push(posting);
+                    }
+                }
+            }
+        }
+        out
     }
 }
 

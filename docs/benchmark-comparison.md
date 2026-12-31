@@ -164,6 +164,26 @@ each phrase asked twice (the bare phrase, and "where is PHRASE handled"):
 | Held-out phrases: `explore` hit        | 0.237               | 0.237         | 0.069   |
 | Held-out phrases: `semantic` top 5 hit | 0.081               | 0.081         | –       |
 
+In this run `semantic` also searched for the mapped names. It now searches the question as
+asked and gives its last result to a mapped definition
+([query terms](mcp.md#query-terms)), so its two rows above are history. The declared set was
+asked again on 2026-12-30: a later snapshot of the same project, 13,528 indexed files, the same
+84 phrases, 168 queries, one run, `REM_GRAPH_NO_DAEMON=1`. "Without terms" searches the
+question alone; "new" is a build on top of 1.2.1 (`67e2190`), binary SHA-256 `c9a60a7321b8…`.
+The build of commit `4c33d00` (`aaa6d03d7d04…`), asked on 2026-12-31, gives the same 168
+answers byte for byte.
+
+| Declared phrases, `semantic` top 5                               | without terms | 1.2.1 | new   |
+| ---------------------------------------------------------------- | ------------- | ----- | ----- |
+| Name hit, scored as above (10 snippet lines)                     | 0.054         | 0.720 | 0.625 |
+| Definition hit: a result holds the first line of a mapped symbol | 0.012         | 0.548 | 0.851 |
+
+The two scores disagree. The name hit asks for every word of `Class.method` anywhere in the
+five results taken together: the chunk of a method seldom spells its class, which counts
+against the new build, and two results that hold one word each count as a hit. The definition
+hit asks whether the code is there. Of the 168 queries, the new build wins 55 and loses 4 on it.
+Truth is still the declared mapping, so both show the mechanism, not generalisation.
+
 Held-out phrases are flow phrases without a term: a flow's `phrases` do not change the
 search, so their row is flat. Of the 60 commit subjects, one holds a declared phrase
 (`course stage`, checked against the current table). Terms were also applied to the 60

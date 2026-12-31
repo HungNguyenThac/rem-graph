@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::declarations::{DeclarationNames, LoadedDeclarations, check_terms};
+use crate::declarations::{DeclarationNames, LoadedDeclarations, missing_terms};
 use rem_graph_core::config::{
     Config, ExploreDefaultMode, MAX_NODE_MAX_OUTPUT_CHARS, MIN_NODE_MAX_OUTPUT_CHARS, NodeConfig,
     NodeMaxCharsOverride, NodeOutputBudget, node_max_chars_from_env,
@@ -39,6 +39,7 @@ mod explore_dir;
 mod explore_skeleton;
 mod node_batch;
 mod node_pin;
+mod semantic;
 pub use explore_dir::is_dir_explore_query;
 pub mod search;
 use explore_skeleton::SkeletonSections;
@@ -79,13 +80,6 @@ fn query_embedding(store: &Store, query: &str) -> Vec<f32> {
             .to_vec()
     })
 }
-/// `rem_graph_semantic` results by default (Semble's `search` `top_k`).
-const SEMANTIC_DEFAULT_TOP_K: usize = 5;
-/// The most results one `rem_graph_semantic` call returns.
-const SEMANTIC_MAX_TOP_K: u64 = 100;
-/// Default lines per `rem_graph_semantic` result (`0` = locations + symbols +
-/// matched terms only; callers may pass `maxSnippetLines: N` or `null`).
-const SEMANTIC_SNIPPET_LINES: usize = 0;
 
 /// `Read`-tool cap mirrored by file-mode `rem_graph_node` (`tools.ts:489`).
 pub(crate) const FILE_MODE_MAX_LINES: usize = 2000;
@@ -214,9 +208,10 @@ pub struct RemGraphEngine {
     /// Request-local declared flows, once a request has read them (`Some(None)`:
     /// it has none), so one request reads them once.
     answer_flows: RefCell<Option<Option<Flows>>>,
-    /// Request-local terms table, loaded at most once per request and cleared
-    /// at the start of `execute`.
-    terms_cache: RefCell<Option<Option<Terms>>>,
+    /// Request-local terms table, loaded at most once per request via the
+    /// text-validated process cache (`Terms::load_cached`) and cleared at the
+    /// start of `execute`.
+    terms_cache: RefCell<Option<Option<Arc<Terms>>>>,
     /// Request-local ids of the flows the answer opens with, not to be named
     /// again at its end.
     headed_flows: RefCell<Vec<String>>,
@@ -325,7 +320,7 @@ impl RemGraphEngine {
     /// warnings once and never holding an index lease across requests.
     fn with_terms_cached<R>(&self, f: impl FnOnce(Option<&Terms>) -> R) -> R {
         if self.terms_cache.borrow().is_none() {
-            let loaded = match Terms::load(
+            let loaded = match Terms::load_cached(
                 self.config.terms.as_ref(),
                 &self.project_root,
                 &self.index_dir,
@@ -344,7 +339,7 @@ impl RemGraphEngine {
             *self.terms_cache.borrow_mut() = Some(loaded);
         }
         let borrow = self.terms_cache.borrow();
-        f(borrow.as_ref().and_then(Option::as_ref))
+        f(borrow.as_ref().and_then(|opt| opt.as_deref()))
     }
 
     /// What the project's terms table adds to `query`, and whether `explore`
@@ -358,7 +353,8 @@ impl RemGraphEngine {
     }
 
     /// `(phrase, name)` for the applied names the index does not define. Only
-    /// the applied phrases are looked up, usually a name or three.
+    /// the applied phrases are looked up, usually a name or three, via the
+    /// lightweight 4-column `PlaceNames` projection.
     fn missing_term_names<'t>(&self, terms: &'t Expansion) -> Vec<(&'t str, &'t str)> {
         if terms.matched.is_empty() {
             return Vec::new();
@@ -367,12 +363,8 @@ impl RemGraphEngine {
             .matched
             .iter()
             .map(|m| (m.phrase.as_str(), m.names.as_slice()));
-        match check_terms(&self.store, applied) {
-            Ok(checked) => checked
-                .into_iter()
-                .filter(|term| term.status == crate::flows::Status::Missing)
-                .map(|term| (term.phrase, term.name))
-                .collect(),
+        match missing_terms(&self.store, applied) {
+            Ok(missing) => missing,
             Err(error) => {
                 tracing::warn!("terms not checked: {error:#}");
                 Vec::new()
@@ -457,211 +449,13 @@ impl RemGraphEngine {
             })
             .collect();
         let chunks: Vec<Value> = self
-            .top_chunks(&search, top_k)
+            .searchable_chunks()
+            .map(|source| self.top_chunks(&source, &search, top_k))
             .unwrap_or_default()
             .iter()
             .map(|(c, _)| loc(&c.file_path, c.start_line as i64, c.end_line as i64))
             .collect();
         Ok(serde_json::json!({ "route": route, "roots": roots, "chunks": chunks }))
-    }
-
-    /// The hybrid search's best chunks for `query` with their scores, as
-    /// `explore` ranks them before mapping chunks to symbols. `None` when
-    /// semantic search is off or the index has no chunks.
-    fn top_chunks(
-        &self,
-        query: &str,
-        top_k: usize,
-    ) -> Option<Vec<(rem_graph_embed::search::ChunkMeta, f64)>> {
-        if !rem_graph_watch::chunks::semantic_enabled() {
-            return None;
-        }
-        let source = crate::semantic::chunk_source(&self.store)?;
-        let query_vec = query_embedding(&self.store, query);
-        let ranked =
-            rem_graph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
-                self.project_source(&c.meta.file_path)
-                    .verified_span(c.meta.start_line, c.meta.end_line)
-            });
-        Some(
-            ranked
-                .into_iter()
-                .map(|(c, score)| (c.meta, score))
-                .collect(),
-        )
-    }
-
-    /// `rem_graph_semantic`: Semble's `search` over the stored chunks, the
-    /// locating half of explore with no graph. The text is Semble's MCP JSON
-    /// (`format_results`): `{query, results: [{file_path, start_line,
-    /// end_line, score, symbols, content?}]}`, or `{"error": "No results
-    /// found."}`. `symbols` (additive) names the graph symbols the chunk maps
-    /// to, as explore seeds them, so the caller can pass them on. `related`
-    /// (additive, only for a query that spells a defined name) lists that
-    /// name's graph neighbors the chunks do not hold.
-    /// `maxSnippetLines` defaults to `0` (locations only); pass a positive
-    /// integer for `N` lines or `null` for the whole chunk. A file that may have
-    /// changed since its sync keeps its location but no content: its stored
-    /// lines may be stale.
-    fn handle_semantic(&self, args: &Value) -> anyhow::Result<ToolResult> {
-        let query = match require_string(args, "query") {
-            Ok(q) => q,
-            Err(msg) => return Ok(ToolResult::error(msg)),
-        };
-        let top_k = args
-            .get("topK")
-            .and_then(Value::as_u64)
-            .filter(|n| *n > 0)
-            .map_or(SEMANTIC_DEFAULT_TOP_K, |n| {
-                n.min(SEMANTIC_MAX_TOP_K) as usize
-            });
-        let snippet_lines = match args.get("maxSnippetLines") {
-            Some(Value::Null) => None,
-            Some(v) => Some(v.as_u64().map_or(SEMANTIC_SNIPPET_LINES, |n| n as usize)),
-            None => Some(SEMANTIC_SNIPPET_LINES),
-        };
-        let (terms, _) = self.expand_terms(query.trim());
-        let flows = self.load_flows();
-        let searched = terms.apply(query.trim());
-        let Some(ranked) = self.top_chunks(&searched, top_k) else {
-            let mut message = "Semantic search is unavailable: it is off (REM_GRAPH_SEMANTIC=0), \
-                               or this index has no chunks yet (run `rem-graph sync`)."
-                .to_string();
-            message.push_str(match (self.hints.explore, self.hints.search) {
-                (true, true) => " Use rem_graph_explore or rem_graph_search instead.",
-                (true, false) => " Use rem_graph_explore instead.",
-                (false, true) => " Use rem_graph_search instead.",
-                (false, false) => " Use `rg` instead.",
-            });
-            // The question alone may still name a flow.
-            if let Some(flows) = &flows {
-                self.flow_mentions(flows, &[], Some(query.trim()), |mentions| {
-                    if let Some(section) = crate::flows::section(&mentions) {
-                        message = format!("{message}\n\n{section}");
-                    }
-                });
-            }
-            return Ok(ToolResult::error(message));
-        };
-        if ranked.is_empty() {
-            let mut answer = serde_json::json!({ "error": "No results found." });
-            if let Some(flows) = &flows {
-                self.add_flows(&mut answer, flows, &[], query.trim());
-            }
-            return Ok(ToolResult::text(answer.to_string()));
-        }
-        self.answer_files
-            .borrow_mut()
-            .extend(ranked.iter().map(|(c, _)| c.file_path.clone()));
-        let mut by_file: HashMap<String, Vec<Node>> = HashMap::new();
-        // The symbols of the answer, best result first.
-        let mut held: Vec<Node> = Vec::new();
-        let query_terms: Vec<String> = {
-            let mut seen = HashSet::new();
-            rem_graph_embed::bm25::tokenize(&searched)
-                .into_iter()
-                .filter(|t| seen.insert(t.clone()))
-                .collect()
-        };
-        let results: Vec<Value> = ranked
-            .iter()
-            .map(|(c, score)| {
-                let in_file = by_file.entry(c.file_path.clone()).or_insert_with(|| {
-                    self.store
-                        .nodes_by_file_path(&c.file_path)
-                        .unwrap_or_default()
-                });
-                let nodes = crate::semantic::chunk_nodes(c, in_file);
-                held.extend(nodes.iter().cloned());
-                let symbols: Vec<String> = nodes.into_iter().map(|n| n.name).collect();
-                let mut entry = serde_json::json!({
-                    "file_path": c.file_path,
-                    "start_line": c.start_line,
-                    "end_line": c.end_line,
-                    "score": score,
-                    "symbols": symbols,
-                });
-                let source = self.project_source(&c.file_path);
-                let content = source.verified_span(c.start_line, c.end_line);
-                if let Some(content) = &content {
-                    entry["matched"] = serde_json::json!(crate::semantic::matched_terms(
-                        &query_terms,
-                        content,
-                        &c.file_path
-                    ));
-                }
-                if let Some(content) = content.filter(|_| snippet_lines != Some(0)) {
-                    entry["content"] = Value::from(match snippet_lines {
-                        Some(n) => content.lines().take(n).collect::<Vec<_>>().join("\n"),
-                        None => content,
-                    });
-                }
-                entry
-            })
-            .collect();
-        let shown: Vec<_> = ranked.iter().map(|(c, _)| c.clone()).collect();
-        let names = terms.spelled_names(&self.classify(query.trim()).names);
-        let related: Vec<Value> = crate::semantic::related(&self.store, &names, &shown)
-            .into_iter()
-            .map(|r| {
-                held.push(r.node.clone());
-                self.answer_files
-                    .borrow_mut()
-                    .insert(r.node.file_path.clone());
-                serde_json::json!({
-                    "file_path": r.node.file_path,
-                    "start_line": r.node.start_line,
-                    "end_line": r.node.end_line,
-                    "symbol": r.node.name,
-                    "of": r.of,
-                })
-            })
-            .collect();
-        let mut answer = serde_json::json!({ "query": query, "results": results });
-        if !terms.matched.is_empty() {
-            let missing = self.missing_term_names(&terms);
-            answer["terms"] = terms
-                .matched
-                .iter()
-                .map(|m| {
-                    let mut entry = serde_json::json!(m);
-                    let gone: Vec<&str> = missing
-                        .iter()
-                        .filter(|(phrase, _)| *phrase == m.phrase)
-                        .map(|(_, name)| *name)
-                        .collect();
-                    if !gone.is_empty() {
-                        entry["missing"] = serde_json::json!(gone);
-                    }
-                    entry
-                })
-                .collect();
-        }
-        if !related.is_empty() {
-            answer["related"] = Value::from(related);
-        }
-        let held_refs: Vec<&Node> = held.iter().collect();
-        let batch_read = search::disambiguate_batch_hints(&self.store, &held_refs, 4);
-        if batch_read.len() >= 2 {
-            answer["batchRead"] = serde_json::json!(batch_read);
-        }
-        if let Some(flows) = &flows {
-            self.add_flows(&mut answer, flows, &held_refs, query.trim());
-        }
-        Ok(ToolResult::text(answer.to_string()))
-    }
-
-    /// The `flows` field of a JSON answer, with `moreFlows` past the third.
-    fn add_flows(&self, answer: &mut Value, flows: &Flows, symbols: &[&Node], question: &str) {
-        self.flow_mentions(flows, symbols, Some(question), |mentions| {
-            let (named, more) = crate::flows::shown(&mentions);
-            if !named.is_empty() {
-                answer["flows"] = named.iter().map(crate::flows::mention_json).collect();
-            }
-            if more > 0 {
-                answer["moreFlows"] = more.into();
-            }
-        });
     }
 
     /// Roots from the name search: `explore`'s path when there are no

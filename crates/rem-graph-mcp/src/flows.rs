@@ -112,7 +112,7 @@ pub struct Names(HashMap<String, Vec<Node>>);
 /// Lightweight 4-column projection of [`Names`] for status-only resolution:
 /// reads only `(name, kind, qualified_name, file_path)` without hydrating
 /// full [`Node`] rows or parsing JSON metadata arrays.
-struct PlaceNames(HashMap<String, Vec<NodePlace>>);
+pub(crate) struct PlaceNames(HashMap<String, Vec<NodePlace>>);
 
 /// The name `symbol` ends in, when it is a qualified one.
 fn last_segment(symbol: &str) -> Option<&str> {
@@ -122,7 +122,9 @@ fn last_segment(symbol: &str) -> Option<&str> {
         .filter(|last| *last != symbol)
 }
 
-fn wanted_names<'a>(symbols: impl IntoIterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
+pub(crate) fn wanted_names<'a>(
+    symbols: impl IntoIterator<Item = &'a str>,
+) -> impl Iterator<Item = &'a str> {
     symbols
         .into_iter()
         .flat_map(|symbol| std::iter::once(symbol).chain(last_segment(symbol)))
@@ -158,6 +160,10 @@ impl Names {
             .filter(move |node| kind_matches(node.kind, kind))
     }
 
+    pub(crate) fn by_name(&self) -> &HashMap<String, Vec<Node>> {
+        &self.0
+    }
+
     pub(crate) fn definitions(&self, symbol: &str, kind: Option<NodeKind>) -> Vec<Node> {
         let mut found: Vec<Node> = self.matching_nodes(symbol, kind).cloned().collect();
         found.sort_by(|a, b| {
@@ -168,7 +174,10 @@ impl Names {
 }
 
 impl PlaceNames {
-    fn read<'a>(store: &Store, symbols: impl IntoIterator<Item = &'a str>) -> anyhow::Result<Self> {
+    pub(crate) fn read<'a>(
+        store: &Store,
+        symbols: impl IntoIterator<Item = &'a str>,
+    ) -> anyhow::Result<Self> {
         Ok(Self(store.node_places_by_names(wanted_names(symbols))?))
     }
 
@@ -228,6 +237,34 @@ fn places(nodes: &[Node]) -> usize {
         }
     }
     counter.count()
+}
+
+pub(crate) fn resolve_term_status(names: &PlaceNames, symbol: &str) -> Status {
+    resolve_name_status(names, symbol, None, None, true)
+}
+
+/// Zero-hydration term validation for `check_terms`: classifies `symbol` with
+/// the exact same rules as `resolve_name(..., None, None, true)`, allocating
+/// sorted `(file_path, start_line)` candidates only when the status is
+/// [`Status::Ambiguous`].
+pub(crate) fn resolve_term_check(
+    names: &PlaceNames,
+    symbol: &str,
+) -> (Status, std::sync::Arc<[(String, i64)]>) {
+    let status = resolve_term_status(names, symbol);
+    if status != Status::Ambiguous {
+        return (status, std::sync::Arc::default());
+    }
+    let has_non_test = names
+        .matching_places(symbol, None)
+        .any(|p| !is_test_file(&p.file_path));
+    let mut candidates: Vec<(String, i64)> = names
+        .matching_places(symbol, None)
+        .filter(|p| !has_non_test || !is_test_file(&p.file_path))
+        .map(|p| (p.file_path.clone(), p.start_line))
+        .collect();
+    candidates.sort_unstable();
+    (Status::Ambiguous, candidates.into())
 }
 
 /// Zero-hydration status-only equivalent of [`resolve_name`]: evaluates
@@ -376,7 +413,7 @@ fn resolve_read_with_cache(
     )
 }
 
-fn resolve_status_with_cache(
+pub(crate) fn resolve_status_with_cache(
     names: &PlaceNames,
     project_root: &Path,
     step: &Step,

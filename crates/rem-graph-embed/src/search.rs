@@ -9,7 +9,8 @@
 //! the same orders. Where Semble's order comes from a hashed set (candidates
 //! that share a start line), ties break on chunk index instead.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -242,6 +243,102 @@ pub struct Corpus {
     pub total_len: u64,
 }
 
+#[derive(Clone, Copy)]
+struct MinScored(i64, f64);
+
+impl PartialEq for MinScored {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.total_cmp(&other.1).is_eq()
+    }
+}
+
+impl Eq for MinScored {}
+
+impl PartialOrd for MinScored {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MinScored {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Reversed so `BinaryHeap` pops the smallest score first.
+        other.1.total_cmp(&self.1)
+    }
+}
+
+/// Bounded top-`k` collector that retains every candidate tied at the `k`-th
+/// score so downstream source-order tie-breaking produces bit-identical results
+/// to scanning and sorting the entire corpus.
+pub struct TopK {
+    k: usize,
+    heap: BinaryHeap<MinScored>,
+    ties: Vec<(i64, f64)>,
+}
+
+impl TopK {
+    pub fn new(k: usize) -> Self {
+        Self {
+            k,
+            heap: BinaryHeap::with_capacity(k.min(4096)),
+            ties: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, id: i64, score: f64) {
+        if self.k == 0 {
+            return;
+        }
+        if self.heap.len() < self.k {
+            self.heap.push(MinScored(id, score));
+            return;
+        }
+        let min_score = self.heap.peek().expect("non-empty heap").1;
+        match score.total_cmp(&min_score) {
+            Ordering::Less => {}
+            Ordering::Equal => self.ties.push((id, score)),
+            Ordering::Greater => {
+                let displaced = self.heap.pop().expect("non-empty heap");
+                self.heap.push(MinScored(id, score));
+                let new_min = self.heap.peek().expect("non-empty heap").1;
+                if new_min.total_cmp(&min_score).is_gt() {
+                    self.ties.clear();
+                } else {
+                    self.ties.push((displaced.0, displaced.1));
+                }
+            }
+        }
+    }
+
+    pub fn merge_from(&mut self, items: impl IntoIterator<Item = (i64, f64)>) {
+        for (id, score) in items {
+            self.push(id, score);
+        }
+    }
+
+    pub fn into_vec(mut self) -> Vec<(i64, f64)> {
+        self.ties.reserve(self.heap.len());
+        self.ties.extend(self.heap.into_iter().map(|m| (m.0, m.1)));
+        self.ties
+    }
+}
+
+/// Keep the `max_k` highest-scoring entries plus every entry tied at the
+/// `max_k`-th score in `O(N)` expected time, then sort only the retained prefix
+/// descending by score.
+fn keep_top_with_ties(scores: &mut Vec<(i64, f64)>, max_k: usize) {
+    if max_k == 0 {
+        scores.clear();
+        return;
+    }
+    if scores.len() > max_k {
+        let (_, nth, _) = scores.select_nth_unstable_by(max_k - 1, |a, b| b.1.total_cmp(&a.1));
+        let cut = nth.1;
+        scores.retain(|s| s.1.total_cmp(&cut).is_ge());
+    }
+    scores.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+}
+
 /// Where a search reads its chunks, on demand: a query touches the
 /// embeddings once, the postings of its own terms, and the locations of its
 /// candidates, never the whole index at rest.
@@ -249,6 +346,14 @@ pub trait ChunkSource {
     /// Cosine of `query_vec` against every chunk embedding of its width, by
     /// chunk id (empty on a width mismatch), and the BM25 corpus.
     fn scan(&self, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus);
+    /// Cosine scan keeping at least the top `max_k` candidates (plus all ties
+    /// at the `max_k`-th score). Implementations may stream through [`TopK`] to
+    /// avoid materializing all corpus scores.
+    fn scan_top(&self, query_vec: &[f32], max_k: usize) -> (Vec<(i64, f64)>, Corpus) {
+        let (mut dense, corpus) = self.scan(query_vec);
+        keep_top_with_ties(&mut dense, max_k);
+        (dense, corpus)
+    }
     /// The chunks holding `term`: `(id, tf, chunk length)`.
     fn postings(&self, term: &str) -> Vec<Posting>;
     /// The chunks with these ids.
@@ -269,7 +374,7 @@ pub fn search_source(
     top_k: usize,
     content: &dyn Fn(&SourceChunk) -> Option<String>,
 ) -> Vec<(SourceChunk, f64)> {
-    Retrieval::new(source, query, query_vec).top(top_k, content)
+    Retrieval::new_capped(source, query, query_vec, top_k).top(top_k, content)
 }
 
 /// What one query read from a [`ChunkSource`], searchable at any depth. The
@@ -287,21 +392,59 @@ pub struct Retrieval<'a> {
     known: HashMap<i64, SourceChunk>,
     /// The chunks of the files a definition boost may reach.
     scope: Vec<SourceChunk>,
+    /// How many candidates each channel kept; `None` kept them all.
+    kept: Option<usize>,
 }
 
 impl<'a> Retrieval<'a> {
     pub fn new(source: &'a dyn ChunkSource, query: &'a str, query_vec: &[f32]) -> Self {
-        let (mut dense, corpus) = source.scan(query_vec);
+        Self::build(source, query, query_vec, None)
+    }
+
+    /// Like [`Self::new`], bounded to callers that will never request more than
+    /// `max_top_k` results; [`Self::top`] asserts it in debug builds. A scan
+    /// through [`TopK`] is `O(N log k)` time and `O(k)` memory plus the ties at
+    /// the `k`-th score, instead of sorting the full corpus. When every score
+    /// ties (a question without one known token embeds to zero), that is the
+    /// `O(N)` memory and `O(N log N)` sort of [`Self::new`], never more.
+    pub fn new_capped(
+        source: &'a dyn ChunkSource,
+        query: &'a str,
+        query_vec: &[f32],
+        max_top_k: usize,
+    ) -> Self {
+        Self::build(source, query, query_vec, Some(max_top_k))
+    }
+
+    fn build(
+        source: &'a dyn ChunkSource,
+        query: &'a str,
+        query_vec: &[f32],
+        max_top_k: Option<usize>,
+    ) -> Self {
+        let max_k = max_top_k.map(|t| t.saturating_mul(OVERFETCH));
+        let (mut dense, corpus) = match max_k {
+            Some(k) => source.scan_top(query_vec, k),
+            None => source.scan(query_vec),
+        };
         let tokens = tokenize(query);
         let mut sparse = if tokens.is_empty() {
             Vec::new()
         } else {
             crate::bm25::corpus_scores(&tokens, corpus, &|t| source.postings(t))
         };
-        // Stable, so equal scores keep the order the source read them in
-        // until `best` puts them in the source's own order.
-        for channel in [&mut dense, &mut sparse] {
-            channel.sort_by(|a, b| b.1.total_cmp(&a.1));
+        match max_k {
+            Some(k) => {
+                keep_top_with_ties(&mut dense, k);
+                keep_top_with_ties(&mut sparse, k);
+            }
+            None => {
+                // Stable, so equal scores keep the order the source read them in
+                // until `best` puts them in the source's own order.
+                for channel in [&mut dense, &mut sparse] {
+                    channel.sort_by(|a, b| b.1.total_cmp(&a.1));
+                }
+            }
         }
         let scope = definition_scope(query).map_or_else(Vec::new, |stem_ok| {
             let paths: Vec<String> = source
@@ -322,6 +465,7 @@ impl<'a> Retrieval<'a> {
             sparse,
             known: HashMap::new(),
             scope,
+            kept: max_k,
         }
     }
 
@@ -331,7 +475,11 @@ impl<'a> Retrieval<'a> {
         top_k: usize,
         content: &dyn Fn(&SourceChunk) -> Option<String>,
     ) -> Vec<(SourceChunk, f64)> {
-        let k = top_k * OVERFETCH;
+        let k = top_k.saturating_mul(OVERFETCH);
+        debug_assert!(
+            self.kept.is_none_or(|kept| k <= kept),
+            "asked for more than `new_capped` kept"
+        );
         let semantic = best(self.source, &mut self.known, &self.dense, k);
         let sparse = best(self.source, &mut self.known, &self.sparse, k);
         // `rank` reads a chunk outside both channels only through a
@@ -967,5 +1115,48 @@ mod tests {
         assert!(!g.is_match("class RouterX:"));
         assert!(!g.is_match("Class Router"));
         assert!(s.is_match("create table Router ("));
+    }
+
+    #[test]
+    fn top_k_preserves_boundary_ties_and_matches_full_sort() {
+        let data = vec![
+            (1, 0.5),
+            (2, 0.5),
+            (3, 0.5),
+            (4, 0.2),
+            (5, 0.8),
+            (6, 0.5),
+            (7, 0.9),
+            (8, 0.8),
+            (9, 0.1),
+            (10, 0.8),
+        ];
+        for k in [0, 1, 2, 3, 4, 5, 10, 20] {
+            let mut single = TopK::new(k);
+            for &(id, score) in &data {
+                single.push(id, score);
+            }
+            let mut split_a = TopK::new(k);
+            let mut split_b = TopK::new(k);
+            for &(id, score) in &data[..5] {
+                split_a.push(id, score);
+            }
+            for &(id, score) in &data[5..] {
+                split_b.push(id, score);
+            }
+            let mut merged = TopK::new(k);
+            merged.merge_from(split_a.into_vec());
+            merged.merge_from(split_b.into_vec());
+
+            let mut expected = data.clone();
+            keep_top_with_ties(&mut expected, k);
+            let mut got_single = single.into_vec();
+            let mut got_merged = merged.into_vec();
+            for v in [&mut expected, &mut got_single, &mut got_merged] {
+                v.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            }
+            assert_eq!(got_single, expected, "k={k}");
+            assert_eq!(got_merged, expected, "merged k={k}");
+        }
     }
 }

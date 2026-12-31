@@ -45,7 +45,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
     },
     stats: [
       { value: "17% → 96%", label: "explore hit rate on declared phrases" },
-      { value: "4% → 71%", label: "semantic top-5 hit rate with Terms" },
+      { value: "1% → 85%", label: "declared definition in semantic top-5 with Terms" },
       { value: "32 MB", label: "Offline CPU model (potion-code-16M-v2)" },
       { value: "0 API keys", label: "100% local · opt-out via REM_GRAPH_SEMANTIC=0" },
     ],
@@ -77,7 +77,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         description:
           "RemGraph pairs SQLite FTS5 / BM25 lexical scoring with Semble chunking and the optional 32 MB MIT-licensed minishlab/potion-code-16M-v2 static embedding table. No GPU, no vector database server, and zero network egress.",
         bullets: [
-          "Measured across 84 declared phrases (168 queries): explore hit rate rises from 17.3% to 96.4%, and semantic top-5 hit rate rises from 4.2% to 71.4%.",
+          "Measured across 84 declared phrases (168 queries): explore hit rate rises from 17.3% to 96.4%, and the semantic top 5 holds the declared definition for 85.1% (1.2% without the term).",
           "Without the 32 MB model (REM_GRAPH_NO_MODEL=1) or with REM_GRAPH_SEMANTIC=0, search degrades cleanly to BM25/FTS5 + graph traversal.",
           "Graph-expanded answers: rem-graph explore follows callers and callees from matched anchors and returns verbatim disk source plus 3-hop blast radius.",
         ],
@@ -94,9 +94,9 @@ export const SEARCH_DATA: LocalizedProductPage = {
               { text: "17.3% (0.173)" },
             ],
             [
-              { text: "Declared phrases: semantic top-5 hit", strong: true },
-              { text: "71.4% (0.714)", strong: true },
-              { text: "4.2% (0.042)" },
+              { text: "Declared phrases: definition in semantic top-5", strong: true },
+              { text: "85.1% (0.851)", strong: true },
+              { text: "1.2% (0.012)" },
             ],
             [
               { text: "Held-out phrases: explore hit" },
@@ -109,7 +109,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
               { text: "57.7% (0.577)" },
             ],
           ],
-          note: "From docs/benchmark-comparison.md on a 39,451-file reference monorepo. Held-out phrases confirm Terms Gate never degrades non-matching queries.",
+          note: "From docs/benchmark-comparison.md on a 39,451-file reference monorepo. Held-out phrases confirm Terms Gate never degrades non-matching queries. The semantic row is a later run on 13,528 indexed files; expected answers are the declared names, so it shows the mechanism, not accuracy on arbitrary questions.",
         },
       },
       {
@@ -187,7 +187,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
     },
     stats: [
       { value: "17% → 96%", label: "启用 Terms 后已声明短语 explore 命中率" },
-      { value: "4% → 71%", label: "启用 Terms 后 semantic Top-5 命中率" },
+      { value: "1% → 85%", label: "启用 Terms 后 semantic Top-5 包含所声明定义的比例" },
       { value: "32 MB", label: "离线纯 CPU 模型（potion-code-16M-v2）" },
       { value: "零 API Key", label: "100% 本机运行 · 可随时 REM_GRAPH_SEMANTIC=0" },
     ],
@@ -219,7 +219,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         description:
           "RemGraph 将 SQLite FTS5/BM25 词法排序、Semble 分块与可选 32 MB MIT 协议模型 minishlab/potion-code-16M-v2 结合。无需 GPU、无需独立向量库，零外网数据流出。",
         bullets: [
-          "84 条已声明短语（168 次查询）实测：explore 命中率从 17.3% 跃升至 96.4%，semantic Top-5 从 4.2% 升至 71.4%。",
+          "84 条已声明短语（168 次查询）实测：explore 命中率从 17.3% 跃升至 96.4%，semantic Top-5 包含所声明定义的比例从 1.2% 升至 85.1%。",
           "跳过 32 MB 模型（REM_GRAPH_NO_MODEL=1）或设 REM_GRAPH_SEMANTIC=0 时，无缝回退到 BM25/FTS5 + 调用图。",
           "基于锚点自动展开调用链：rem-graph explore 返回原文磁盘源码及 3 跳爆炸半径。",
         ],
@@ -236,9 +236,9 @@ export const SEARCH_DATA: LocalizedProductPage = {
               { text: "17.3% (0.173)" },
             ],
             [
-              { text: "已声明短语：semantic Top-5 命中", strong: true },
-              { text: "71.4% (0.714)", strong: true },
-              { text: "4.2% (0.042)" },
+              { text: "已声明短语：semantic Top-5 包含定义", strong: true },
+              { text: "85.1% (0.851)", strong: true },
+              { text: "1.2% (0.012)" },
             ],
             [
               { text: "未声明保留短语：explore 命中" },
@@ -251,7 +251,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
               { text: "57.7% (0.577)" },
             ],
           ],
-          note: "数据出自 docs/benchmark-comparison.md（39,451 文件参考仓库）。保留短语行验证 Terms 不会误伤非术语查询。",
+          note: "数据出自 docs/benchmark-comparison.md（39,451 文件参考仓库）。保留短语行验证 Terms 不会误伤非术语查询。semantic 一行来自后续测试（13,528 个已索引文件）；标准答案即所声明的符号名，说明机制有效，不代表任意问题的准确率。",
         },
       },
       {
@@ -328,7 +328,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
     },
     stats: [
       { value: "17% → 96%", label: "Tỉ lệ trúng explore trên cụm từ khai báo" },
-      { value: "4% → 71%", label: "Tỉ lệ trúng top-5 semantic với Terms" },
+      { value: "1% → 85%", label: "Top-5 semantic chứa định nghĩa đã khai báo khi có Terms" },
       { value: "32 MB", label: "Mô hình CPU ngoại tuyến (potion-code-16M-v2)" },
       { value: "0 API key", label: "100% cục bộ · tắt được bằng REM_GRAPH_SEMANTIC=0" },
     ],
@@ -364,7 +364,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         description:
           "RemGraph ghép xếp hạng SQLite FTS5 / BM25 với Semble chunking và bảng embedding tĩnh 32 MB giấy phép MIT minishlab/potion-code-16M-v2. Không cần GPU, không máy chủ vector, không gửi mã ra ngoài.",
         bullets: [
-          "Đo trên 84 cụm từ khai báo (168 truy vấn): tỉ lệ trúng explore tăng từ 17.3% lên 96.4%, và top-5 semantic tăng từ 4.2% lên 71.4%.",
+          "Đo trên 84 cụm từ khai báo (168 truy vấn): tỉ lệ trúng explore tăng từ 17.3% lên 96.4%, và tỉ lệ top-5 semantic chứa định nghĩa đã khai báo tăng từ 1.2% lên 85.1%.",
           "Khi bỏ qua mô hình 32 MB (REM_GRAPH_NO_MODEL=1) hoặc đặt REM_GRAPH_SEMANTIC=0, truy vấn tự hạ cấp mượt sang BM25/FTS5 + đồ thị.",
           "Mở rộng theo đồ thị: rem-graph explore lần theo callers/callees từ điểm neo để trả mã nguồn thực trên đĩa cùng vùng ảnh hưởng 3 bậc.",
         ],
@@ -384,9 +384,9 @@ export const SEARCH_DATA: LocalizedProductPage = {
               { text: "17.3% (0.173)" },
             ],
             [
-              { text: "Cụm từ khai báo: trúng semantic top-5", strong: true },
-              { text: "71.4% (0.714)", strong: true },
-              { text: "4.2% (0.042)" },
+              { text: "Cụm từ khai báo: semantic top-5 chứa định nghĩa", strong: true },
+              { text: "85.1% (0.851)", strong: true },
+              { text: "1.2% (0.012)" },
             ],
             [
               { text: "Cụm từ ngoài bảng: trúng explore" },
@@ -399,7 +399,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
               { text: "57.7% (0.577)" },
             ],
           ],
-          note: "Số liệu từ docs/benchmark-comparison.md trên monorepo 39,451 tệp. Hàng cụm từ ngoài bảng xác nhận Terms không làm giảm chất lượng truy vấn khác.",
+          note: "Số liệu từ docs/benchmark-comparison.md trên monorepo 39,451 tệp. Hàng cụm từ ngoài bảng xác nhận Terms không làm giảm chất lượng truy vấn khác. Hàng semantic thuộc lần đo sau trên 13,528 tệp đã index; đáp án là tên đã khai báo, nên nó cho thấy cơ chế, không phải độ chính xác với câu hỏi bất kỳ.",
         },
       },
       {

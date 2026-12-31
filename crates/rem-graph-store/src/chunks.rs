@@ -432,6 +432,12 @@ impl ChunkView<'_> {
         self.stale.contains(path)
     }
 
+    /// Whether any file in this chunk view is stale. When `false`, callers can
+    /// skip per-file / per-posting staleness lookups in `O(1)`.
+    pub fn has_stale(&self) -> bool {
+        !self.stale.is_empty()
+    }
+
     /// The revision of the chunk rows as this connection sees them now.
     pub fn revision(&self) -> rusqlite::Result<ChunkRevision> {
         self.revision_of(|_, _| {})

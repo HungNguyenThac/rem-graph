@@ -19,7 +19,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use rem_graph_embed::bm25::Posting;
 use rem_graph_embed::search::{
-    ChunkMeta, ChunkSource, Corpus, SourceChunk, cosine, cosine_with_norm, norm,
+    ChunkMeta, ChunkSource, Corpus, SourceChunk, TopK, cosine, cosine_with_norm, norm,
 };
 use rem_graph_store::{ChunkLocation, ChunkRevision, ChunkView, Store};
 
@@ -345,12 +345,72 @@ impl Rows {
         (dense, corpus)
     }
 
+    /// Bounded top-`max_k` equivalent of [`Self::scan`]: each worker thread
+    /// streams scores directly into a local [`TopK`] heap (preserving all ties
+    /// at the `max_k`-th score), avoiding the full-corpus score vector.
+    pub(super) fn scan_top(
+        &self,
+        view: &ChunkView<'_>,
+        query_vec: &[f32],
+        max_k: usize,
+    ) -> (Vec<(i64, f64)>, Corpus) {
+        let dim = rem_graph_embed::DIM;
+        let has_stale = view.has_stale();
+        let fresh: Vec<bool> = if has_stale {
+            self.paths.iter().map(|path| !view.is_stale(path)).collect()
+        } else {
+            Vec::new()
+        };
+        let width_ok = query_vec.len() == dim;
+        let mut corpus = Corpus::default();
+        let mut scored: Vec<(i64, usize)> = Vec::new();
+        for (chunk, file) in self.files.iter().enumerate() {
+            if has_stale && !fresh[*file as usize] {
+                continue;
+            }
+            corpus.docs += 1;
+            corpus.total_len += u64::from(self.token_counts[chunk]);
+            if width_ok && let Some(row) = self.embedded[chunk] {
+                scored.push((self.ids[chunk], row as usize));
+            }
+        }
+        if scored.is_empty() || max_k == 0 {
+            return (Vec::new(), corpus);
+        }
+        let qn = norm(query_vec);
+        let share = scored.len().div_ceil(workers()).max(1);
+        let partials: Vec<Vec<(i64, f64)>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = scored
+                .chunks(share)
+                .map(|rows| {
+                    scope.spawn(move || {
+                        let mut top = TopK::new(max_k);
+                        for &(id, row) in rows {
+                            let vec = &self.vecs[row * dim..(row + 1) * dim];
+                            top.push(id, cosine_with_norm(query_vec, qn, vec, self.norms[row]));
+                        }
+                        top.into_vec()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a scan band panicked"))
+                .collect()
+        });
+        let mut merged = TopK::new(max_k);
+        for part in partials {
+            merged.merge_from(part);
+        }
+        (merged.into_vec(), corpus)
+    }
+
     /// The posting of chunk `id` with term frequency `tf`, when it is one of
     /// these rows and its file is fresh: `(id, tf, token count)`.
     pub(super) fn posting(&self, view: &ChunkView<'_>, id: i64, tf: u32) -> Option<Posting> {
         let chunk = self.ids.binary_search(&id).ok()?;
-        let path = &self.paths[self.files[chunk] as usize];
-        (!view.is_stale(path)).then(|| (id, tf, self.token_counts[chunk]))
+        let fresh = !view.has_stale() || !view.is_stale(&self.paths[self.files[chunk] as usize]);
+        fresh.then(|| (id, tf, self.token_counts[chunk]))
     }
 
     /// What [`ChunkView::postings`] gives for the same term: of `rows` (a
@@ -358,9 +418,26 @@ impl Rows {
     /// token count. `ids` must be ascending, as a walk of the table reads
     /// them.
     fn postings(&self, view: &ChunkView<'_>, rows: Vec<(i64, u32)>) -> Vec<Posting> {
-        rows.into_iter()
-            .filter_map(|(id, tf)| self.posting(view, id, tf))
-            .collect()
+        let has_stale = view.has_stale();
+        let fresh: Vec<bool> = if has_stale {
+            self.paths.iter().map(|path| !view.is_stale(path)).collect()
+        } else {
+            Vec::new()
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        let mut cursor = 0usize;
+        for (id, tf) in rows {
+            match gallop_search(&self.ids, cursor, id) {
+                Ok(chunk) => {
+                    cursor = chunk + 1;
+                    if !has_stale || fresh[self.files[chunk] as usize] {
+                        out.push((id, tf, self.token_counts[chunk]));
+                    }
+                }
+                Err(next) => cursor = next,
+            }
+        }
+        out
     }
 
     fn estimated_bytes(&self) -> usize {
@@ -387,6 +464,51 @@ impl Rows {
             .saturating_add(self.norms.capacity().saturating_mul(size_of::<f64>()))
             .saturating_add(self.paths.capacity().saturating_mul(size_of::<String>()))
             .saturating_add(paths_bytes)
+    }
+}
+
+/// Galloping (exponential) search on a sorted slice starting at `from`.
+/// Falls back to binary search on `[..from]` if `target < ids[from]`, so it is
+/// total even on unsorted input while running in `O(log(delta))` on ascending
+/// posting lists from `idx_chunk_terms_term`.
+pub(super) fn gallop_search(ids: &[i64], from: usize, target: i64) -> Result<usize, usize> {
+    let n = ids.len();
+    if from >= n {
+        // Past the end stays past the end: every posting of a layer's delta
+        // follows the segment's last id.
+        if ids.last().is_none_or(|last| *last < target) {
+            return Err(n);
+        }
+        return ids.binary_search(&target);
+    }
+    match ids[from].cmp(&target) {
+        std::cmp::Ordering::Equal => return Ok(from),
+        std::cmp::Ordering::Greater => return ids[..from].binary_search(&target),
+        std::cmp::Ordering::Less => {}
+    }
+    let mut step = 1usize;
+    let mut lo = from + 1;
+    while lo < n && ids[lo] < target {
+        let next = lo.saturating_add(step);
+        if next >= n {
+            return ids[lo..]
+                .binary_search(&target)
+                .map(|i| lo + i)
+                .map_err(|i| lo + i);
+        }
+        if ids[next] >= target {
+            return ids[lo..=next]
+                .binary_search(&target)
+                .map(|i| lo + i)
+                .map_err(|i| lo + i);
+        }
+        lo = next;
+        step = step.saturating_mul(2);
+    }
+    if lo < n && ids[lo] == target {
+        Ok(lo)
+    } else {
+        Err(lo)
     }
 }
 
@@ -798,6 +920,36 @@ impl ChunkSource for StoreSource<'_> {
         });
         match read {
             Ok(()) => (dense, corpus),
+            Err(error) => {
+                tracing::warn!(%error, "semantic search skipped: cannot scan chunks");
+                (Vec::new(), Corpus::default())
+            }
+        }
+    }
+
+    fn scan_top(&self, query_vec: &[f32], max_k: usize) -> (Vec<(i64, f64)>, Corpus) {
+        match &self.held {
+            Held::Heap(held) => return held.rows.scan_top(&self.view, query_vec, max_k),
+            Held::Layer(layer) => return layer.scan_top(&self.view, query_vec, max_k),
+            Held::None => {}
+        }
+        let qn = norm(query_vec);
+        let width_ok = query_vec.len() == rem_graph_embed::DIM;
+        let mut top = TopK::new(max_k);
+        let mut corpus = Corpus::default();
+        let mut vec = vec![0.0f32; rem_graph_embed::DIM];
+        let read = self.view.scan(|id, len, bytes| {
+            corpus.docs += 1;
+            corpus.total_len += u64::from(len);
+            if width_ok && max_k > 0 && bytes.len() == rem_graph_embed::DIM * 4 {
+                for (x, b) in vec.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                    *x = f32::from_le_bytes(*b);
+                }
+                top.push(id, cosine(query_vec, qn, &vec));
+            }
+        });
+        match read {
+            Ok(()) => (top.into_vec(), corpus),
             Err(error) => {
                 tracing::warn!(%error, "semantic search skipped: cannot scan chunks");
                 (Vec::new(), Corpus::default())
@@ -3229,5 +3381,30 @@ mod tests {
             1,
             "caller holds the only remaining Arc<Segment> after eviction"
         );
+    }
+
+    #[test]
+    fn gallop_search_matches_binary_search_for_ascending_and_random_probes() {
+        let ids: Vec<i64> = (0..250).map(|i| i * 3 + 1).collect();
+        let mut cursor = 0usize;
+        for probe in -5..760 {
+            let got = gallop_search(&ids, cursor, probe);
+            assert_eq!(got, ids.binary_search(&probe), "ascending probe {probe}");
+            cursor = match got {
+                Ok(i) => i + 1,
+                Err(i) => i,
+            };
+        }
+        // Unsorted / backward jumps and out-of-bounds `from` also match.
+        for &from in &[0, 1, 50, 249, 250, 999] {
+            for &probe in &[-10, 1, 2, 148, 151, 748, 800] {
+                assert_eq!(
+                    gallop_search(&ids, from, probe),
+                    ids.binary_search(&probe),
+                    "from={from} probe={probe}"
+                );
+            }
+        }
+        assert_eq!(gallop_search(&[], 0, 1), Err(0));
     }
 }

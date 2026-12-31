@@ -235,20 +235,37 @@ pub fn corpus_scores(
             None => query_tf.push((t, 1)),
         }
     }
-    let mut order: Vec<i64> = Vec::new();
-    let mut scores: HashMap<i64, f64> = HashMap::new();
+    let mut scores: Vec<(i64, f64)> = Vec::new();
+    let mut slot: HashMap<i64, usize> = HashMap::new();
     for (term, qtf) in query_tf {
         let docs = postings(term);
         let df = docs.len();
+        if df == 0 {
+            continue;
+        }
+        if scores.is_empty() {
+            scores.reserve(df);
+            slot.reserve(df);
+        }
+        // Hoist the per-term IDF out of the posting loop: `(qtf * idf) * tfc`
+        // evaluates the exact same IEEE-754 operations as `term_score` without
+        // calling `ln()` once per posting.
+        let idf = (1.0 + (n as f64 - df as f64 + 0.5) / (df as f64 + 0.5)).ln();
+        let weight = qtf as f64 * idf;
         for (doc, tf, len) in docs {
-            let entry = scores.entry(doc).or_insert_with(|| {
-                order.push(doc);
-                0.0
-            });
-            *entry += term_score(qtf, tf, len, avgdl, df, n);
+            let tf = f64::from(tf);
+            let tfc = tf / (K1 * (1.0 - B + B * f64::from(len) / avgdl) + tf);
+            let contrib = weight * tfc;
+            match slot.get(&doc) {
+                Some(&idx) => scores[idx].1 += contrib,
+                None => {
+                    slot.insert(doc, scores.len());
+                    scores.push((doc, contrib));
+                }
+            }
         }
     }
-    order.into_iter().map(|d| (d, scores[&d])).collect()
+    scores
 }
 
 #[cfg(test)]

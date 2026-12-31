@@ -24,7 +24,7 @@ use std::path::Path;
 
 use rem_graph_core::file_class::is_test_file;
 use rem_graph_core::types::{EdgeKind, Node, NodeKind};
-use rem_graph_embed::search::{ChunkMeta, Retrieval, SourceChunk};
+use rem_graph_embed::search::{ChunkMeta, ChunkSource, Retrieval, SourceChunk};
 use rem_graph_store::Store;
 
 /// Stopwords dropped before classification (Semble `boosting.py`).
@@ -137,7 +137,7 @@ mod source;
 
 pub use segment_cache::{VectorStatus, VectorStatusInput, vector_status, vector_status_from_input};
 pub(crate) use single_flight::{enter_cold_semantic_gate, release_cold_semantic_flight};
-pub(crate) use source::chunk_source;
+pub(crate) use source::{StoreSource, chunk_source};
 pub use source::{release_held_vectors, share_embeddings_in_memory};
 
 /// Warm the process-global embedding model before taking `IndexLease` when
@@ -239,8 +239,14 @@ pub(crate) fn seeds(
     let Some(source) = chunk_source(store) else {
         return Vec::new();
     };
-    // One read of the store serves both depths below.
-    let mut retrieval = Retrieval::new(&source, query, &encode(query));
+    // One read of the store serves both depths below, capped at the deepest
+    // backfill depth so dense/sparse retrieval avoids sorting the whole corpus.
+    let mut retrieval = Retrieval::new_capped(
+        &source,
+        query,
+        &encode(query),
+        SEARCH_CHUNKS * BACKFILL_DEPTH,
+    );
     let mut search = |top_k| {
         retrieval.top(top_k, &|c| {
             content(&c.meta.file_path, c.meta.start_line, c.meta.end_line)
@@ -258,14 +264,25 @@ pub(crate) fn seeds(
     };
     let mut by_file: HashMap<String, Vec<Node>> = HashMap::new();
     let mut seed_from = |chunks: &[(SourceChunk, f64)], out: &mut Vec<Node>| {
-        let mut per_chunk: Vec<Vec<Node>> = Vec::new();
+        let missing_paths: Vec<&str> = chunks
+            .iter()
+            .map(|(found, _)| found.meta.file_path.as_str())
+            .filter(|path| !by_file.contains_key(*path))
+            .collect();
+        if !missing_paths.is_empty() {
+            let fetched = store
+                .nodes_by_file_paths(&missing_paths)
+                .unwrap_or_default();
+            for path in missing_paths {
+                by_file
+                    .entry(path.to_owned())
+                    .or_insert_with(|| fetched.get(path).cloned().unwrap_or_default());
+            }
+        }
+        let mut per_chunk: Vec<Vec<Node>> = Vec::with_capacity(chunks.len());
         for (found, _) in chunks {
             let chunk = &found.meta;
-            let in_file = by_file.entry(chunk.file_path.clone()).or_insert_with(|| {
-                store
-                    .nodes_by_file_path(&chunk.file_path)
-                    .unwrap_or_default()
-            });
+            let in_file = by_file.get(&chunk.file_path).map_or(&[][..], Vec::as_slice);
             per_chunk.push(chunk_nodes(chunk, in_file));
         }
         for node in round_robin(per_chunk) {
@@ -278,9 +295,17 @@ pub(crate) fn seeds(
         // symbol of theirs is a root by now.
         seed_from(&search(SEARCH_CHUNKS * BACKFILL_DEPTH), &mut out);
     }
-    for name in names {
-        for node in exact_nodes(store, name) {
-            push(node, &mut out);
+    if out.len() < SEED_LIMIT && !names.is_empty() {
+        let by_name = store
+            .nodes_by_names(crate::flows::wanted_names(names.iter().map(String::as_str)))
+            .unwrap_or_default();
+        for name in names {
+            if out.len() >= SEED_LIMIT {
+                break;
+            }
+            for node in exact_nodes_from(candidates(&by_name, name), name) {
+                push(node, &mut out);
+            }
         }
     }
     out.into_iter()
@@ -289,11 +314,37 @@ pub(crate) fn seeds(
         .collect()
 }
 
+/// The nodes `name` may stand for, of those read by [`crate::flows::wanted_names`]:
+/// the ones its last segment names, and the definitions named with the dots
+/// themselves. Files and imports carry dots in their names too, by the
+/// thousand, and define nothing.
+fn candidates(by_name: &HashMap<String, Vec<Node>>, name: &str) -> Vec<Node> {
+    let short = lookup_name(name);
+    let whole = (short != name).then(|| by_name.get(name)).flatten();
+    by_name
+        .get(short)
+        .into_iter()
+        .flatten()
+        .chain(
+            whole
+                .into_iter()
+                .flatten()
+                .filter(|n| !crate::engine::is_ambient_bookkeeping_kind(n.kind)),
+        )
+        .cloned()
+        .collect()
+}
+
 /// The definitions of a name the query spells: at most [`EXACT_PER_NAME`], one
-/// outside test files before one in them.
-fn exact_nodes(store: &Store, name: &str) -> Vec<Node> {
-    let mut exact = store.nodes_by_name(lookup_name(name)).unwrap_or_default();
-    exact.sort_by(|a, b| {
+/// outside test files before one in them. A qualifier that fits some of them
+/// rules out the others; one that fits none (a module, a file or a variable is
+/// in no qualified name) rules out nothing.
+fn exact_nodes_from(mut exact: Vec<Node>, name: &str) -> Vec<Node> {
+    let fits = |n: &Node| crate::flows::names(name, n);
+    if exact.iter().any(fits) {
+        exact.retain(fits);
+    }
+    let cmp = |a: &Node, b: &Node| {
         (
             is_test_file(&a.file_path),
             a.file_path.as_str(),
@@ -306,9 +357,96 @@ fn exact_nodes(store: &Store, name: &str) -> Vec<Node> {
                 b.start_line,
                 b.id.as_str(),
             ))
-    });
-    exact.truncate(EXACT_PER_NAME);
+    };
+    if exact.len() > EXACT_PER_NAME {
+        exact.select_nth_unstable_by(EXACT_PER_NAME, cmp);
+        exact.truncate(EXACT_PER_NAME);
+    }
+    exact.sort_by(cmp);
     exact
+}
+
+#[cfg(test)]
+fn exact_nodes(store: &Store, name: &str) -> Vec<Node> {
+    exact_nodes_from(
+        store.nodes_by_name(lookup_name(name)).unwrap_or_default(),
+        name,
+    )
+}
+
+/// The definitions a `rem_graph_semantic` answer shows for the applied terms,
+/// with the chunk each one starts in. A question that found something gives up
+/// one result at most, its last, and none when `top_k` is 1; one that found
+/// nothing is answered by definitions alone. In declared order, a name counts
+/// only when the index defines it in one place, in a file the results that stay
+/// do not show. When the last result already shows that file, nothing moves.
+///
+/// Files are read one at a time, until the room is filled.
+pub(crate) fn term_definitions(
+    source: &dyn ChunkSource,
+    applied: &[(&str, crate::flows::Resolution)],
+    ranked: &[(ChunkMeta, f64)],
+    top_k: usize,
+) -> Vec<(Node, ChunkMeta)> {
+    let room = match (ranked.is_empty(), top_k) {
+        (true, _) => top_k,
+        (false, 0 | 1) => 0,
+        (false, _) => 1,
+    };
+    if room == 0 || applied.is_empty() {
+        return Vec::new();
+    }
+    let stay = &ranked[..ranked.len().min(top_k.saturating_sub(1))];
+    let stay_files: HashSet<&str> = stay.iter().map(|(c, _)| c.file_path.as_str()).collect();
+    let dropped_files: HashSet<&str> = ranked[stay.len()..]
+        .iter()
+        .map(|(c, _)| c.file_path.as_str())
+        .collect();
+    let mut chosen_files: HashSet<&str> = HashSet::with_capacity(room.min(applied.len()));
+    let mut out: Vec<(Node, ChunkMeta)> = Vec::with_capacity(room.min(applied.len()));
+    for (_, found) in applied {
+        if out.len() == room {
+            break;
+        }
+        if found.status != crate::flows::Status::Ok {
+            continue;
+        }
+        // Of overloads, the longest is the implementation.
+        let Some(node) = found.nodes.iter().min_by_key(|n| {
+            let lines = std::cmp::Reverse(n.end_line.saturating_sub(n.start_line));
+            (lines, n.start_line, n.id.as_str())
+        }) else {
+            continue;
+        };
+        let path = node.file_path.as_str();
+        if stay_files.contains(path) || chosen_files.contains(path) {
+            continue;
+        }
+        if dropped_files.contains(path) {
+            break;
+        }
+        if let Some(chunk) = opening_chunk(source, node) {
+            chosen_files.insert(path);
+            out.push((node.clone(), chunk));
+        }
+    }
+    out
+}
+
+/// The chunk holding `node`'s first line. Two may share that line, one ending
+/// on it: the one with more of the definition.
+fn opening_chunk(source: &dyn ChunkSource, node: &Node) -> Option<ChunkMeta> {
+    let start = usize::try_from(node.start_line).ok()?;
+    let end = usize::try_from(node.end_line.max(node.start_line)).ok()?;
+    source
+        .chunks_in(std::slice::from_ref(&node.file_path))
+        .into_iter()
+        .filter(|c| c.meta.start_line <= start && start <= c.meta.end_line)
+        .min_by(|a, b| {
+            let last = |c: &SourceChunk| c.meta.end_line.min(end);
+            last(b).cmp(&last(a)).then_with(|| a.order.cmp(&b.order))
+        })
+        .map(|c| c.meta)
 }
 
 /// A symbol the graph ties to a name the query spells.
@@ -325,49 +463,149 @@ pub(crate) struct Related {
 /// edges to the named symbol first, then its own file, then position; without
 /// those a `shown` chunk already holds, at most [`RELATED_CAP`]. Empty for a
 /// query that names nothing.
+#[cfg(test)]
 pub(crate) fn related(store: &Store, names: &[String], shown: &[ChunkMeta]) -> Vec<Related> {
-    let mut found: Vec<(std::cmp::Reverse<usize>, bool, Related)> = Vec::new();
+    related_with_names(store, names, shown, None)
+}
+
+/// Batched implementation of [`related`]: reuses `preloaded` [`Names`] for any
+/// name already resolved from the terms table, and issues at most one batched
+/// lookup each for remaining names, outgoing edges, incoming edges, and
+/// neighbor nodes (`O(1)` SQL round-trips instead of `O(names.len())`).
+pub(crate) fn related_with_names(
+    store: &Store,
+    names: &[String],
+    shown: &[ChunkMeta],
+    preloaded: Option<(&crate::flows::Names, &HashSet<&str>)>,
+) -> Vec<Related> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let extra_names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !preloaded.is_some_and(|(_, covered)| covered.contains(name)))
+        .collect();
+    let extra = if extra_names.is_empty() {
+        HashMap::new()
+    } else {
+        store
+            .nodes_by_names(crate::flows::wanted_names(extra_names))
+            .unwrap_or_default()
+    };
+
+    let mut named_per_name: Vec<Vec<Node>> = Vec::with_capacity(names.len());
     for name in names {
-        let named = exact_nodes(store, name);
-        let ids: Vec<String> = named.iter().map(|n| n.id.clone()).collect();
-        let mut edges: HashMap<String, usize> = HashMap::new();
-        let ends = or_empty(
-            store.outgoing_edges_from(&ids, &[]),
-            "edges of a named symbol",
-        )
-        .into_iter()
-        .map(|e| (e.kind, e.target))
-        .chain(
-            or_empty(
-                store.incoming_edges_to(&ids, &[]),
-                "edges to a named symbol",
-            )
-            .into_iter()
-            .map(|e| (e.kind, e.source)),
-        );
-        for (kind, other) in ends {
-            if kind != EdgeKind::Contains && !ids.contains(&other) {
-                *edges.entry(other).or_default() += 1;
+        let by_name = match preloaded {
+            Some((read, covered)) if covered.contains(name.as_str()) => read.by_name(),
+            _ => &extra,
+        };
+        named_per_name.push(exact_nodes_from(candidates(by_name, name), name));
+    }
+
+    let mut all_ids: Vec<String> = Vec::new();
+    let mut id_owners: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut named_ids: Vec<HashSet<&str>> = Vec::with_capacity(names.len());
+    let mut named_files: Vec<HashSet<&str>> = Vec::with_capacity(names.len());
+    for (idx, named) in named_per_name.iter().enumerate() {
+        let mut ids_set = HashSet::with_capacity(named.len());
+        let mut files_set = HashSet::with_capacity(named.len());
+        for node in named {
+            ids_set.insert(node.id.as_str());
+            files_set.insert(node.file_path.as_str());
+            let owners = id_owners.entry(node.id.as_str()).or_default();
+            if owners.is_empty() {
+                all_ids.push(node.id.clone());
+            }
+            owners.push(idx);
+        }
+        named_ids.push(ids_set);
+        named_files.push(files_set);
+    }
+    if all_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let mut edges_per_name: Vec<HashMap<String, usize>> =
+        (0..names.len()).map(|_| HashMap::new()).collect();
+    for edge in or_empty(
+        store.outgoing_edges_from(&all_ids, &[]),
+        "edges of a named symbol",
+    ) {
+        if edge.kind == EdgeKind::Contains {
+            continue;
+        }
+        if let Some(owners) = id_owners.get(edge.source.as_str()) {
+            for &idx in owners {
+                if !named_ids[idx].contains(edge.target.as_str()) {
+                    *edges_per_name[idx].entry(edge.target.clone()).or_default() += 1;
+                }
             }
         }
-        let others: Vec<String> = edges.keys().cloned().collect();
-        for (id, node) in store.nodes_by_ids(&others).unwrap_or_default() {
-            if crate::engine::is_meaningful_kind(node.kind) {
-                let away = !named.iter().any(|n| n.file_path == node.file_path);
-                let of = name.clone();
-                found.push((std::cmp::Reverse(edges[&id]), away, Related { node, of }));
+    }
+    for edge in or_empty(
+        store.incoming_edges_to(&all_ids, &[]),
+        "edges to a named symbol",
+    ) {
+        if edge.kind == EdgeKind::Contains {
+            continue;
+        }
+        if let Some(owners) = id_owners.get(edge.target.as_str()) {
+            for &idx in owners {
+                if !named_ids[idx].contains(edge.source.as_str()) {
+                    *edges_per_name[idx].entry(edge.source.clone()).or_default() += 1;
+                }
+            }
+        }
+    }
+
+    let mut all_others: Vec<String> = Vec::new();
+    let mut seen_other: HashSet<&str> = HashSet::new();
+    for edges in &edges_per_name {
+        for other in edges.keys() {
+            if seen_other.insert(other.as_str()) {
+                all_others.push(other.clone());
+            }
+        }
+    }
+    if all_others.is_empty() {
+        return Vec::new();
+    }
+
+    let neighbor_nodes = store.nodes_by_ids(&all_others).unwrap_or_default();
+    let mut found: Vec<(std::cmp::Reverse<usize>, bool, Related)> = Vec::new();
+    for (idx, edges) in edges_per_name.into_iter().enumerate() {
+        for (id, count) in edges {
+            if let Some(node) = neighbor_nodes.get(&id)
+                && crate::engine::is_meaningful_kind(node.kind)
+            {
+                let away = !named_files[idx].contains(node.file_path.as_str());
+                found.push((
+                    std::cmp::Reverse(count),
+                    away,
+                    Related {
+                        node: node.clone(),
+                        of: names[idx].clone(),
+                    },
+                ));
             }
         }
     }
     found.sort_by(|a, b| {
-        let place = |r: &Related| {
-            (
-                r.node.file_path.clone(),
-                r.node.start_line,
-                r.node.id.clone(),
-            )
-        };
-        (a.0, a.1, place(&a.2)).cmp(&(b.0, b.1, place(&b.2)))
+        (
+            a.0,
+            a.1,
+            a.2.node.file_path.as_str(),
+            a.2.node.start_line,
+            a.2.node.id.as_str(),
+        )
+            .cmp(&(
+                b.0,
+                b.1,
+                b.2.node.file_path.as_str(),
+                b.2.node.start_line,
+                b.2.node.id.as_str(),
+            ))
     });
     let mut out: Vec<Related> = Vec::new();
     for (_, _, related) in found {
@@ -692,6 +930,270 @@ mod tests {
         );
         assert!(names(&[]).is_empty());
         assert!(names(&["noSuchName"]).is_empty());
+    }
+
+    #[test]
+    fn a_qualified_name_means_the_definition_its_qualifier_fits() {
+        let mut db = db("qualified");
+        let mut nodes = Vec::new();
+        for (path, owner) in [("a.rs", "ClassB"), ("b.rs", "ClassC"), ("c.rs", "ClassA")] {
+            db.store.upsert_file(&record(path, "h")).unwrap();
+            let mut method = node("issue", path, 5, 9, NodeKind::Method);
+            method.qualified_name = format!("{owner}::issue");
+            nodes.push(method);
+        }
+        db.store.upsert_nodes(&nodes).unwrap();
+        let files = |store: &Store, name: &str| -> Vec<String> {
+            exact_nodes(store, name)
+                .into_iter()
+                .map(|n| n.file_path)
+                .collect()
+        };
+        // Its own definition, though two others come first by path.
+        assert_eq!(files(&db.store, "ClassA.issue"), ["c.rs"]);
+        assert_eq!(files(&db.store, "ClassA::issue"), ["c.rs"]);
+        // A module or a variable is in no qualified name: the last segment
+        // still locates something.
+        assert_eq!(files(&db.store, "billing.issue"), ["a.rs", "b.rs"]);
+        assert_eq!(files(&db.store, "issue"), ["a.rs", "b.rs"]);
+        // More than `EXACT_PER_NAME` matches for a qualifier: production files
+        // win over test files, deterministically in `O(N)` selection.
+        let mut extra = Vec::new();
+        for path in ["tests/a_test.rs", "d.rs", "e.rs"] {
+            db.store.upsert_file(&record(path, "h")).unwrap();
+            let mut method = node("issue", path, 5, 9, NodeKind::Method);
+            method.qualified_name = "ClassA::issue".into();
+            extra.push(method);
+        }
+        db.store.upsert_nodes(&extra).unwrap();
+        assert_eq!(files(&db.store, "ClassA.issue"), ["c.rs", "d.rs"]);
+    }
+
+    #[test]
+    fn related_with_preloaded_names_matches_uncached_multi_name_related() {
+        let mut db = db("related-preloaded");
+        for path in ["a.rs", "b.rs", "c.rs"] {
+            db.store.upsert_file(&record(path, "h")).unwrap();
+        }
+        let mut a = node("issue", "a.rs", 10, 20, NodeKind::Method);
+        a.qualified_name = "ClassA::issue".into();
+        let mut b = node("issue", "b.rs", 10, 20, NodeKind::Method);
+        b.qualified_name = "ClassB::issue".into();
+        let shared_caller = node("dispatch", "c.rs", 1, 10, NodeKind::Function);
+        let a_helper = node("helperA", "a.rs", 30, 40, NodeKind::Function);
+        let b_helper = node("helperB", "b.rs", 30, 40, NodeKind::Function);
+        db.store
+            .upsert_nodes(&[
+                a.clone(),
+                b.clone(),
+                shared_caller.clone(),
+                a_helper.clone(),
+                b_helper.clone(),
+            ])
+            .unwrap();
+        let edge = |source: &Node, target: &Node, line| rem_graph_core::types::Edge {
+            id: None,
+            source: source.id.clone(),
+            target: target.id.clone(),
+            kind: EdgeKind::Calls,
+            metadata: None,
+            line: Some(line),
+            col: None,
+            provenance: None,
+        };
+        db.store
+            .insert_edges(&[
+                edge(&shared_caller, &a, 3),
+                edge(&shared_caller, &b, 4),
+                edge(&a, &a_helper, 15),
+                edge(&b, &b_helper, 15),
+                edge(&b, &b_helper, 16),
+            ])
+            .unwrap();
+        let query = vec!["ClassA.issue".to_string(), "ClassB.issue".to_string()];
+        let uncached = related(&db.store, &query, &[]);
+        let (preloaded, _) =
+            crate::declarations::resolve_terms(&db.store, ["ClassA.issue"]).unwrap();
+        let covered: HashSet<&str> = HashSet::from(["ClassA.issue"]);
+        let cached = related_with_names(&db.store, &query, &[], Some((&preloaded, &covered)));
+        let fmt = |items: Vec<Related>| -> Vec<String> {
+            items
+                .into_iter()
+                .map(|r| format!("{}<{}", r.node.name, r.of))
+                .collect()
+        };
+        assert_eq!(fmt(cached), fmt(uncached));
+        // `b_helper` has 2 edges to `ClassB.issue`; `dispatch` ties at 1 edge
+        // each so the earlier name `ClassA.issue` wins its `of`.
+        assert_eq!(
+            fmt(related(&db.store, &query, &[])),
+            [
+                "helperB<ClassB.issue",
+                "helperA<ClassA.issue",
+                "dispatch<ClassA.issue",
+            ]
+        );
+    }
+
+    /// What the terms add to `shown`, as `name path:start-end`, over an index of
+    /// these chunks.
+    fn added(
+        chunks: &[(&str, usize, usize)],
+        applied: &[(crate::flows::Status, &[Node])],
+        shown: &[(&str, usize, usize)],
+        top_k: usize,
+    ) -> Vec<String> {
+        let meta = |&(path, start_line, end_line): &(&str, usize, usize)| ChunkMeta {
+            file_path: path.into(),
+            start_line,
+            end_line,
+        };
+        let mut index = rem_graph_embed::search::SearchIndex::default();
+        for chunk in chunks {
+            index.push(meta(chunk), &[1.0], 1, &[]);
+        }
+        let applied: Vec<_> = applied
+            .iter()
+            .map(|&(status, nodes)| {
+                let nodes = nodes.to_vec();
+                ("declared", crate::flows::Resolution { status, nodes })
+            })
+            .collect();
+        let ranked: Vec<_> = shown.iter().map(|c| (meta(c), 1.0)).collect();
+        term_definitions(&index, &applied, &ranked, top_k)
+            .into_iter()
+            .map(|(n, c)| format!("{} {}:{}-{}", n.name, c.file_path, c.start_line, c.end_line))
+            .collect()
+    }
+
+    #[test]
+    fn a_name_with_a_dot_of_its_own_is_a_definition_too() {
+        let mut db = db("dotted");
+        let nodes = [
+            node("app.init", "a.rs", 1, 9, NodeKind::Function),
+            node("run", "b.rs", 1, 9, NodeKind::Function),
+            // A file and an import are named with dots, and define nothing.
+            node("app.init", "c.rs", 1, 9, NodeKind::File),
+            node("app.init", "d.rs", 1, 1, NodeKind::Import),
+        ];
+        db.store.upsert_nodes(&nodes).unwrap();
+        db.store
+            .insert_edges(&[rem_graph_core::types::Edge {
+                id: None,
+                source: nodes[1].id.clone(),
+                target: nodes[0].id.clone(),
+                kind: EdgeKind::Calls,
+                metadata: None,
+                line: Some(2),
+                col: None,
+                provenance: None,
+            }])
+            .unwrap();
+        let name = "app.init".to_string();
+        let preloaded = crate::flows::Names::read(&db.store, [name.as_str()]).unwrap();
+        let covered = HashSet::from([name.as_str()]);
+        for preloaded in [None, Some((&preloaded, &covered))] {
+            let found = related_with_names(&db.store, std::slice::from_ref(&name), &[], preloaded);
+            let found: Vec<_> = found.iter().map(|r| r.node.name.as_str()).collect();
+            assert_eq!(found, ["run"], "preloaded: {}", preloaded.is_some());
+        }
+    }
+
+    #[test]
+    fn a_term_takes_one_result_for_the_first_definition_not_shown() {
+        use crate::flows::Status::{Ambiguous, Missing, Ok};
+        let f = |name: &str, file: &str| [node(name, file, 12, 20, NodeKind::Function)];
+        let (a, b, c, bare) = (
+            f("a", "a.rs"),
+            f("b", "b.rs"),
+            f("c", "c.rs"),
+            f("d", "d.rs"),
+        );
+        let chunks = [
+            ("a.rs", 1, 9),
+            ("a.rs", 10, 30),
+            ("b.rs", 1, 30),
+            ("c.rs", 1, 30),
+        ];
+        let (x, y, z) = (("x.rs", 1, 5), ("y.rs", 1, 5), ("z.rs", 1, 5));
+        // Declared order, one only, whether or not the results are full.
+        let both: [(_, &[Node]); 2] = [(Ok, &b), (Ok, &a)];
+        assert_eq!(added(&chunks, &both, &[x, y, z], 3), ["b b.rs:1-30"]);
+        assert_eq!(added(&chunks, &both, &[x], 3), ["b b.rs:1-30"]);
+        // A name is passed over when it is ambiguous, lost, in a file without
+        // chunks, or in a file a result that stays shows, by any chunk of it.
+        let passed: [(_, &[Node]); 5] = [
+            (Ambiguous, &b),
+            (Missing, &[]),
+            (Ok, &bare),
+            (Ok, &a),
+            (Ok, &c),
+        ];
+        let shown = [("a.rs", 1, 9), y, z];
+        assert_eq!(added(&chunks, &passed, &shown, 3), ["c c.rs:1-30"]);
+        assert!(added(&chunks, &passed[..4], &shown, 3).is_empty());
+        // The last result shows the file: it keeps its place, and no later
+        // name takes it.
+        let last = [x, y, ("a.rs", 1, 9)];
+        assert!(added(&chunks, &[(Ok, &a), (Ok, &c)], &last, 3).is_empty());
+        // One result is the question's.
+        assert!(added(&chunks, &both, &[x], 1).is_empty());
+        assert!(added(&chunks, &both, &[x], 0).is_empty());
+        // A question that found nothing gets them all, a file once.
+        let twice = f("again", "b.rs");
+        let all: [(_, &[Node]); 4] = [(Ok, &b), (Ok, &twice), (Ok, &a), (Ok, &c)];
+        assert_eq!(
+            added(&chunks, &all, &[], 2),
+            ["b b.rs:1-30", "a a.rs:10-30"]
+        );
+        assert_eq!(added(&chunks, &all, &[], 1), ["b b.rs:1-30"]);
+    }
+
+    #[test]
+    fn a_definition_is_shown_by_the_chunk_with_most_of_it() {
+        use crate::flows::Status::Ok;
+        // Line 10 ends the first chunk and begins the second.
+        let chunks = [("a.rs", 1, 10), ("a.rs", 10, 30), ("a.rs", 31, 60)];
+        let long = node("run", "a.rs", 10, 55, NodeKind::Method);
+        let x = [("x.rs", 1, 5)];
+        let one: [(_, &[Node]); 1] = [(Ok, std::slice::from_ref(&long))];
+        assert_eq!(added(&chunks, &one, &x, 5), ["run a.rs:10-30"]);
+        // Overload signatures: the body, in whatever order they are read.
+        let signature = node("run", "a.rs", 3, 3, NodeKind::Method);
+        for nodes in [[signature.clone(), long.clone()], [long, signature]] {
+            assert_eq!(added(&chunks, &[(Ok, &nodes)], &x, 5), ["run a.rs:10-30"]);
+        }
+        // Equal overlap on a one-line node at a chunk boundary: tie-break by
+        // `SourceChunk.order` regardless of insertion order.
+        let mut db = db("opening-tie");
+        db.store.upsert_file(&record("a.rs", "h")).unwrap();
+        let vec = vec![0.0; rem_graph_embed::DIM];
+        db.store
+            .replace_file_chunks(
+                "a.rs",
+                "h",
+                &[
+                    ChunkRow {
+                        start_line: 10,
+                        end_line: 30,
+                        vec: vec.clone(),
+                        token_count: 1,
+                        terms: vec![],
+                    },
+                    ChunkRow {
+                        start_line: 1,
+                        end_line: 10,
+                        vec,
+                        token_count: 1,
+                        terms: vec![],
+                    },
+                ],
+            )
+            .unwrap();
+        let source = chunk_source(&db.store).unwrap();
+        let boundary = node("edge", "a.rs", 10, 10, NodeKind::Function);
+        let picked = opening_chunk(&source, &boundary).unwrap();
+        assert_eq!((picked.start_line, picked.end_line), (1, 10));
     }
 
     #[test]
