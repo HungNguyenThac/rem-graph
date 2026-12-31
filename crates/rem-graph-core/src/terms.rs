@@ -13,8 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, OnceLock, RwLock};
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use unicode_normalization::UnicodeNormalization;
 pub use unicode_normalization::char::is_combining_mark;
 
@@ -23,80 +22,58 @@ pub use unicode_normalization::char::is_combining_mark;
 pub const FILE_NAME: &str = "terms.json";
 const MAX_FILE_BYTES: u64 = 1 << 20;
 
-/// Bounded process-wide cache for parsed query-mode [`Terms`] tables,
-/// validated on every lookup via `O(1)` file identity metadata (`dev`, `ino`,
-/// `len`, `mtime`, `ctime`). Each file is already capped at [`MAX_FILE_BYTES`]
-/// (1 MiB), so holding at most 32 entries strictly bounds resident memory.
-/// Errors are never cached: broken tables keep failing closed and recover on
-/// the next call after the file is fixed.
-const MAX_CACHED_TABLES: usize = 32;
+/// How many parsed tables [`Terms::load_cached`] keeps. A process rarely serves
+/// more projects than this, and each holds its text (at most
+/// [`MAX_FILE_BYTES`]) next to the parsed table.
+const MAX_CACHED_TABLES: usize = 8;
 
 /// Maximum byte-length delta between two words [`form`] can equate:
 /// `is_ing_or_ed` doubles a trailing consonant and appends `"ing"` (`+4`),
 /// while non-ASCII words only match exact equality (`0`).
 const MAX_FORM_LEN_DELTA: u16 = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    ino: u64,
-    len: u64,
-    modified: Option<SystemTime>,
-    #[cfg(unix)]
-    ctime: i64,
-    #[cfg(unix)]
-    ctime_nsec: i64,
-}
-
-impl FileStamp {
-    fn from_meta(meta: &std::fs::Metadata) -> Self {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            Self {
-                dev: meta.dev(),
-                ino: meta.ino(),
-                len: meta.len(),
-                modified: meta.modified().ok(),
-                ctime: meta.ctime(),
-                ctime_nsec: meta.ctime_nsec(),
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            Self {
-                len: meta.len(),
-                modified: meta.modified().ok(),
-            }
-        }
-    }
-}
-
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct CacheKey {
     path: PathBuf,
     ignore_diacritics: bool,
     explore_note: bool,
 }
 
-struct CachedTerms {
-    stamp: FileStamp,
-    terms: Arc<Terms>,
-    epoch: u64,
-}
-
+/// Parsed tables, the last used one last. An entry answers only for the very
+/// text it was parsed from: a file's times and size can stay the same across
+/// an edit (a coarse clock, a copy that keeps them), and reading the file costs
+/// far less than parsing it.
 #[derive(Default)]
-struct TermsCache {
-    entries: HashMap<CacheKey, CachedTerms>,
-    clock: u64,
+struct TermsCache(Vec<(CacheKey, String, Arc<Terms>)>);
+
+impl TermsCache {
+    fn get(&mut self, key: &CacheKey, json: &str) -> Option<Arc<Terms>> {
+        let at = self
+            .0
+            .iter()
+            .position(|(k, text, _)| k == key && text == json)?;
+        self.0[at..].rotate_left(1);
+        self.0.last().map(|(_, _, terms)| Arc::clone(terms))
+    }
+
+    fn put(&mut self, key: CacheKey, json: String, terms: Arc<Terms>) {
+        self.forget(&key);
+        if self.0.len() == MAX_CACHED_TABLES {
+            self.0.remove(0);
+        }
+        self.0.push((key, json, terms));
+    }
+
+    fn forget(&mut self, key: &CacheKey) {
+        self.0.retain(|(k, _, _)| k != key);
+    }
 }
 
-static TERMS_CACHE: OnceLock<RwLock<TermsCache>> = OnceLock::new();
+static TERMS_CACHE: Mutex<TermsCache> = Mutex::new(TermsCache(Vec::new()));
 
-fn terms_cache() -> &'static RwLock<TermsCache> {
-    TERMS_CACHE.get_or_init(|| RwLock::new(TermsCache::default()))
+/// No panic can leave the list half changed, so a poisoned lock still serves.
+fn terms_cache() -> MutexGuard<'static, TermsCache> {
+    TERMS_CACHE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn word_len_u16(word: &str) -> u16 {
@@ -522,14 +499,14 @@ impl Terms {
         Ok(terms)
     }
 
-    /// Read the table of one project for query paths, reusing a bounded
-    /// process-wide cache ([`MAX_CACHED_TABLES`]) validated on every call via
-    /// `symlink_metadata()` file identity (`dev`, `ino`, `len`, `mtime`, `ctime`).
+    /// Read the table of one project for query paths, parsing it only when its
+    /// text differs from the last time ([`TermsCache`]).
     ///
-    /// Edits take effect immediately on the next call with no `sync`. Symlinks,
-    /// containment violations, non-regular files, and >1 MiB files still fail
-    /// closed on every call, and errors are never cached. Skips building
-    /// editor-only `declared` copies and SHA-256 `revision` hashing.
+    /// The file is read on every call, so an edit takes effect on the next one
+    /// with no `sync`, and symlinks, containment violations, non-regular files
+    /// and files over 1 MiB fail closed as in [`Self::load`]. A table that is
+    /// gone or broken is not kept. Skips the editor-only `declared` copies and
+    /// the `revision`.
     pub fn load_cached(
         section: Option<&toml::Value>,
         project_root: &Path,
@@ -541,82 +518,41 @@ impl Terms {
             return Self::load(section, project_root, index_dir).map(Arc::new);
         }
         let path = path(section, project_root, index_dir)?;
-        let meta = match path.symlink_metadata() {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == ErrorKind::NotFound && config.file.is_none() => {
-                return Ok(Arc::new(Self {
-                    ignore_diacritics: config.ignore_diacritics,
-                    explore_note: config.explore_note,
-                    ..Self::default()
-                }));
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                bail!("{} does not exist", path.display());
-            }
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-        };
-        if !meta.is_file() {
-            bail!("reading {}: not a regular file", path.display());
-        }
-        if meta.len() > MAX_FILE_BYTES {
-            bail!("reading {}: larger than 1 MiB", path.display());
-        }
-        let stamp = FileStamp::from_meta(&meta);
-        let cache_key = CacheKey {
-            path: path.clone(),
+        let key = CacheKey {
+            path,
             ignore_diacritics: config.ignore_diacritics,
             explore_note: config.explore_note,
         };
-        if let Ok(cache) = terms_cache().read()
-            && let Some(hit) = cache.entries.get(&cache_key)
-            && hit.stamp == stamp
-        {
-            return Ok(Arc::clone(&hit.terms));
-        }
-        let Some((json, opened_stamp)) = read_regular_with_stamp(&path)
-            .with_context(|| format!("reading {}", path.display()))?
-        else {
-            if config.file.is_none() {
-                return Ok(Arc::new(Self {
+        let path = &key.path;
+        let read = read_regular(path).with_context(|| format!("reading {}", path.display()));
+        let Ok(Some(json)) = read else {
+            terms_cache().forget(&key);
+            return match read? {
+                None if config.file.is_some() => bail!("{} does not exist", path.display()),
+                _ => Ok(Arc::new(Self {
                     ignore_diacritics: config.ignore_diacritics,
                     explore_note: config.explore_note,
                     ..Self::default()
-                }));
-            }
-            bail!("{} does not exist", path.display());
+                })),
+            };
         };
-        let terms = Arc::new(
-            Self::parse_inner(&json, &config, false)
-                .with_context(|| format!("parsing {}", path.display()))?,
-        );
-        let mut cache = terms_cache()
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        cache.clock = cache.clock.wrapping_add(1);
-        let epoch = cache.clock;
-        if !cache.entries.contains_key(&cache_key)
-            && cache.entries.len() >= MAX_CACHED_TABLES
-            && let Some(evict) = cache
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.epoch)
-                .map(|(k, _)| CacheKey {
-                    path: k.path.clone(),
-                    ignore_diacritics: k.ignore_diacritics,
-                    explore_note: k.explore_note,
-                })
-        {
-            cache.entries.remove(&evict);
+        if let Some(terms) = terms_cache().get(&key, &json) {
+            return Ok(terms);
         }
-        cache.entries.insert(
-            cache_key,
-            CachedTerms {
-                stamp: opened_stamp,
-                terms: Arc::clone(&terms),
-                epoch,
-            },
-        );
-        Ok(terms)
+        // Parsed outside the lock: another project's table does not wait.
+        let parsed = Self::parse_inner(&json, &config, false)
+            .with_context(|| format!("parsing {}", path.display()));
+        match parsed {
+            Ok(terms) => {
+                let terms = Arc::new(terms);
+                terms_cache().put(key, json, Arc::clone(&terms));
+                Ok(terms)
+            }
+            Err(e) => {
+                terms_cache().forget(&key);
+                Err(e)
+            }
+        }
     }
 
     fn parse(json: &str, config: &TermsConfig) -> Result<Self> {
@@ -835,10 +771,6 @@ pub fn ignore_diacritics(section: Option<&toml::Value>) -> bool {
 /// [`MAX_FILE_BYTES`], `None` if it does not exist. The file read is the one
 /// checked: a symlink, or a swap between the check and the open, is refused.
 pub(crate) fn read_regular(path: &Path) -> Result<Option<String>> {
-    Ok(read_regular_with_stamp(path)?.map(|(json, _)| json))
-}
-
-fn read_regular_with_stamp(path: &Path) -> Result<Option<(String, FileStamp)>> {
     let before = match path.symlink_metadata() {
         Ok(meta) => meta,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -860,7 +792,7 @@ fn read_regular_with_stamp(path: &Path) -> Result<Option<(String, FileStamp)>> {
     if json.len() as u64 > MAX_FILE_BYTES {
         bail!("larger than 1 MiB");
     }
-    Ok(Some((json, FileStamp::from_meta(&opened))))
+    Ok(Some(json))
 }
 
 #[cfg(windows)]
@@ -1368,6 +1300,26 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &third));
         assert_eq!(third.expand("thanh toán").added, ["NewBilling"]);
 
+        // An edit that keeps the file, its length and its time.
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, r#"{"terms": {"thanh toán": "OldBilling"}}"#).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(written)
+            .unwrap();
+        let edited = Terms::load_cached(None, &root, &index).unwrap();
+        assert_eq!(edited.expand("thanh toán").added, ["OldBilling"]);
+
+        // A broken table fails every time, and works again once it is fixed.
+        std::fs::write(&path, "{").unwrap();
+        assert!(Terms::load_cached(None, &root, &index).is_err());
+        assert!(Terms::load_cached(None, &root, &index).is_err());
+        std::fs::write(&path, TABLE).unwrap();
+        let fixed = Terms::load_cached(None, &root, &index).unwrap();
+        assert_eq!(fixed.expand("thanh toán").added, ["PaymentService"]);
+
         // Removing the default table yields an empty table immediately.
         std::fs::remove_file(&path).unwrap();
         let empty = Terms::load_cached(None, &root, &index).unwrap();
@@ -1383,6 +1335,30 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_table_cache_drops_the_least_recently_used() {
+        let key = |n: usize| CacheKey {
+            path: PathBuf::from(format!("{n}")),
+            ignore_diacritics: false,
+            explore_note: false,
+        };
+        let mut cache = TermsCache::default();
+        for n in 0..MAX_CACHED_TABLES {
+            cache.put(key(n), "{}".into(), Arc::default());
+        }
+        assert!(cache.get(&key(0), "{}").is_some());
+        cache.put(key(MAX_CACHED_TABLES), "{}".into(), Arc::default());
+        assert_eq!(cache.0.len(), MAX_CACHED_TABLES);
+        assert!(cache.get(&key(0), "{}").is_some(), "used last, kept");
+        assert!(cache.get(&key(1), "{}").is_none(), "used least, dropped");
+        // The same table again replaces its entry; other text is no hit.
+        cache.put(key(0), "{ }".into(), Arc::default());
+        assert_eq!(cache.0.len(), MAX_CACHED_TABLES);
+        assert!(cache.get(&key(0), "{}").is_none());
+        cache.forget(&key(0));
+        assert_eq!(cache.0.len(), MAX_CACHED_TABLES - 1);
     }
 
     #[test]

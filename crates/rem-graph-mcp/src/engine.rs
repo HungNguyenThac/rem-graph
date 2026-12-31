@@ -209,7 +209,7 @@ pub struct RemGraphEngine {
     /// it has none), so one request reads them once.
     answer_flows: RefCell<Option<Option<Flows>>>,
     /// Request-local terms table, loaded at most once per request via the
-    /// stat-validated process cache (`Terms::load_cached`) and cleared at the
+    /// text-validated process cache (`Terms::load_cached`) and cleared at the
     /// start of `execute`.
     terms_cache: RefCell<Option<Option<Arc<Terms>>>>,
     /// Request-local ids of the flows the answer opens with, not to be named
