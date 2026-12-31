@@ -14,8 +14,8 @@ use rem_graph_store::Store;
 use serde_json::{Value, json};
 
 use crate::flows::{
-    Names, PlaceNames, Resolution, Status, resolve_name, resolve_read, resolve_term_status,
-    segments_from_end,
+    Names, PlaceNames, Resolution, Status, resolve_name, resolve_status_with_cache,
+    resolve_term_check, resolve_term_status, segments_from_end,
 };
 
 /// A name of a phrase, looked up.
@@ -143,7 +143,9 @@ pub fn node_term_labels(
     Ok(labels)
 }
 
-/// Every name of every phrase, in order.
+/// Every name of every phrase, in order. Uses the lightweight 5-column
+/// [`PlaceNames`] projection so `terms check` never hydrates full `Node` rows
+/// or parses JSON metadata arrays.
 pub fn check_terms<'t>(
     store: &Store,
     phrases: impl IntoIterator<Item = (&'t str, &'t [String])>,
@@ -152,24 +154,14 @@ pub fn check_terms<'t>(
         .into_iter()
         .flat_map(|(phrase, names)| names.iter().map(move |name| (phrase, name.as_str())))
         .collect();
-    let names = Names::read(store, pairs.iter().map(|(_, name)| *name))?;
+    let names = PlaceNames::read(store, pairs.iter().map(|(_, name)| *name))?;
     let mut by_name = HashMap::new();
     Ok(pairs
         .into_iter()
         .map(|(phrase, name)| {
-            let (status, candidates) = by_name.entry(name).or_insert_with(|| {
-                let found = resolve_term(&names, name);
-                let candidates = if found.status == Status::Ambiguous {
-                    found
-                        .nodes
-                        .into_iter()
-                        .map(|n| (n.file_path, n.start_line))
-                        .collect()
-                } else {
-                    Arc::default()
-                };
-                (found.status, candidates)
-            });
+            let (status, candidates) = by_name
+                .entry(name)
+                .or_insert_with(|| resolve_term_check(&names, name));
             TermName {
                 phrase,
                 name,
@@ -213,17 +205,18 @@ fn counted(count: usize, one: &str) -> String {
 
 /// Terms and flows loaded from disk before opening a read lease.
 pub struct LoadedDeclarations {
-    terms: anyhow::Result<Terms>,
+    terms: anyhow::Result<Arc<Terms>>,
     flows: anyhow::Result<Flows>,
 }
 
-/// Index name lookups captured under a short read lease for [`LoadedDeclarations`].
-pub struct DeclarationNames(Names);
+/// Index name lookups captured under a short read lease for [`LoadedDeclarations`],
+/// using lightweight [`PlaceNames`] projections (zero full `Node` hydration).
+pub struct DeclarationNames(PlaceNames);
 
 impl LoadedDeclarations {
-    /// Load declaration YAML files from disk (zero DB / lease access).
+    /// Load declaration files from disk (zero DB / lease access).
     pub fn load(project_root: &Path, config: &Config, index_dir: &Path) -> Self {
-        let terms = Terms::load(config.terms.as_ref(), project_root, index_dir);
+        let terms = Terms::load_cached(config.terms.as_ref(), project_root, index_dir);
         let flows = Flows::load(config.flows.as_ref(), project_root, index_dir, None);
         Self { terms, flows }
     }
@@ -234,7 +227,7 @@ impl LoadedDeclarations {
         let term_names = self
             .terms
             .iter()
-            .flat_map(Terms::entries)
+            .flat_map(|terms| terms.entries())
             .flat_map(|(_, names)| names.iter().map(String::as_str));
         let step_names = self
             .flows
@@ -242,7 +235,7 @@ impl LoadedDeclarations {
             .flat_map(|flows| &flows.flows)
             .flat_map(|flow| &flow.steps)
             .filter_map(|step| step.symbol.as_deref());
-        Ok(DeclarationNames(Names::read(
+        Ok(DeclarationNames(PlaceNames::read(
             store,
             term_names.chain(step_names),
         )?))
@@ -254,15 +247,17 @@ impl LoadedDeclarations {
         let terms = match &self.terms {
             Ok(terms) => {
                 let phrases = terms.entries().count();
-                let missing: BTreeSet<&str> = terms
+                let mut seen: HashSet<&str> = HashSet::new();
+                let missing = terms
                     .entries()
                     .flat_map(|(_, names)| names.iter().map(String::as_str))
-                    .filter(|name| resolve_term(names, name).status == Status::Missing)
-                    .collect();
+                    .filter(|name| seen.insert(*name))
+                    .filter(|name| resolve_term_status(names, name) == Status::Missing)
+                    .count();
                 (phrases > 0 || terms.clashes > 0).then_some(TermsHealth {
                     phrases,
                     clashes: terms.clashes,
-                    missing: missing.len(),
+                    missing,
                     unreadable: false,
                 })
             }
@@ -281,8 +276,14 @@ impl LoadedDeclarations {
                     unreadable: flows.problems.len(),
                     ..FlowsHealth::default()
                 };
+                let mut existing_files = HashMap::new();
                 for step in flows.flows.iter().flat_map(|flow| &flow.steps) {
-                    match resolve_read(names, project_root, step).status {
+                    match resolve_status_with_cache(
+                        names,
+                        project_root,
+                        step,
+                        Some(&mut existing_files),
+                    ) {
                         Status::Missing => health.missing_steps += 1,
                         Status::Ambiguous => health.ambiguous_steps += 1,
                         Status::Ok | Status::Moved => {}
@@ -379,5 +380,147 @@ impl Health {
                 "unreadable": flows.unreadable,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rem_graph_core::types::{Language, NodeKind};
+
+    fn make_node(name: &str, qualified: &str, file: &str, line: i64, kind: NodeKind) -> Node {
+        Node {
+            id: format!("{kind:?}:{file}:{name}:{line}"),
+            kind,
+            name: name.into(),
+            qualified_name: qualified.into(),
+            file_path: file.into(),
+            language: Language::TypeScript,
+            start_line: line,
+            end_line: line + 5,
+            start_column: 0,
+            end_column: 0,
+            signature: Some("fn()".into()),
+            docstring: Some("doc".into()),
+            is_exported: true,
+            is_async: false,
+            is_static: false,
+            is_abstract: false,
+            visibility: None,
+            decorators: vec!["@Route".into()],
+            type_parameters: vec!["T".into()],
+            return_type: None,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn check_terms_and_health_match_place_semantics_for_overloads_ambiguity_and_tests() {
+        let dir = std::env::temp_dir().join(format!(
+            "cg-decl-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let index_dir = dir.join(".rem-graph");
+        std::fs::create_dir_all(&index_dir).unwrap();
+        let mut store = Store::open(&index_dir.join("rem-graph.db")).unwrap();
+
+        // Overloads in one file share (file_path, qualified_name, kind) -> Ok.
+        store
+            .upsert_nodes(&[
+                make_node(
+                    "resolvePreview",
+                    "AuthoringScriptService.resolvePreview",
+                    "src/script.ts",
+                    10,
+                    NodeKind::Method,
+                ),
+                make_node(
+                    "resolvePreview",
+                    "AuthoringScriptService.resolvePreview",
+                    "src/script.ts",
+                    12,
+                    NodeKind::Method,
+                ),
+                // Ambiguous across two production files (inserted out of order to verify sorting).
+                make_node(
+                    "log",
+                    "AuditService.log",
+                    "apps/b/audit.ts",
+                    40,
+                    NodeKind::Method,
+                ),
+                make_node(
+                    "log",
+                    "AuditService.log",
+                    "apps/a/audit.ts",
+                    20,
+                    NodeKind::Method,
+                ),
+                // Test shadow must not make a unique production definition ambiguous.
+                make_node(
+                    "log",
+                    "AuditService.log",
+                    "apps/a/audit.spec.ts",
+                    99,
+                    NodeKind::Method,
+                ),
+                make_node(
+                    "onlyInTest",
+                    "TestHelper.onlyInTest",
+                    "tests/helper.spec.ts",
+                    5,
+                    NodeKind::Function,
+                ),
+            ])
+            .unwrap();
+
+        let table = r#"{
+          "terms": {
+            "lesson script": "AuthoringScriptService.resolvePreview",
+            "audit log": "AuditService.log",
+            "audit logging": "AuditService.log",
+            "test helper": "TestHelper.onlyInTest",
+            "gone a": "MissingSymbol",
+            "gone b": "MissingSymbol"
+          }
+        }"#;
+        std::fs::write(index_dir.join("terms.json"), table).unwrap();
+
+        let terms = Terms::load(None, &dir, &index_dir).unwrap();
+        let checked = check_terms(&store, terms.entries()).unwrap();
+        let by_phrase: HashMap<&str, &TermName<'_>> =
+            checked.iter().map(|t| (t.phrase, t)).collect();
+
+        assert_eq!(by_phrase["lesson script"].status, Status::Ok);
+        assert!(by_phrase["lesson script"].candidates.is_empty());
+
+        assert_eq!(by_phrase["audit log"].status, Status::Ambiguous);
+        assert_eq!(
+            by_phrase["audit log"].candidates.as_ref(),
+            &[
+                ("apps/a/audit.ts".to_string(), 20),
+                ("apps/b/audit.ts".to_string(), 40),
+            ],
+            "test file excluded and production candidates sorted by (file_path, start_line)"
+        );
+
+        assert_eq!(by_phrase["test helper"].status, Status::Ok);
+        assert_eq!(by_phrase["gone a"].status, Status::Missing);
+
+        let health = Health::read(&store, &dir, &Config::default(), &index_dir).unwrap();
+        let th = health.terms.expect("terms health present");
+        assert_eq!(th.phrases, 6);
+        assert_eq!(
+            th.missing, 1,
+            "duplicate missing symbol across two phrases counted once"
+        );
+        assert_eq!(th.clashes, 0);
+        assert!(!th.unreadable);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -241,6 +241,30 @@ pub(crate) fn resolve_term_status(names: &PlaceNames, symbol: &str) -> Status {
     resolve_name_status(names, symbol, None, None, true)
 }
 
+/// Zero-hydration term validation for `check_terms`: classifies `symbol` with
+/// the exact same rules as `resolve_name(..., None, None, true)`, allocating
+/// sorted `(file_path, start_line)` candidates only when the status is
+/// [`Status::Ambiguous`].
+pub(crate) fn resolve_term_check(
+    names: &PlaceNames,
+    symbol: &str,
+) -> (Status, std::sync::Arc<[(String, i64)]>) {
+    let status = resolve_term_status(names, symbol);
+    if status != Status::Ambiguous {
+        return (status, std::sync::Arc::default());
+    }
+    let has_non_test = names
+        .matching_places(symbol, None)
+        .any(|p| !is_test_file(&p.file_path));
+    let mut candidates: Vec<(String, i64)> = names
+        .matching_places(symbol, None)
+        .filter(|p| !has_non_test || !is_test_file(&p.file_path))
+        .map(|p| (p.file_path.clone(), p.start_line))
+        .collect();
+    candidates.sort_unstable();
+    (Status::Ambiguous, candidates.into())
+}
+
 /// Zero-hydration status-only equivalent of [`resolve_name`]: evaluates
 /// distinct definition places in a single pass over lightweight [`NodePlace`]
 /// projections without reading signatures/docstrings, parsing JSON arrays, or
@@ -387,7 +411,7 @@ fn resolve_read_with_cache(
     )
 }
 
-fn resolve_status_with_cache(
+pub(crate) fn resolve_status_with_cache(
     names: &PlaceNames,
     project_root: &Path,
     step: &Step,
