@@ -474,6 +474,11 @@ impl Rows {
 pub(super) fn gallop_search(ids: &[i64], from: usize, target: i64) -> Result<usize, usize> {
     let n = ids.len();
     if from >= n {
+        // Past the end stays past the end: every posting of a layer's delta
+        // follows the segment's last id.
+        if ids.last().is_none_or(|last| *last < target) {
+            return Err(n);
+        }
         return ids.binary_search(&target);
     }
     match ids[from].cmp(&target) {

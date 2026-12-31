@@ -392,6 +392,8 @@ pub struct Retrieval<'a> {
     known: HashMap<i64, SourceChunk>,
     /// The chunks of the files a definition boost may reach.
     scope: Vec<SourceChunk>,
+    /// How many candidates each channel kept; `None` kept them all.
+    kept: Option<usize>,
 }
 
 impl<'a> Retrieval<'a> {
@@ -400,8 +402,11 @@ impl<'a> Retrieval<'a> {
     }
 
     /// Like [`Self::new`], bounded to callers that will never request more than
-    /// `max_top_k` results. Uses `O(N)` bounded selection (`scan_top` +
-    /// introselect with tie preservation) instead of sorting the full corpus.
+    /// `max_top_k` results; [`Self::top`] asserts it in debug builds. A scan
+    /// through [`TopK`] is `O(N log k)` time and `O(k)` memory plus the ties at
+    /// the `k`-th score, instead of sorting the full corpus. When every score
+    /// ties (a question without one known token embeds to zero), that is the
+    /// `O(N)` memory and `O(N log N)` sort of [`Self::new`], never more.
     pub fn new_capped(
         source: &'a dyn ChunkSource,
         query: &'a str,
@@ -460,6 +465,7 @@ impl<'a> Retrieval<'a> {
             sparse,
             known: HashMap::new(),
             scope,
+            kept: max_k,
         }
     }
 
@@ -469,7 +475,11 @@ impl<'a> Retrieval<'a> {
         top_k: usize,
         content: &dyn Fn(&SourceChunk) -> Option<String>,
     ) -> Vec<(SourceChunk, f64)> {
-        let k = top_k * OVERFETCH;
+        let k = top_k.saturating_mul(OVERFETCH);
+        debug_assert!(
+            self.kept.is_none_or(|kept| k <= kept),
+            "asked for more than `new_capped` kept"
+        );
         let semantic = best(self.source, &mut self.known, &self.dense, k);
         let sparse = best(self.source, &mut self.known, &self.sparse, k);
         // `rank` reads a chunk outside both channels only through a

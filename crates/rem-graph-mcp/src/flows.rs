@@ -122,7 +122,9 @@ fn last_segment(symbol: &str) -> Option<&str> {
         .filter(|last| *last != symbol)
 }
 
-fn wanted_names<'a>(symbols: impl IntoIterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
+pub(crate) fn wanted_names<'a>(
+    symbols: impl IntoIterator<Item = &'a str>,
+) -> impl Iterator<Item = &'a str> {
     symbols
         .into_iter()
         .flat_map(|symbol| std::iter::once(symbol).chain(last_segment(symbol)))
@@ -158,8 +160,8 @@ impl Names {
             .filter(move |node| kind_matches(node.kind, kind))
     }
 
-    pub(crate) fn nodes_for_short_name(&self, short: &str) -> &[Node] {
-        self.0.get(short).map_or(&[], Vec::as_slice)
+    pub(crate) fn by_name(&self) -> &HashMap<String, Vec<Node>> {
+        &self.0
     }
 
     pub(crate) fn definitions(&self, symbol: &str, kind: Option<NodeKind>) -> Vec<Node> {

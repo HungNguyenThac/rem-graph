@@ -297,14 +297,13 @@ pub(crate) fn seeds(
     }
     if out.len() < SEED_LIMIT && !names.is_empty() {
         let by_name = store
-            .nodes_by_names(names.iter().map(|n| lookup_name(n.as_str())))
+            .nodes_by_names(crate::flows::wanted_names(names.iter().map(String::as_str)))
             .unwrap_or_default();
         for name in names {
             if out.len() >= SEED_LIMIT {
                 break;
             }
-            let candidates = by_name.get(lookup_name(name)).cloned().unwrap_or_default();
-            for node in exact_nodes_from(candidates, name) {
+            for node in exact_nodes_from(candidates(&by_name, name), name) {
                 push(node, &mut out);
             }
         }
@@ -312,6 +311,27 @@ pub(crate) fn seeds(
     out.into_iter()
         .enumerate()
         .map(|(i, node)| Seed { node, rank: i + 1 })
+        .collect()
+}
+
+/// The nodes `name` may stand for, of those read by [`crate::flows::wanted_names`]:
+/// the ones its last segment names, and the definitions named with the dots
+/// themselves. Files and imports carry dots in their names too, by the
+/// thousand, and define nothing.
+fn candidates(by_name: &HashMap<String, Vec<Node>>, name: &str) -> Vec<Node> {
+    let short = lookup_name(name);
+    let whole = (short != name).then(|| by_name.get(name)).flatten();
+    by_name
+        .get(short)
+        .into_iter()
+        .flatten()
+        .chain(
+            whole
+                .into_iter()
+                .flatten()
+                .filter(|n| !crate::engine::is_ambient_bookkeeping_kind(n.kind)),
+        )
+        .cloned()
         .collect()
 }
 
@@ -370,7 +390,7 @@ pub(crate) fn term_definitions(
 ) -> Vec<(Node, ChunkMeta)> {
     let room = match (ranked.is_empty(), top_k) {
         (true, _) => top_k,
-        (false, 1) => 0,
+        (false, 0 | 1) => 0,
         (false, _) => 1,
     };
     if room == 0 || applied.is_empty() {
@@ -461,27 +481,26 @@ pub(crate) fn related_with_names(
     if names.is_empty() {
         return Vec::new();
     }
-    let extra_short: Vec<&str> = names
+    let extra_names: Vec<&str> = names
         .iter()
-        .filter(|name| !preloaded.is_some_and(|(_, covered)| covered.contains(name.as_str())))
-        .map(|name| lookup_name(name))
+        .map(String::as_str)
+        .filter(|name| !preloaded.is_some_and(|(_, covered)| covered.contains(name)))
         .collect();
-    let extra = if extra_short.is_empty() {
+    let extra = if extra_names.is_empty() {
         HashMap::new()
     } else {
-        store.nodes_by_names(extra_short).unwrap_or_default()
+        store
+            .nodes_by_names(crate::flows::wanted_names(extra_names))
+            .unwrap_or_default()
     };
 
     let mut named_per_name: Vec<Vec<Node>> = Vec::with_capacity(names.len());
     for name in names {
-        let short = lookup_name(name);
-        let candidates = match preloaded {
-            Some((preloaded_names, covered)) if covered.contains(name.as_str()) => {
-                preloaded_names.nodes_for_short_name(short).to_vec()
-            }
-            _ => extra.get(short).cloned().unwrap_or_default(),
+        let by_name = match preloaded {
+            Some((read, covered)) if covered.contains(name.as_str()) => read.by_name(),
+            _ => &extra,
         };
-        named_per_name.push(exact_nodes_from(candidates, name));
+        named_per_name.push(exact_nodes_from(candidates(by_name, name), name));
     }
 
     let mut all_ids: Vec<String> = Vec::new();
@@ -1048,6 +1067,39 @@ mod tests {
     }
 
     #[test]
+    fn a_name_with_a_dot_of_its_own_is_a_definition_too() {
+        let mut db = db("dotted");
+        let nodes = [
+            node("app.init", "a.rs", 1, 9, NodeKind::Function),
+            node("run", "b.rs", 1, 9, NodeKind::Function),
+            // A file and an import are named with dots, and define nothing.
+            node("app.init", "c.rs", 1, 9, NodeKind::File),
+            node("app.init", "d.rs", 1, 1, NodeKind::Import),
+        ];
+        db.store.upsert_nodes(&nodes).unwrap();
+        db.store
+            .insert_edges(&[rem_graph_core::types::Edge {
+                id: None,
+                source: nodes[1].id.clone(),
+                target: nodes[0].id.clone(),
+                kind: EdgeKind::Calls,
+                metadata: None,
+                line: Some(2),
+                col: None,
+                provenance: None,
+            }])
+            .unwrap();
+        let name = "app.init".to_string();
+        let preloaded = crate::flows::Names::read(&db.store, [name.as_str()]).unwrap();
+        let covered = HashSet::from([name.as_str()]);
+        for preloaded in [None, Some((&preloaded, &covered))] {
+            let found = related_with_names(&db.store, std::slice::from_ref(&name), &[], preloaded);
+            let found: Vec<_> = found.iter().map(|r| r.node.name.as_str()).collect();
+            assert_eq!(found, ["run"], "preloaded: {}", preloaded.is_some());
+        }
+    }
+
+    #[test]
     fn a_term_takes_one_result_for_the_first_definition_not_shown() {
         use crate::flows::Status::{Ambiguous, Missing, Ok};
         let f = |name: &str, file: &str| [node(name, file, 12, 20, NodeKind::Function)];
@@ -1086,6 +1138,7 @@ mod tests {
         assert!(added(&chunks, &[(Ok, &a), (Ok, &c)], &last, 3).is_empty());
         // One result is the question's.
         assert!(added(&chunks, &both, &[x], 1).is_empty());
+        assert!(added(&chunks, &both, &[x], 0).is_empty());
         // A question that found nothing gets them all, a file once.
         let twice = f("again", "b.rs");
         let all: [(_, &[Node]); 4] = [(Ok, &b), (Ok, &twice), (Ok, &a), (Ok, &c)];
