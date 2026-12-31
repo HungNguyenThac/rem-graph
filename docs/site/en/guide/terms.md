@@ -2,7 +2,7 @@
 
 Bridge the vocabulary your team uses in tickets, chats, and product specs to the exact symbol names in your codebase—without changing a single line of application code.
 
-<FlowDiagram kind="terms-hybrid" locale="en" aria-label="How RemGraph's Terms Gate maps a domain phrase from a query to declared code symbols before running explore and semantic search." caption="Terms Gate expands team domain phrases deterministically to exact code symbols before local hybrid search runs—zero LLM calls." />
+<FlowDiagram kind="terms-hybrid" locale="en" aria-label="How RemGraph's Terms Gate maps a domain phrase from a query to declared code symbols for explore hybrid search, while semantic reserves its last slot for a mapped definition." caption="Terms Gate maps team domain phrases deterministically to exact code symbols (expanding explore queries and reserving semantic's last slot for a mapped definition)—zero LLM calls." />
 
 ## When to use a term vs. a business flow
 
@@ -42,7 +42,7 @@ By default, RemGraph reads `terms.json` inside the index directory (`.rem-graph/
 - **Prefer `Class.method` entry points**: Point to where the behavior starts (controller action, command handler, job)—typically the `entry` step of its business flow. `explore` traverses callers and callees from there. `semantic` shows a definition only for a name defined in exactly one place, so a bare `method` that several classes share gets nothing there.
 - **Put the main name first**: `semantic` shows one definition, the first that qualifies and is not already in its results.
 - **Avoid generic names**: Bare names shared by dozens of files (`create`, `save`, `handle`) scatter results across unrelated modules.
-- **Prefer two or three words people really say**: A longer phrase matches fewer of the ways they ask, and a common single word (`data`, `list`) fires on unrelated queries and adds both noise and extra search work.
+- **Prefer two or three words people really say**: A longer phrase matches fewer of the ways they ask, and a common single word (`data`, `list`) fires on unrelated queries and adds both noise and extra search work. Leave `a`, `an`, and `the` out of a phrase: a question may add them, but a declared one is required (exception: with `ignore_diacritics = true`, `an` is not skipped as a connector word).
 - **Do not declare words already in the code**: If the code already uses `ReceiptService`, you do not need a term for `ReceiptService`.
 
 **Verification:** Confirm the file is valid JSON and under 1 MiB (larger files or symlinks are refused).

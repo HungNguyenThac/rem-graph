@@ -2,7 +2,7 @@
 
 Ánh xạ ngôn ngữ nghiệp vụ mà đội ngũ dùng trong ticket, tin nhắn và tài liệu sản phẩm sang đúng tên symbol trong mã nguồn — không cần sửa một dòng code ứng dụng nào.
 
-<FlowDiagram kind="terms-hybrid" locale="vi" aria-label="Cơ chế Terms Gate của RemGraph ánh xạ cụm từ nghiệp vụ trong câu hỏi sang các symbol đã khai báo trước khi chạy explore và semantic search." caption="Terms Gate ánh xạ tất định cụm từ nghiệp vụ sang đúng symbol mã nguồn trước khi chạy tìm kiếm lai cục bộ — hoàn toàn không gọi LLM." />
+<FlowDiagram kind="terms-hybrid" locale="vi" aria-label="Cơ chế Terms Gate của RemGraph ánh xạ cụm từ nghiệp vụ trong câu hỏi sang các symbol đã khai báo cho explore, trong khi semantic dành kết quả cuối cho định nghĩa đã khai báo." caption="Terms Gate ánh xạ tất định cụm từ nghiệp vụ sang đúng symbol mã nguồn (mở rộng truy vấn explore và dành ô cuối của semantic cho định nghĩa đã khai báo) — hoàn toàn không gọi LLM." />
 
 ## Khi nào dùng Term và khi nào dùng Business Flow?
 
@@ -42,7 +42,7 @@ Mặc định, RemGraph đọc `terms.json` trong thư mục index (`.rem-graph/
 - **Ưu tiên điểm vào dạng `Class.method`**: Trỏ vào nơi hành vi bắt đầu (controller action, command handler, job) — thường cũng là bước `entry` của business flow. `explore` sẽ tự lần theo các lời gọi từ đó. `semantic` chỉ hiện định nghĩa của tên có đúng một nơi định nghĩa, nên tên `method` trơ trọi mà nhiều class cùng có sẽ không được hiện.
 - **Đặt tên quan trọng nhất lên đầu**: `semantic` chỉ hiện một định nghĩa, là tên đầu tiên đủ điều kiện và chưa có trong kết quả.
 - **Tránh tên quá chung chung**: Các tên xuất hiện ở nhiều nơi (`create`, `save`, `handle`) sẽ kéo nhiễu từ các module không liên quan.
-- **Ưu tiên cụm 2–3 từ mà mọi người thật sự nói**: Cụm dài hơn sẽ khớp ít cách hỏi hơn, còn một từ đơn phổ biến (`data`, `list`) dễ kích hoạt trên các truy vấn không liên quan và tốn thêm công tìm kiếm.
+- **Ưu tiên cụm 2–3 từ mà mọi người thật sự nói**: Cụm dài hơn sẽ khớp ít cách hỏi hơn, còn một từ đơn phổ biến (`data`, `list`) dễ kích hoạt trên các truy vấn không liên quan và tốn thêm công tìm kiếm. Bỏ `a`, `an`, `the` khỏi cụm khai báo: câu hỏi có thể tự thêm chúng, nhưng nếu đã khai báo thì chúng trở thành bắt buộc (ngoại lệ: khi bật `ignore_diacritics = true`, `an` không được bỏ qua như từ nối).
 - **Không khai báo từ đã có sẵn trong code**: Nếu code đã dùng `ReceiptService`, bạn không cần khai báo term cho `ReceiptService`.
 
 **Kiểm chứng:** Đảm bảo tệp là JSON hợp lệ và nhỏ hơn 1 MiB (tệp lớn hơn hoặc symlink sẽ bị từ chối).

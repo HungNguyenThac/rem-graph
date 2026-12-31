@@ -37,6 +37,9 @@ at least one flow (direct `rem_graph_flow` calls and CLI commands always work).
 
 - **Two or three words**, as people say them. One common word applies to
   unrelated questions; a longer phrase matches fewer of the ways people ask.
+  Leave out `a`, `an` and `the`: a question may add them, but a declared one is
+  required (exception: with `[terms] ignore_diacritics = true`, `an` is not
+  skipped as a filler).
 - **No word added only to tell modules apart.** Keep `approve request`, not
   `approve request payroll service`, which misses every question that leaves the
   module out. One phrase can serve several modules: list each entry point in its

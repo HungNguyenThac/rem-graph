@@ -68,6 +68,10 @@ so always check after editing. Two phrases that read the same apply neither.
   and `-ing`/`-ed` forms match too (`refund order` takes `refunded orders`), and
   `the`, `a`, `an` and "to be" (three at most) may stand between its words
   (`refund the order`). A one-word phrase takes plurals only.
+- Leave `a`, `an` and `the` out of a phrase: declared, they are required.
+  `suspend teacher` matches `suspend a teacher`, not the other way round.
+  (With `[terms] ignore_diacritics = true`, `an` is not skipped as a filler, so
+  keep `an` if the phrase needs it.)
 - Other forms are other words: `enroll` does not match `enrollment`, `build` does
   not match `built`, `index` does not match `indices`. The order of the words
   counts too: `order is refunded` is not `refund order`. List each one people use.

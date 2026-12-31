@@ -2,7 +2,7 @@
 
 将团队在工单、聊天和产品文档中使用的业务用语，直接映射到代码库中的准确符号名——无需改动一行应用代码。
 
-<FlowDiagram kind="terms-hybrid" locale="zh" aria-label="RemGraph 的 Terms Gate 如何在执行 explore 与 semantic 搜索前，将查询中的业务短语映射到已声明的代码符号。" caption="Terms Gate 在本机混合检索执行前确定性地将团队业务短语扩展为准确符号——全程零 LLM 调用。" />
+<FlowDiagram kind="terms-hybrid" locale="zh" aria-label="RemGraph 的 Terms Gate 如何将查询中的业务短语映射到已声明的代码符号：为 explore 扩展检索，并为 semantic 保留最后一条结果展示映射定义。" caption="Terms Gate 确定性地将团队业务短语映射到准确符号（为 explore 扩展本地混合检索，并为 semantic 最后一位保留映射定义）——全程零 LLM 调用。" />
 
 ## 何时使用术语（Term）与业务流程（Business Flow）
 
@@ -42,7 +42,7 @@
 - **优先填写 `Class.method` 入口点**：指向业务行为的起点（Controller 动作、命令处理器、定时任务）——通常也是对应业务流程的 `entry` 步骤。`explore` 会从此处自动追踪调用链。`semantic` 只展示仅有一处定义的名称，因此多个类共有的裸方法名不会被展示。
 - **把最重要的名称放在最前**：`semantic` 只展示一个定义，即第一个符合条件且尚未出现在结果中的名称。
 - **避免过于宽泛的符号名**：多个模块共用的裸名称（如 `create`、`save`、`handle`）会把无关代码拉入结果。
-- **优先使用人们真正会说的两三个词**：短语越长，能匹配的问法越少；而常见单词（如 `data`、`list`）会误触发无关查询，既引入噪声又增加检索开销。
+- **优先使用人们真正会说的两三个词**：短语越长，能匹配的问法越少；而常见单词（如 `data`、`list`）会误触发无关查询，既引入噪声又增加检索开销。短语中省略 `a`、`an`、`the`：提问里可自由出现这些冠词，但一旦写进声明就会变为必匹配项（例外：开启 `ignore_diacritics = true` 时不会跳过 `an`）。
 - **不要为代码中已有的词建术语**：如果代码本身就叫 `ReceiptService`，则无需再为 `ReceiptService` 声明术语。
 
 **验证：** 确认文件为合法 JSON 且体积不超过 1 MiB（超大文件或符号链接会被拒绝）。

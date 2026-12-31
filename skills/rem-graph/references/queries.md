@@ -114,8 +114,9 @@ flows are `flows list` and `flows show <id>`).
     more definitions are returned).
   - Read all five results: rank 1 is often wrong and `score` is relative rank,
     not confidence. Check `matched` (empty means embedding/boosts only, no query
-    word present). A last result with `score` 0 is not a text match: it is the
-    definition a declared term names, so judge it by whether the term fits the
+    word present). A last result with `score` 0 was not ranked by text match: it
+    is the definition a declared term names (its `matched` may still list query
+    words the chunk happens to hold), so judge it by whether the term fits the
     question.
   - For hyphenated codes like `MAP-REG-01`, query the code alone and verify
     `map-reg-01` in `matched`, not just `reg`. Use `rg -F` for exact

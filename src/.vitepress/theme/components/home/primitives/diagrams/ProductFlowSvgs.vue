@@ -1280,7 +1280,7 @@ onMounted(() => emit("ready"));
         stroke="rgba(245,158,11,0.8)" />
       <circle cx="164" cy="70" r="3.5" fill="#F59E0B" />
       <text x="175" y="74" fill="#F59E0B" font-size="11.5" font-weight="600">
-        Terms Gate + Hybrid Search
+        Terms Gate · explore Hybrid
       </text>
       <text
         x="440"
@@ -1511,7 +1511,7 @@ onMounted(() => emit("ready"));
       fill="rgba(255,255,255,0.58)"
       font-size="9.5"
       font-family="DM Mono, monospace">
-      OFFLINE STATIC EMBEDDINGS · ZERO API KEYS · DETERMINISTIC EXPANSION
+      OFFLINE STATIC EMBEDDINGS · ZERO API KEYS · DETERMINISTIC TERMS GATE
     </text>
 
     <circle

@@ -677,9 +677,10 @@ to a definition the table names:
   only when there is no other), in a file the results before the last do not
   show, takes the place. An ambiguous name is passed over. When the last result
   already shows that file, or no name qualifies, the results are the query's own.
-- That result has a `score` of `0.0`: the table put it there, no text matched. It
-  is the chunk the definition starts in, its symbol comes first in `symbols`, and
-  `batchRead` keeps a place for it after at most three of the other results'.
+- That result has a `score` of `0.0`: the table put it there, not ranked by text
+  match (`matched` still lists any query words the chunk holds). It is the chunk
+  the definition starts in, its symbol comes first in `symbols`, and `batchRead`
+  keeps a place for it after at most three of the other results'.
 - The results before it are the same, scores included, with and without a table,
   so a wrong entry costs one result. With `topK: 1` the one result is the
   query's.
