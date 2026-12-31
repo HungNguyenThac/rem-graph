@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.3.0](https://github.com/HungNguyenThac/rem-graph/compare/v1.2.1...v1.3.0) (2026-12-31)
+
+
+### Features
+
+* **semantic:** answer the question asked and reserve a result for the declared definition ([abe75ae](https://github.com/HungNguyenThac/rem-graph/commit/abe75ae514132d7151117d84f58c5329b24679db))
+* **semantic:** reserve last slot for term definition and respect qualified names ([b44a871](https://github.com/HungNguyenThac/rem-graph/commit/b44a8714907d47b382b1cd2fae04631f40731308))
+
+
+### Bug Fixes
+
+* **semantic:** find definitions whose own name holds a dot ([c89dfec](https://github.com/HungNguyenThac/rem-graph/commit/c89dfecc734bddec07d82917b57581e4dda76c2b))
+* **terms:** validate the table cache by its text ([693e34c](https://github.com/HungNguyenThac/rem-graph/commit/693e34cee978a8488492e311549f43cc55152167))
+
+
+### Performance Improvements
+
+* **declarations:** use NodePlace projection for health and terms check ([524c4cc](https://github.com/HungNguyenThac/rem-graph/commit/524c4cc2f3d5eb08125c15a2972ea3cd80ca4538))
+* **semantic:** use bounded top-k selection, galloping postings, and hoisted BM25 IDF ([c60ad28](https://github.com/HungNguyenThac/rem-graph/commit/c60ad2870040a8a8e6a8d829f593ad60459b80ec))
+* **terms:** add stat-validated table cache and fast-path phrase matching ([030c383](https://github.com/HungNguyenThac/rem-graph/commit/030c3833105836425c9c0bea35d27793537958c8))
+
 ## [1.2.1](https://github.com/HungNguyenThac/rem-graph/compare/v1.2.0...v1.2.1) (2026-12-29)
 
 
