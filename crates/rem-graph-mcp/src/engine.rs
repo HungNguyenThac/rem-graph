@@ -208,9 +208,10 @@ pub struct RemGraphEngine {
     /// Request-local declared flows, once a request has read them (`Some(None)`:
     /// it has none), so one request reads them once.
     answer_flows: RefCell<Option<Option<Flows>>>,
-    /// Request-local terms table, loaded at most once per request and cleared
-    /// at the start of `execute`.
-    terms_cache: RefCell<Option<Option<Terms>>>,
+    /// Request-local terms table, loaded at most once per request via the
+    /// stat-validated process cache (`Terms::load_cached`) and cleared at the
+    /// start of `execute`.
+    terms_cache: RefCell<Option<Option<Arc<Terms>>>>,
     /// Request-local ids of the flows the answer opens with, not to be named
     /// again at its end.
     headed_flows: RefCell<Vec<String>>,
@@ -319,7 +320,7 @@ impl RemGraphEngine {
     /// warnings once and never holding an index lease across requests.
     fn with_terms_cached<R>(&self, f: impl FnOnce(Option<&Terms>) -> R) -> R {
         if self.terms_cache.borrow().is_none() {
-            let loaded = match Terms::load(
+            let loaded = match Terms::load_cached(
                 self.config.terms.as_ref(),
                 &self.project_root,
                 &self.index_dir,
@@ -338,7 +339,7 @@ impl RemGraphEngine {
             *self.terms_cache.borrow_mut() = Some(loaded);
         }
         let borrow = self.terms_cache.borrow();
-        f(borrow.as_ref().and_then(Option::as_ref))
+        f(borrow.as_ref().and_then(|opt| opt.as_deref()))
     }
 
     /// What the project's terms table adds to `query`, and whether `explore`
